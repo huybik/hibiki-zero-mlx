@@ -292,3 +292,18 @@ Benchmarked solo on box `62513802` (RTX 5090, 32 GB, driver `595.91.07`) with `v
 3. **Blackwell `sm_120` NVFP4 MoE backend:** Auto-selection picks **`FLASHINFER_CUTLASS`**, which beat `MARLIN` (`47.8 rows/s`, 492 W) and `B12X` (`40.0 rows/s`). `FLASHINFER_CUTEDSL` is unsupported on `sm_120`; `FLASHINFER_B12X` OOM'd by 38 MiB at `seqs=512` (worth retesting at `seqs=384` in a future pass).
 4. **Native MTP requires checkpoint repacking:** `model_mtp.safetensors` is BF16 and not listed in `quantization_config.ignore` or `model.safetensors.index.json`, so vLLM raises `NVFP4 weight_scale for layer 'column_parallel_linear' was never loaded` until the MTP layer is either added to `ignore` or quantized to NVFP4 (Section 3, B2).
 5. **Multi-segment window packing (`--window 4..8`) scales cleanly on 35B-A3B:** Unlike the 2026-11-06 40-line 9B bake-off, `35B-A3B-FP4` achieved **98.9–99.7% acceptance on YODAS** and **99.8–100.0% on Archive 50**, reaching **70.7 rows/s (1.66×) on YODAS** (on a 4k slice where 633–1,020 windows have partial tail-drain; full 10k+ shard groups should run faster) and **168.6–189.0 rows/s (1.73–1.94×) on Archive 50** while improving Archive 50 scores (**70.76–71.38 chrF / 45.22–46.52 BLEU** vs baseline `70.07 / 41.60`). Default remains `--window 1` until a full-shard YODAS side-by-side audit confirms zero cross-line phrasing drift; `--window 4..8` and `--context-rows 1 --max-context-chars 120` (`59.6 rows/s`, `1.40×`) are available as CLI flags.
+
+---
+
+## 11. Model Generation Bake-off: Qwen 3.5 MT vs Qwen 3.6 vs Qwen 3.8 (2026-11-28)
+
+Evaluated three Blackwell NVFP4 checkpoints on box `62513802` (`vllm==0.34.0`, `bf16` SSM + `fp8` KV, `enable_thinking=False`; archive: `/Volumes/data/hibiki-zero-evals/box-62513802/qwen-bakeoff-2026-11-28/`) for both VI→EN and EN→VI:
+
+| Model (NVFP4) | `seqs` | VI→EN FLEURS | VI→EN Arch 50 `K=1` / `W=6` | VI→EN YODAS 2k | EN→VI FLEURS (no-dig) | EN→VI Digits Kept (/20) | EN→VI `en_speech K=1` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `Index-Translate-35B-A3B-preview-FP4` | **512** | **64.91** / 37.31 | 69.88 (`111 r/s`) / **70.83** (`179 r/s`) | 49.2 r/s | **60.96** / 40.24 | 20/20 | **65.43** / 44.39 (`73 r/s`) |
+| `nvidia/Qwen3.6-35B-A3B-NVFP4` | 512 | 64.21 / 36.86 | 68.54 (`111 r/s`) / 68.80 (`201 r/s`) | **52.2 r/s** | 59.89 / 39.65 | 18/20 | 63.51 / 44.12 (`73 r/s`) |
+| `nvidia/Qwen3.8-27B-NVFP4-QAD` *(dense 64L)* | 256 | 64.85 / **37.77** | **70.16** (`74 r/s`) / 70.24 (`106 r/s`) | 31.2 r/s | 60.04 / **40.77** | **3/20** | 64.90 / **46.39** (`42 r/s`) |
+
+- **VI→EN default remains `IndexTeam/Index-Translate-35B-A3B-preview-FP4`:** faster than dense Qwen3.8-27B (`1.58×` on YODAS, `1.70×` on `W=6`) and higher quality than Qwen3.6-35B-A3B across every VI→EN slice.
+- **EN→VI default (`--direction en-vi`) set to `nvidia/Qwen3.8-27B-NVFP4-QAD` (`seqs=256` on `<64 GiB`, `Qwen/Qwen3.8-27B` FP8 on `≥64 GiB`):** `Index-Translate` ignored spoken-TTS digit expansion (`20/20` kept) and made English sense errors on Libriheavy/CV side-by-side inspection; `Qwen3.8-27B-NVFP4-QAD` obeyed digit-to-word normalization (`17/20`), resolved book context cleanly, and produced `0` CJK leaks at `42–49 rows/s`.

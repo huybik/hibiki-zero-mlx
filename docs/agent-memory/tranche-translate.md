@@ -8,10 +8,13 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [real-vi-tranche](real-vi-tranche.md#p
 ## Running
 
 `training/tranche/translate.py`, in the env `/workspace/envs/mt` that `box/envs.sh mt` builds (vLLM 0.34.0), runs
-Index-Translate-35B-A3B in vLLM in its own process. It reads each segments shard's `id`, `doc` and
-`text` from the Hub, translates each row as its own prompt, with up to two earlier rows of its doc
-as context, and writes `<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `ingest push
-<source> --part text_en` uploads it beside the segments.
+local translation in vLLM in its own process. Default `--direction vi-en` runs `Index-Translate-35B-A3B` and
+writes `<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `ingest push <source> --part text_en`
+uploads it beside the segments. Optional `--direction en-vi` runs `Qwen3.8-27B` (`nvidia/Qwen3.8-27B-NVFP4-QAD`
+on `<64 GiB` GPUs at `max_num_seqs=256`, `Qwen/Qwen3.8-27B` FP8 on `≥64 GiB`) with a spoken-Vietnamese TTS
+prompt and flipped quality gate, writing `<root>/<source>/text_vi/<shard>.parquet` (`id`, `text_vi`). It reads
+each segments shard's `id`, `doc` and `text` from the Hub and translates each row with up to two earlier rows of
+its doc as context.
 
 - It takes the GPU memory voice and the ASR server hold (0.9 of it), so translation and voice
   take turns: stop voice and the ASR server, run `translate.py <source> --shards FIRST:` over the
@@ -167,4 +170,28 @@ English, both lowercased (Muse's misplaced lines count against every system). ch
   (prefix caching on: each sequence's aligned state took ~1,000 tokens of cache and capped the
   batch near 345), 84 rows/s with it off; the 35B 110 rows/s. The GPU sat at 46% and ~300 W while
   the client's 512 threads held a core: in-process generation replaced the server.
+
+### Qwen 3.5 / 3.6 / 3.8 NVFP4 bake-off (2026-11-28, RTX 5090)
+
+Head-to-head on box `62513802` (`vllm==0.34.0`, `bf16` SSM + `fp8` KV, `enable_thinking=False`, greedy attempt 0 + retry loop; raw logs and full sample dumps in `/Volumes/data/hibiki-zero-evals/box-62513802/qwen-bakeoff-2026-11-28/`):
+
+**VI→EN** (`fleurs-vi` dev 149 human refs; Giga Arch 50 2k vs Muse; YODAS 0000 2k):
+
+| Model (NVFP4) | `seqs` | FLEURS-vi | Arch 50 `K=1` | Arch 50 `W=6` (acc) | YODAS 2k |
+|---|---:|---:|---:|---:|---:|
+| **`Index-Translate-35B-A3B-preview-FP4`** *(Qwen3.5 MT)* | **512** | **64.91** / 37.31 | 69.88 / 41.61 (**111.0 r/s**) | **70.83 / 45.62** (179.2 r/s, 100%) | 49.2 r/s (429 W) |
+| `nvidia/Qwen3.6-35B-A3B-NVFP4` | 512 | 64.21 / 36.86 | 68.54 / 42.58 (110.7 r/s) | 68.80 / 44.33 (**200.8 r/s**, 99.7%) | **52.2 r/s** (423 W) |
+| `nvidia/Qwen3.8-27B-NVFP4-QAD` *(dense 64L)* | 256 | 64.85 / **37.77** | **70.16 / 44.63** (73.6 r/s) | 70.24 / 45.21 (105.7 r/s, 100%) | 31.2 r/s (555 W) |
+
+**EN→VI** (`fleurs-en` dev 149 human Vietnamese refs; `en_speech` val 300 = 150 CV + 150 consecutive Libriheavy vs Sonnet 5.5):
+
+| Model (NVFP4) | FLEURS-en all / 129 no-digit | Digits kept (/20) | `en_speech K=1` (CV / LH) | `en_speech W=6` (acc) | Speed (`K=1`) | CJK (att0/fin) |
+|---|---:|---:|---:|---:|---:|---:|
+| `Index-Translate-35B-A3B-preview-FP4` | **61.04**/40.15 · **60.96**/40.24 | 20/20 | **65.43**/44.39 (73.8 / 63.1) | **66.85/48.50** (100%) | 72.9 r/s | 0 / 0 |
+| `nvidia/Qwen3.6-35B-A3B-NVFP4` | 59.85/39.28 · 59.89/39.65 | 18/20 | 63.51/44.12 (72.8 / 60.9) | 63.19/44.87 (94.7%) | **73.1 r/s** | 2 / 0 |
+| **`nvidia/Qwen3.8-27B-NVFP4-QAD`** | 59.23/39.08 · 60.04/**40.77** | **3/20** | 64.90/**46.39** (72.3 / 62.8) | 65.21/47.78 (100%) | 41.8 r/s | **0 / 0** |
+
+- **Takeaways:**
+  - **VI→EN stays on `Index-Translate-35B-A3B-preview-FP4`:** `Qwen3.6-35B-A3B` is +6% faster on YODAS but loses −0.7 to −2.0 chrF across every VI→EN eval; `Qwen3.8-27B` matches quality at −37% speed (dense 27B, 64 layers caps at `seqs=256`).
+  - **Local EN→VI defaults to `nvidia/Qwen3.8-27B-NVFP4-QAD`:** `Index-Translate` ignored spoken-TTS digit expansion (`20/20` digits kept vs `3/20` on `Qwen3.8-27B`, which explains `Qwen3.8`'s lower raw-digit FLEURS chrF while leading no-digit BLEU `40.77`) and made English sense errors on side-by-side inspection (*"impounding the Post property"* → *"tạm giữ thuộc tính Post"*, *"a gate that would stay shut"* → *"không chịu đóng lại"*, *"left the works"* → *"rời khỏi công việc"*). `Qwen3.8-27B-NVFP4-QAD` resolved all three accurately from context with `0` CJK leaks at ~42–49 rows/s (~150k rows/hr on a single 5090).
 
