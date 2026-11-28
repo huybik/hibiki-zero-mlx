@@ -36,7 +36,7 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=None,
                    help="the cutting processes, the CPU quota less 3 by default")
     p.add_argument("--push", action=argparse.BooleanOptionalAction, default=True,
-                   help="push each tar's segments and asr_vi as it is written")
+                   help="push each tar's segments and asr part as it is written")
     p = steps.add_parser("push")
     p.add_argument("source", choices=sorted(SOURCES))
     p.add_argument("--part", choices=["segments", "text_en", "en_audio", "asr_vi", "text_vi", "vi_audio", "asr_en",
