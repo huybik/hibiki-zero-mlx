@@ -274,6 +274,19 @@ the user's clips (`arch_ab.py`).
   `wide12k_ane6f_cb8/` the 8-codebook one (2.0 GB each, `/Volumes/data/models/hibiki/weights/student_slices14_wide/`).
   Swift CLI on the M4 Pro, one row: trunk 12.0, slices 4.4, host 3.6 ms a frame. Both are in Speech
   Live's Documents on the user's iPhone as `student_slices_wide12k_coreml6` and `_cb8`.
+- **On the user's mic clips** (`arch_ab_wide.py` as `arch_ab.py`, 14 runs a model; `mac/slices-wide12k/`): HNR /
+  speaker_sim 5.66 / 0.204 from codebooks 0–7, 5.21 / 0.205 from all 16, against the depformer student's 5.97 /
+  0.285, the release's 4.62 / 0.224 and the teacher's 7.83 / 0.232. Paired with the depformer student: HNR −0.31 dB
+  (higher in 7 of 14, standard error 0.57), speaker_sim −0.081 (lower in 12 of 14, standard error 0.025). Width
+  fixed the clarity, not the likeness: the frozen trunk is the heads student's (a reading, not tested).
+- **The finish with the trunk training** (`student_slices14_wide_joint`; user: "unfreeze the trunk and do a short
+  finish with low learning rate"; its arguments in the records' `train_args.json`): from 12,000, the whole model
+  distilled from the 3B at 5e-6, the text loss at full weight, every layer checkpointed (whole batches and 7
+  checkpointed layers ran out of the 32 GB; 0.89 s an update at 22.8 GB). Stopped after update 500 against 12,000
+  rescored at the same commit and seed (`base12k_s52/`): chrF 40.8 → 38.4 (FLEURS EN→VI 35.7 → 31.0, its rows in
+  English 19 → 38 of 392, rows ending with text EOS 135 → 234 a set), speaker_sim 0.316 → 0.333, HNR 5.63 → 5.64:
+  the joint stage's drift within 400 updates at the full rate, so likely the 3B's teacher-forced text rather than
+  the step size (`--text-loss-weight 0` untested). Records: `box-62513802/student_slices14_wide_joint/`.
 
 ## Not yet
 
