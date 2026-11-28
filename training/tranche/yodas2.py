@@ -1,5 +1,5 @@
 """YODAS2's Vietnamese as a tranche source (`ingest segments yodas2`): rows cut from its videos at the pauses of their
-audio, transcribed by Qwen3-ASR ([tranche-yodas](../../docs/agent-memory/tranche-yodas.md#yodas2)).
+audio, transcribed by Qwen3-ASR ([data-40k](../../docs/agent-memory/data-40k.md#yodas2)).
 
 A shard of `espnet/yodas2`'s data/vi{000,100,101} is ~50 whole videos, ~10 h of 24 kHz WAV, in audio/<N>.tar.gz (read
 only as one stream) with their captions in text/<N>.json. The captions are timed by cue alone: YouTube's display
@@ -7,8 +7,9 @@ chunks of ~2.7 s (uploaders' subtitle lines in vi000), whose edges sit in a paus
 (22% of either within 0.16 s of a frame 20 dB under the speech median, shard vi100/00000210). So the cues only mark
 the speech: runs of them with no tag or interjections alone between (`speech`), the longest first up to CAP_S a video, are cut into rows
 at quiet stretches of their audio (`pauses`), the widest in reach, the rest as YODAS3's (`yodas.ROW_S`, `SHORT_SHARE`,
-`SHORT_S`). A row's caption is the words of its run's cues timed by their place in their cue, MARGIN_S beyond either
-edge, and its check is its transcript's CER against the stretch of that caption it matches best (`asr.cer_within`).
+`SHORT_S`), each run within half the gap to its neighbours. A row's caption is the words of its run's cues timed by
+their place in their cue, MARGIN_S beyond either edge, and its check is its transcript's CER against the stretch of
+that caption it matches best, which must hold all words timed well inside the row (`asr.cer_within`).
 Rows, parts and gates are YODAS3's (yodas.py's `finish_tar`); a shard is named `<subset>-<N>` (`vi100-00000210`).
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ from training.tranche.yodas import (FRAME, LEAD_S, MAX_TAG_SHARE, RATE, RUN_GAP_
 
 CAP_S = 3600.0  # a video's rows at most: the Vietnamese pool is short, so YODAS3's from tar 0023
 MARGIN_S = 1.0  # a row's caption reaches this far past its edges (a word's time is only its place in its cue)
+INNER_S = 0.5  # its words timed this far inside its edges (a quarter of a short row) its transcript must hold
 PAUSE_S = 0.12  # a quiet stretch this long is a pause a row may end at: ~5.6 per 10 s of speech, half of them 0.25 s
 # Interjections alone: YouTube's Vietnamese ASR writes music and unclear sound as "ừ ừ", "à à" (shard vi100/00000210)
 FILLERS = frozenset("ừ à ờ ơ ạ á ồ ô ừm ờm hừ hử ư".split())
@@ -71,10 +73,20 @@ def runs_of(cues: list[tuple[float, float, str]]) -> list[list[tuple[float, floa
             continue
         if last is not None and cue[0] - last <= RUN_GAP_S:
             runs[-1].append(cue)
+            last = max(last, cue[1])  # uploaders' subtitle lines may overlap
         else:
             runs.append([cue])
-        last = cue[1]
+            last = cue[1]
     return runs
+
+
+def end_of(run: list[tuple[float, float, str]]) -> float:
+    return max(c[1] for c in run)
+
+
+def capped(run: list[tuple[float, float, str]], room: float) -> list[tuple[float, float, str]]:
+    """The run's cues ending within `room` seconds of its start (its first at least): what is left of a video's cap."""
+    return [c for c in run if c[1] - run[0][0] <= room] or run[:1]
 
 
 def pauses(pcm: np.ndarray, off: float) -> list[tuple[float, float]]:
@@ -84,7 +96,8 @@ def pauses(pcm: np.ndarray, off: float) -> list[tuple[float, float]]:
     n = len(pcm) // FRAME
     if n < 2:
         return []
-    db = 10 * np.log10(np.square(pcm[: n * FRAME].reshape(n, FRAME), dtype=np.float64).mean(axis=1) + 1e-12)
+    frames = pcm[: n * FRAME].reshape(n, FRAME)
+    db = 10 * np.log10(np.einsum("ij,ij->i", frames, frames) / FRAME + 1e-12)  # no copy of an hour-long run
     p5, p90 = np.percentile(db, [5, 90])
     quiet = np.r_[False, db <= max(p5 + 6, p90 - 30), False]
     edges = np.flatnonzero(np.diff(quiet.astype(np.int8)))
@@ -131,14 +144,19 @@ def cut_run(pcm: np.ndarray, off: float, start: float, end: float, row_s: tuple[
 
 
 def caption_between(run: list[tuple[float, float, str]], a: float, b: float) -> str:
-    """The run's words timed in [a - MARGIN_S, b + MARGIN_S], each word at its place in its cue."""
-    words = []
+    """The run's words timed in [a - MARGIN_S, b + MARGIN_S], each at its place in its cue, as `asr.cer_within` reads
+    them: lead, core and tail apart by tabs, the core those timed INNER_S or more inside the row."""
+    inner = min(INNER_S, (b - a) / 4)
+    parts: tuple[list[str], list[str], list[str]] = ([], [], [])
     for ca, cb, text in run:
         if cb < a - MARGIN_S or ca > b + MARGIN_S:
             continue
         cue = text.split()
-        words += [w for k, w in enumerate(cue) if a - MARGIN_S <= ca + (cb - ca) * (k + 0.5) / len(cue) <= b + MARGIN_S]
-    return " ".join(words)
+        for k, w in enumerate(cue):
+            t = ca + (cb - ca) * (k + 0.5) / len(cue)
+            if a - MARGIN_S <= t <= b + MARGIN_S:
+                parts[0 if t < a + inner else 2 if t > b - inner else 1].append(w)
+    return "\t".join(" ".join(p) for p in parts)
 
 
 def video_rows(source: str, shard: str, index: int, video: str, cues: list[tuple[float, float, str]], wav: bytes,
@@ -153,27 +171,36 @@ def video_rows(source: str, shard: str, index: int, video: str, cues: list[tuple
         return [], "no caption words"
     if sum(not speech(t) for *_, t in cues) > MAX_TAG_SHARE * len(cues):
         return [], "music"
-    runs = [r for r in runs_of(cues) if r[-1][1] - r[0][0] >= SHORT_S]
-    if not runs:
+    runs = runs_of(cues)  # every run bounds its neighbours' rows, the short ones too
+    usable = [k for k, r in enumerate(runs) if end_of(r) - r[0][0] >= SHORT_S]
+    if not usable:
         return [], "no run long enough"
     rng = random.Random(video)  # the short cuts' draws, the same on a rerun
-    chosen, total = [], 0.0
-    for run in sorted(runs, key=lambda r: r[0][0] - r[-1][1]):  # the longest first, until the cap
+    chosen, total = {}, 0.0  # run index -> the run, cut to what is left of the cap
+    for k in sorted(usable, key=lambda k: runs[k][0][0] - end_of(runs[k])):  # the longest first, until the cap
         if total >= CAP_S:
             break
-        chosen.append(run)
-        total += run[-1][1] - run[0][0]
+        chosen[k] = capped(runs[k], CAP_S - total + row_s[1])
+        total += end_of(chosen[k]) - chosen[k][0][0]
     rows, kept = [], 0.0
     with sf.SoundFile(io.BytesIO(wav)) as f:
         if f.samplerate != RATE:
             raise ValueError(f"{shard}/{video}: {f.samplerate} Hz, not {RATE}")
         length = f.frames / RATE
-        for run in sorted(chosen):
-            a0, b0 = max(0.0, run[0][0] - EDGE_S), min(length, run[-1][1] + EDGE_S)
+        for k in sorted(chosen):
+            if kept >= CAP_S:
+                break
+            run = chosen[k]
+            # Half the gap to each neighbour at most: rows of two runs never share audio.
+            lo = (end_of(runs[k - 1]) + run[0][0]) / 2 if k else 0.0
+            hi = (end_of(run) + runs[k + 1][0][0]) / 2 if k + 1 < len(runs) else length
+            a0, b0 = max(lo, run[0][0] - EDGE_S), min(length, hi, end_of(run) + EDGE_S)
+            if b0 - a0 < SHORT_S:  # captions past the end of the audio
+                continue
             f.seek(int(a0 * RATE))
             pcm = f.read(int((b0 - a0) * RATE), dtype="float32", always_2d=True).mean(axis=1)
             start = quietest(pcm, a0, a0, min(run[0][0] + LEAD_S[1], b0))
-            end = quietest(pcm, a0, max(run[-1][1] - LEAD_S[1], start), b0)
+            end = quietest(pcm, a0, max(end_of(run) - LEAD_S[1], start), b0)
             lengths = row_s if end - start >= row_s[0] else (SHORT_S, row_s[1])  # a short run: one row, whole
             for a, b in cut_run(pcm, a0, start, end, lengths, rng):
                 if kept >= CAP_S:
@@ -193,7 +220,7 @@ def video_rows(source: str, shard: str, index: int, video: str, cues: list[tuple
 def shard_videos(source: str, archive: Path, row_s: tuple[float, float]) -> Iterator[tuple]:
     """The cutting jobs of a fetched shard (`fetch`): (video_rows, its arguments) per video, in the archive's order."""
     shard = archive.name.removesuffix(".tar.gz")
-    captions = {v["audio_id"]: v["text"] for v in json.loads(archive.with_name(f"{shard}.json").read_text())}
+    captions = {v["audio_id"]: v["text"] for v in json.loads(archive.with_name(f"{shard}.json").read_bytes())}
     with tarfile.open(archive, "r|gz") as members:
         for index, member in enumerate(m for m in members if m.isfile()):
             video = Path(member.name).stem

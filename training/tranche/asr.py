@@ -84,20 +84,24 @@ def cer(text: str, asr: str, lang: str = "vi") -> float:
 
 
 def cer_within(text: str, asr: str, lang: str = "vi") -> float:
-    """A transcript's character errors against the stretch of its text it matches best (starting and ending anywhere
-    in it, what lies outside free), over the transcript's length, both as `filters.spoken` writes them: a caption
-    reaching past its clip (YODAS2's, timed by cue) is not charged for the words beyond. 1 for no transcript."""
+    """A transcript's character errors against the stretch of its text it matches best, over the longer of the
+    transcript and the text's core, both as `filters.spoken` writes them. The text is `lead<TAB>core<TAB>tail`
+    (`yodas2.caption_between`): a caption reaching past its clip (YODAS2's, timed by cue) whose lead and tail are
+    free to skip, its core not. 1 for no transcript."""
     from training.tranche.filters import spoken
 
-    ref, hyp = " ".join(spoken(text, lang)), " ".join(spoken(asr, lang))
+    lead, core, tail = (" ".join(spoken(part, lang)) for part in text.split("\t"))
+    hyp = " ".join(spoken(asr, lang))
     if not hyp:
         return 1.0
+    ref = f"{lead} {core} {tail}"
+    begin, end = len(lead) + 1, len(lead) + 1 + len(core)  # the core's letters: ref[begin:end]
     r = np.frombuffer(ref.encode("utf-32-le"), dtype=np.uint32)
     j = np.arange(len(r) + 1)
-    d = np.zeros(len(r) + 1)  # the distance of the transcript so far to the text ending at each place
+    d = np.maximum(0, j - begin).astype(np.float64)  # the transcript may start anywhere in the lead
     for i, c in enumerate(np.frombuffer(hyp.encode("utf-32-le"), dtype=np.uint32), 1):
         t = np.empty_like(d)
         t[0] = i
         t[1:] = np.minimum(d[1:] + 1, d[:-1] + (r != c))  # an extra transcript letter, or one matched or substituted
         d = j + np.minimum.accumulate(t - j)  # then letters of the text skipped, one each
-    return float(d.min()) / len(hyp)
+    return float((d + np.maximum(0, end - j)).min()) / max(len(hyp), len(core))  # and end anywhere in the tail

@@ -7,6 +7,7 @@ repos' layout (training/tranche/repo.py, which also holds the segments' schema).
   segments yodas_en  (training/tranche/yodas.py; yodas its Vietnamese, yodas_en its English), hear them on the
                      ASR server and write <root>/<source>/segments/<tar>.parquet and its asr_vi (asr_en); the
                      download is deleted
+  segments yodas2    the same of each YODAS2 vi shard, cut at its audio's pauses (training/tranche/yodas2.py)
   push <source>      upload <root>/<source>/segments, or with --part another stage's folder
                      (text_en, en_audio, asr_vi; text_vi, vi_audio, asr_en; cache: <root>/cache/<source>, to
                      CACHE_REPO), to the tranche repo (a rerun skips files already committed), only while it is gated

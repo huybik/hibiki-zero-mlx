@@ -48,8 +48,11 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   frames at most 6 dB over the run's 5th percentile or 30 dB under its 90th, 0.12 s or longer (~5.6 per 10 s of
   speech; the longest run without one p50 9 s, p90 35 s).
 - A row's caption is its run's words timed by their place in their cue, 1 s past either edge; its CER
-  (`asr.cer_within`) is against the stretch of that caption the transcript matches best, over the transcript's
-  length.
+  (`asr.cer_within`) is against the stretch of that caption the transcript matches best, the words timed 0.5 s or
+  more inside the row (a quarter of a short one) held in it, over the longer of the transcript and those words: a
+  transcript that drops the clip's start or end is charged (0.44% of a first version's kept rows were). Each run
+  stays within half the gap to its neighbours, so two runs' rows never share audio, and a run is cut to what is
+  left of the video's cap before it is read (an hour at most, ~0.8 GB in a cutting process).
 - CER ≤ 0.25 like YODAS3's from tar 0023. Sampled 2026-11-28: at 0.12–0.25 the transcript is the better text ("ghen
   tuông" where the caption has "ghen tôi"); at 0.25–0.35 mostly real speech with garbled names; at 0.35–0.45 gaming
   and vlog chatter hard to tell from a wrong transcript. Its captions are worse than YODAS3's (CER p50 0.12–0.20
