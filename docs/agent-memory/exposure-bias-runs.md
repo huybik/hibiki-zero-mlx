@@ -18,8 +18,7 @@ GRPO 200 updates an arm instead of 400, the rental ending). Records:
 paired bootstrap `paired.py`, the level scripts; `diag/`: [the quiet clips](#the-quiet-clips)).
 No run's weights or final upload are kept on the Hub
 ([sft-recovery](sft-recovery.md#checkpoints-and-recovery)); `twoway_final`,
-every start's origin, is. `exp1_grpo_ss01` at 200 is also in `weights/` there, the only one of
-these models left.
+every start's origin, is. `exp1_grpo_ss01` at 200 is also in `weights/` there, the only one left.
 
 - **SFT** (10,000 updates each, seed 61, 51,040 streams, 683 h of source): from
   `twoway_final`, `--lr 1e-6 --warmup-fraction 0.05 --schedule cosine`, the teacher-next data
@@ -201,7 +200,7 @@ predictions, metrics, logs, scripts, the noise clips; `tables.txt`: every set an
 | update 1,400 (shipped teacher) | 45.45 / 45.54 / 45.34 | −0.11 [−0.49, +0.24] | 42.46 / 42.85 / 43.02 | 44 / 42 / 41; 599 / 709 / 606 |
 | `twoway_final` | 41.34 / 41.42 / 41.65 | +0.31 [−0.12, +0.73] | 39.12 / 40.87 / 41.42 | 42 / 32 / 31; 603 / 353 / 376 |
 | 0.1 arm, GRPO 200 (`exp1_grpo_ss01`) | 42.71 / 42.88 / 43.12 | +0.41 [+0.04, +0.79] | 33.02 / 37.65 / 39.43 | 31 / 28 / 27; 370 / 409 / 302 |
-| phone student, 6 bits ([update 4,000 snapped](student-palettize.md#tests)) | 42.30 / 42.42 / 42.46 | +0.16 [−0.18, +0.51] | 40.63 / 40.59 / 40.91 | 7 / 7 / 9; 80 / 63 / 88 |
+| phone student, 6 bits ([update 4,000 snapped](student-heads.md#tests)) | 42.30 / 42.42 / 42.46 | +0.16 [−0.18, +0.51] | 40.63 / 40.59 / 40.91 | 7 / 7 / 9; 80 / 63 / 88 |
 
 Quiet FLEURS-vi dev: its 180 rows under −32.5 dBFS RMS ([the quiet clips](#the-quiet-clips)); every set healthy.
 
@@ -223,14 +222,14 @@ Quiet FLEURS-vi dev: its 180 rows under −32.5 dBFS RMS ([the quiet clips](#the
   setting ("Thank you for joining our New Day Life") and on 1–4 of the 10 synthetic rows; at +14
   on fewer rows than as it was (44 → 41, 42 → 31, 31 → 27). The student writes on 5–8 of 48 rooms
   (7 → 9 rows, 80 → 88 words), and this repo's Swift runtime gives it no voice gate (Speech Live
-  gates: [student-grpo](student-grpo.md)). `main.py`'s gate (6-bit update 1,400) opened 13 of
+  gates: [phone-student](phone-student.md#speech-live)). `main.py`'s gate (6-bit update 1,400) opened 13 of
   10,875 noise frames at each setting, each time on one other room: 0 words as it was, 5 at −6.
   The Mac check that found update 1,400 silent on noise alone used other rooms and a primed stream
   ([noisy-source](noisy-source.md#rooms)); these rows start cold.
 - The student as it was reproduces its tests (mean of 11 42.30 against 42.48).
 - **Adopted** (2026-11-26): the +14 dB stage in `level.py` and Swift's `Audio.Leveller`
   ([sft-evaluation](sft-evaluation.md#input-level)). Not in Speech Live: on the phone it cost the
-  student EN→VI ([student-palettize](student-palettize.md#release-and-phone)).
+  student EN→VI ([phone-student](phone-student.md#speech-live)).
 
 ## Anchored GRPO
 

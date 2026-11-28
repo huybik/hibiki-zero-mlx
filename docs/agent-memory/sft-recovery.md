@@ -15,15 +15,15 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
 `training/h100.sh` runs from the repo root and invokes modules as
 `python -m training.<package>.<module>`.
 
-- `setup` needs Linux, driver 580+ (CUDA 13), exactly one H100 or H200 (Hopper, compute
-  capability 9.0), RTX PRO 6000 Blackwell (12.0, 96 GB) or RTX 5090 (12.0, 32 GB: the phone
-  student's runs, 2026-11-23), uv, a C compiler, cmake, network for
-  rustup, and no existing `.venv`. It builds a relocatable `.venv` on free-threaded Python 3.14
-  ([environment](environment.md#python); Rust for the safetensors and sphn source builds; built
-  aside and moved into place, so a failure leaves none) with Torch `2.15.0+cu134` (CUDA 13.4,
-  the newest build on 2026-11-03), the newest of every pinned dependency (`huggingface-hub` 2.4),
-  and `moshi==0.2.13 --no-deps` (moshi declares `torch<2.10`; 0.2.13 is its newest release and
-  runs on 2.15). Moving a run onto a new env: [docs/finetune.md](../finetune.md).
+- `setup` needs Linux, driver 580+ (CUDA 13), exactly one H100 or H200 (Hopper, compute capability
+  9.0), RTX PRO 6000 Blackwell (12.0, 96 GB) or RTX 5090 (12.0, 32 GB: the phone student's runs,
+  2026-11-23), uv, a C compiler, cmake, network for rustup, and no existing `.venv`. It builds a
+  relocatable `.venv` on free-threaded Python 3.14 ([environment](environment.md#python); Rust for
+  the safetensors and sphn source builds; built aside and moved into place, so a failure leaves
+  none) with Torch `2.15.0+cu134` (CUDA 13.4, the newest build on 2026-11-03), the newest of every
+  pinned dependency (`huggingface-hub` 2.4), and `moshi==0.2.13 --no-deps` (moshi declares
+  `torch<2.10`; 0.2.13 is its newest release and runs on 2.15). Moving a run onto a new env:
+  [docs/finetune.md](../finetune.md#move-a-running-run-to-another-pod).
 - `preflight` checks:
   - a clean tracked tree;
   - free-threaded Python 3.14, exact Torch and Moshi versions; one H100 or H200 with compute

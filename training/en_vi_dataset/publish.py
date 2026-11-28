@@ -3,7 +3,7 @@
 
 Each row holds an English clip of the en_speech corpus (Common Voice 27 and Libriheavy read
 speech) with its transcript and its Vietnamese translation (made by `translate_en_speech`, in git
-at 364091a). The voice-transfer TTS step (training/en_vi_dataset/tts.py)
+at 491422c). The voice-transfer TTS step (training/en_vi_dataset/tts.py)
 fills `vi_audio` and `vi_duration_s` shard by shard. Rows without a translation (transcripts
 without letters) were dropped when the corpus was moved in; the step that moved it is in git at
 a236ad5. It is published as anquachdev/common-vi-en, the one copy used; it was voiced on

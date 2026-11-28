@@ -53,7 +53,7 @@ On real variable-shape batches (31.4 GiB usable VRAM, `--park-states` for valida
 | Wide slices (`student_slices14_wide`, 9 of 1024 × 3, `--freeze-trunk`), the same arguments (`12,288` whole; 2026-11-28) | 21,826 | 0.563 | 27.0 GiB | $0.0065 |
 
 The wide slices' row is after the 2026-11-28 kernels below (0.605 s before them); its breakdown is
-in [student-slices](student-slices.md#wide-slices). `train.py` runs every batch whole (no gradient
+in [student-slices](student-slices.md#speed). `train.py` runs every batch whole (no gradient
 accumulation): the sliced rows are measurements of a trainer option since removed.
 
 ## Slices distillation kernels
@@ -83,4 +83,4 @@ accumulation): the sliced rows are measurements of a trainer option since remove
 - FP8 against bf16 at the wide slices' shapes (one linear's forward and backward, `M` = 12,288):
   1.24–1.6× faster, 3.75% relative error against an fp32 reference (bf16's 0.01–0.03%), the
   rowwise E4M3 error the main transformer's `--fp8` already has.
-- Full table and kernel profiles in [student-slices](student-slices.md#training).
+- Full table and kernel profiles in [student-slices](student-slices.md#speed).

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Profile GRPO's stages on the GPU before a run (docs/grpo_plan.md, phases 1 and 2).
+"""Profile GRPO's stages on the GPU before a run (docs/agent-memory/grpo.md#running).
 
 The policy's fp32 weights and AdamW's two states are held as in training (in pinned host memory
 while a window generates, `model.HostOffload`; with --park-states AdamW's also while the old-logprob
@@ -148,7 +148,7 @@ def profile_generation(
     torch.cuda.empty_cache()
     rollouts = generate(len(sources), max(fitting))
     del generator
-    gc.collect()  # the generator's 6 GiB must not count in phase 2's peaks
+    gc.collect()  # the generator's 6 GiB must not count in the update's peaks
     torch.cuda.empty_cache()
     offload.to_device()
     return rollouts
@@ -286,12 +286,12 @@ def main() -> None:
     report["resident_gib"] = torch.cuda.memory_allocated() / 2**30
     silence_frame = dataset.silence[:codebooks, -1].long().to(device)
 
-    # Phase 1: generation.
+    # Generation.
     parked = [] if teacher is None else list(teacher.parameters())
     rollouts = profile_generation(args, info, lm, optimizer, parked, sources, silence_frame,
                                   report, write)
 
-    # Phase 1: rewards.
+    # Rewards.
     eos_id, pad_id = int(tokenizer.eos_id()), int(tokenizer.pad_id())
     jobs = []
     for group, index in enumerate(stream_ids):
@@ -312,7 +312,7 @@ def main() -> None:
           f"{args.reward_workers} workers", flush=True)
     write(report)
 
-    # Phase 2: π_old's logprob pass and the update's forward and backward.
+    # π_old's logprob pass and the update's forward and backward.
     codes = torch.cat([rollouts, sources.to(torch.int32)], dim=1)
     delays = grpo_objective.scored_delays(lm, teacher)
     keep = grpo_objective.kept_tokens(rollouts, torch.full((len(rollouts),), args.frames), delays, eos_id)

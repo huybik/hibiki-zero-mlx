@@ -172,5 +172,4 @@ peak < 1.1, catches babble/clipping), **ASR-BLEU** vs the teacher, and the **80 
 
 *Foundation model: [Hibiki-Zero](https://github.com/kyutai-labs/hibiki-zero) (CC BY-NC-SA 4.0) ·
 [paper](https://arxiv.org/abs/2602.11072) · [tech report](https://kyutai.org/blog/2026-02-12-hibiki-zero).
-Engineering plans: [`docs/finetune.md`](../docs/finetune.md) (Track A water-test),
-[`docs/distill_plan.md`](../docs/distill_plan.md) (Track A + B in depth).*
+Engineering: [`docs/finetune.md`](../finetune.md) (Track A, the pod guide).*

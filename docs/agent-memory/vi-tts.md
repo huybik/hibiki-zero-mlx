@@ -8,7 +8,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Purpose](#purpose) · [Recipe](#recip
 
 ## Purpose
 
-Step 3 of phase 1 in [docs/vi_en_parity_plan.md](../vi_en_parity_plan.md): each `en_speech` row of
+Each `en_speech` row of
 the EN-VI dataset ([en-vi-speech-dataset](en-vi-speech-dataset.md)) gets its Vietnamese line
 (`text_vi`) spoken in the voice of its own English clip. The user chose VieNeu-TTS v3 Turbo on
 the Mac on 2026-10-23, after Fish Drama 3 on OpenRouter came to ~$1,430 for the corpus (715M

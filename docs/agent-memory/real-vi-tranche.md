@@ -1,11 +1,13 @@
 # Real-Vietnamese tranche
 
-Read when choosing or building the real-Vietnamese source data (plan stage 1.3), its models and
-pipeline, or its licences. The corpora, their licences and measured layouts are in
-[vi-corpora](vi-corpora.md); the translation is in [tranche-translate](tranche-translate.md), the
-English TTS in [tranche-tts](tranche-tts.md), the cache build in [tranche-cache](tranche-cache.md).
+Read when choosing or building the real-Vietnamese source data, its models and pipeline, or its
+licences, or reading what its SFT rounds measured. The corpora, their licences and measured layouts
+are in [vi-corpora](vi-corpora.md); the translation is in [tranche-translate](tranche-translate.md),
+the English TTS in [tranche-tts](tranche-tts.md), the cache build in
+[tranche-cache](tranche-cache.md).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [English TTS](#english-tts) ·
-[First tranche](#first-tranche) · [Models](#models) · [Pipeline](#pipeline) · [Filters](#filters)
+[First tranche](#first-tranche) · [SFT results](#sft-results) · [Models](#models) ·
+[Pipeline](#pipeline) · [Filters](#filters)
 
 Every Vietnamese source the model has trained on is VieNeu TTS. The channel (rooms, noise, phone
 bands) costs ~5 of the 15–18 chrF between held-out TTS and FLEURS dev; the rest is real voices and
@@ -66,8 +68,8 @@ ingested and heard whole: their ingest and ASR pass, the bake-off and the ASR ch
   - The card of `REPO` declares the segments configs (`pho-segments`, `vivoice-segments`,
     `giga-segments`, `yodas-segments`, `audio` as Audio) beside PhoMT's `default`, so the viewer and `datasets`
     decode those. `en_audio` has no config: its readers decode the Opus bytes themselves.
-- First tranche: ~2,000 h. The FLEURS and MultiMed lift per 1,000 h decides the scale-up, toward
-  ~10k h with more GigaSpeech 2 and YODAS ([First tranche](#first-tranche)).
+- First tranche: ~2,000 h. The FLEURS and MultiMed lift per 1,000 h decides the scale-up toward
+  ~10k h ([SFT results](#sft-results)); the paper's 850 h of Italian started from related languages.
 - A commercial build still needs a legal sign-off on:
   - YODAS's CC BY, which each uploader declared. Uploaders cannot be credited, because the
     dataset scrambles video ids, and some uploads are re-uploads of other people's content.
@@ -98,6 +100,68 @@ Turbo from YODAS's shard 0004 on, the voicer that now runs both ways: [tranche-t
   ASR ~1 h, the translation ~1 h if it runs on the box, alignment less: 1–3 days
   of the box, ~$35–100. Box time, not money, bounds the scale-up; past ~5k h a second GPU for generation
   pays.
+
+## SFT results
+
+Test sets are `eval.py` calls at batch 64, `--seed 43`, text only, before the input level stage
+(2026-11-12), comparable only within one call; the runs' boxes are in [tranche-box](tranche-box.md).
+
+- **The start**: run 2, `en_speech_noisy_epoch2` (2026-11-04), one epoch of the noisy `en_speech`
+  cache after run 1's clean one, its final model `offline_best/` on the Hub: FLEURS dev 29.47,
+  teacher-forced loss 2.6108; against run 1, FLEURS test chrF 29.5 vs 24.7 (BLEU 5.4 vs 4.0, 653 vs
+  378 of 857 rows ended), MultiMed-ST select 24.9 vs 23.3, final 24.7 vs 23.2
+  (`<run>/eval/test_step*/` on the Hub). FLEURS BLEU stayed near 5 against 15–20 on held-out TTS
+  (step 90,000's n-gram precisions 28, 6, 2 and 1%, hypotheses 19% long): on real speech it drifted
+  from the source (paraphrase, invented content).
+- **The rate** (user, 2026-11-04: a learning-rate test, then a third VI→EN epoch only if a higher
+  rate won): 10k steps from run 2's final model (5% warmup, cosine to 0, `--seed 44`, the noisy
+  cache), validated every 2,500; it stopped at 1e-5 because an earlier recipe collapsed into silence
+  at 3e-5 to 5e-5 (the paper's language stage: 3e-5 with ~15× more audio a step). None beat it:
+
+  | Peak LR | FLEURS dev chrF at 2.5k / 5k / 7.5k / 10k | Rows ended at 10k | TF loss at 10k |
+  |---|---|---:|---:|
+  | 1e-6 | 30.1 / 29.2 / 29.9 / 29.0 | 289 | 2.614 |
+  | 3e-6 | 28.3 / 27.6 / 29.2 / 29.2 | 291 | 2.621 |
+  | 1e-5 | 26.0 / 27.0 / 27.2 / 28.9 | 314 | 2.647 |
+
+  A higher rate first knocks the model back (−2 chrF at 3e-6, −3.4 at 1e-5) and only recovers as the
+  cosine reaches 0; 1e-6 stays within FLEURS dev's ±0.6 noise. So no third epoch, and the tranche
+  SFT, on new data, took 3e-6, the highest rate whose dip recovers.
+- **Round 3**, `tranche_epoch1b` (2026-11-06): one epoch of the first tranche's three caches
+  (777,090 rows, 1,760 h) from run 2's final model, peak 3e-6, `--seed 45`; its final model the best
+  (FLEURS dev 39.58). Against run 2 in one call (`tranche_epoch1b/eval/test_step026176/` on the
+  Hub): FLEURS test chrF 38.6 vs 29.5 (BLEU 10.5 vs 5.4, 504 vs 653 rows ended), MultiMed-ST select
+  34.6 vs 24.9 and final 34.8 vs 24.7 (BLEU 9.6 and 9.8 vs 3.0 and 3.1).
+- **Round 4**, `full_epoch4b` (2026-11-10, the H200): one epoch of every tranche cache plus 150
+  noisy `en_speech` shards (4.44M rows, 6,737 h, 57,368 steps of 8,192 frames) from round 3's final
+  model, peak 3e-6, `--seed 46`; it dipped 2.5 chrF under its start on FLEURS dev and climbed back
+  as the cosine fell. One call a model, chrF (outputs were on the box only):
+
+  | Set (rows) | Run 2 | Round 3 | Round 4 | Round 4 BLEU (round 3) |
+  |---|---:|---:|---:|---:|
+  | FLEURS test (857) | 29.0 | 38.2 | 37.9 | 10.8 (10.4) |
+  | MultiMed-ST select (1,718) | 24.8 | 34.7 | 37.3 | 11.5 (9.6) |
+  | MultiMed-ST final (1,719) | 24.7 | 34.7 | 37.6 | 11.8 (9.7) |
+  | `giga-heldout` (1,000) | 30.4 | 51.3 | 61.8 | 36.4 (24.9) |
+  | `en-vi-val` cv27 / libriheavy (180 each) | 45.2 / 45.5 | 45.3 / 44.0 | 43.0 / 43.4 | 16.9 / 17.7 (16.3 / 16.5) |
+  | `en-vi-val-noisy` cv27 / libriheavy | 39.5 / 42.0 | 40.1 / 41.4 | 39.3 / 41.5 | 13.2 / 16.7 (12.0 / 15.5) |
+
+  3.4 times the real speech moved MultiMed-ST ~+3 and GigaSpeech 2's own held-out recordings +10.5,
+  FLEURS nothing (−0.4, inside its noise), the four held-out TTS sets −0.9; it answers sooner
+  (FLEURS median end offset 4.0 s against 4.3) and runs less long (length ratio 1.10 against 1.19).
+  GigaSpeech 2 is 81% of its rows: short clips (median 4.2 s), fast speech, a short delay (0.9 s).
+- **Round 4e**, `full_epoch4e` (2026-11-10, an H100; the user: redo round 4 if its test sets were
+  not good, then, shown them, with more `en_speech`): round 4 from round 3's final model with 500
+  noisy `en_speech` shards (2,481 h, 29% of 8,456 h) in 4,608-frame batches (131,659 steps). Both in
+  one session, round 4e against round 4: FLEURS test 37.0 vs 38.3, MultiMed-ST select / final 37.2 /
+  37.1 vs 37.3 / 37.4, `giga-heldout` 61.5 vs 62.3, `en-vi-val` 44.3 / 44.5 vs 44.1 / 43.9,
+  `en-vi-val-noisy` 39.4 / 43.4 vs 40.4 / 41.3. So 3.4 times the `en_speech` and 2.3 times the
+  updates (both changed at once) lost every real-speech set while ending more outputs (FLEURS EOS
+  613 of 857 against 556), and round 4's final model (`full_epoch4b/best/best_step057368`) is the
+  VI→EN start of the [two-way run](two-way.md#two-way-run).
+- **The scale-up** is open: more GigaSpeech 2 moved FLEURS by nothing (round 4), and ~1,000 h of
+  YODAS3 gained nothing on real Vietnamese ([tranche-yodas](tranche-yodas.md#pilot-results)); the
+  user decides (2026-11-27).
 
 ## Models
 

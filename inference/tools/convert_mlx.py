@@ -40,7 +40,7 @@ BASE_TOKENIZER = "tokenizer_spm_48k_multi6_2.model"
 GROUP_SIZE = {4: 32, 6: 64}
 # The layers fewer bits hurt most, at 8 bits, group size 32: the embeddings, the text head and
 # the depformer slices' input and output projections (q3 there made the 3B babble;
-# docs/vision/reports/inference_matrix.md), and the audio heads a heads student has in their
+# docs/vision/reports/inference_matrix.md in git at 4fb389e), and the audio heads a heads student has in their
 # place (`depformer.linear`). Every other Linear, the transformer layers', takes --bits.
 EIGHT_BITS = re.compile(
     r"text_emb|text_linear|audio_embs\.\d+"

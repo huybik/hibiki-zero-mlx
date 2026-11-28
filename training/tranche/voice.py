@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """VieNeu-TTS v3 Turbo voicing both ways, each row in its own speaker's voice, on its engine (vieneu/engine.py)
-([tranche-tts](../../docs/agent-memory/tranche-tts.md); speed: [tranche-tts-scaleup](../../docs/agent-memory/tranche-tts-scaleup.md#optimizing-vieneu)):
+([tranche-tts](../../docs/agent-memory/tranche-tts.md); speed: its [optimizing-vieneu](../../docs/agent-memory/tranche-tts.md#optimizing-vieneu)):
 - English for the real-Vietnamese tranche (`run <source>`): each segments row's text_en from its Vietnamese clip;
 - Vietnamese for the EN-VI dataset (`run en_speech`): each en_speech train row's text_vi from its English clip, where
   the Vietnamese the dataset holds (the Mac's MLX voicing, training/en_vi_dataset/tts.py) is broken.

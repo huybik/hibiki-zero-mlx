@@ -181,7 +181,7 @@ The same benchmark by GPU (one epoch is about 131,700 steps at batch_frames=4608
   - The card: bf16 GEMMs at the model's shapes reach 380–444 TFLOP/s, FP8 (`torch._scaled_mm`,
     rowwise) 650–735. Causal GQA attention forward and backward (8 streams of 1,536 frames,
     16/8 heads of 128): flash 1.53 ms, cuDNN 1.62, memory-efficient 4.41.
-  - The heads student's distillation (`restart.sh student-heads`' arguments, 12,288-frame
+  - The heads student's distillation (the heads SFT run's arguments, [student-heads](student-heads.md#sft-run); 12,288-frame
     batches, steps 151–300 on the `en-vi` `en_speech` cache) takes 0.564 s a step (0.563 and
     0.565 repeated; 20,700 frames/s), against the H100's 0.336. It sits 99% busy at ~595 W of its
     600 W cap and peaks at 44 GiB.
@@ -198,7 +198,7 @@ The same benchmark by GPU (one epoch is about 131,700 steps at batch_frames=4608
       positions. bf16 rounding alone gives 5e-4.
     - Not taken for the heads student (user, 2026-11-19). The saving is ~3–4 h (~$4), and the
       bf16 teacher keeps the comparison with the depformer student clean. The slices' stages
-      take it ([student-slices](student-slices.md#training)).
+      take it ([student-slices](student-slices.md#speed)).
   - Two fresh heads runs on the same batches differ by up to ~0.2 in loss by step 300, as on the
     H100 ([phone-student](phone-student.md#checks)).
   - The heads student at 16 codebooks: 0.694 s a step (+23%; 16,900 frames/s) and a 50.9 GiB peak,
@@ -263,7 +263,7 @@ The same benchmark by GPU (one epoch is about 131,700 steps at batch_frames=4608
     batch (the 30 ms) and a 105-row tail, which understates that size.
   - Batch size changes the scores (FLEURS dev chrF 29.07, 29.40, 29.69 at 64, 128, 256:
     sampling noise), so compare checkpoints at one batch size; the test-set scores of both runs
-    ([plan](../vi_en_parity_plan.md#order)) are at 64. Size GRPO rollouts and new standalone
+    ([real-vi-tranche](real-vi-tranche.md#sft-results)) are at 64. Size GRPO rollouts and new standalone
     scoring larger.
   - py-spy cannot attach in the pod's container (ptrace denied); `nsys` is installed there for
     a kernel timeline.

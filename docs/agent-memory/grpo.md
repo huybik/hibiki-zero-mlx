@@ -2,25 +2,48 @@
 
 Read when touching `training/finetune/grpo.py`, `grpo_rollout.py`, `grpo_objective.py`,
 `grpo_profile.py`, `rewards.py` or `h100.sh grpo`.
-Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) · [Checks](#checks) · [Running](#running)
+Back to [CONTEXT.md](../../CONTEXT.md) · [The paper](#the-paper) · [Design](#design) ·
+[Checks](#checks) · [Running](#running)
 
-The stage after SFT ([plan](../grpo_plan.md)): the paper's GRPO with BLEU process rewards, on
-streams of the `--cache-dir` caches. The first run is on the two-way model, both directions
-(user, 2026-11-10; [plan](../vi_en_parity_plan.md#4-grpo) lists what that adds: both
-directions' evaluation sets, a promotion rule over both, the Vietnamese tokenizer for the
-EN→VI rewards). Checkpoints, resume and logs are the SFT run's
-([sft-recovery](sft-recovery.md)), and evaluation is SFT validation's free-running pass
+The paper's GRPO with BLEU process rewards, on streams of the `--cache-dir` caches, both directions
+on the two-way model (user, 2026-11-10). It comes after every SFT stage (user, 2026-11-04: SFT on
+new data retrains the timing its data teaches and undoes what RL tuned, as
+[teacher-next](teacher-next.md#decision) found; the paper's order is base, fine-tune, then RL) and
+before distillation, whose students inherit its timing. Checkpoints, resume and logs are the SFT
+run's ([sft-recovery](sft-recovery.md)), evaluation SFT validation's free-running pass
 ([sft-evaluation](sft-evaluation.md#checkpoint-selection)).
+
+## The paper
+
+Its RL stage ([arXiv 2602.11072v2](https://arxiv.org/abs/2602.11072), §3.3 and §4.2.5, checked
+2026-11-04) sets the defaults: no KL term; 30–75 s inputs (`--stream-seconds`); G = 4 rollouts at
+temperature 0.8 and top-k 250 on every token, never stopping at EOS; Eq. 3's reward
+r = (1 − α)·BLEU(ŷ_t, y_t) + α·BLEU(ŷ_T, y_T) at α = 0.4 (`rewards.ALPHA`); the clipped ratio at
+ε = 0.2, text weighted c_0 = 100 against 1 a codebook; τ = 20; lr 2e-7; 32 inputs (128 rollouts)
+an update; 2,000 updates, evaluated every 10·τ. It names no optimizer: here SFT's fused AdamW
+(0.9, 0.95), weight decay 0.1, clip 1.0. Its rollouts are a fixed 1,500 frames (120 s) and its
+reward frames close every n_w = 8 input words; here they follow the stream ([Design](#design)).
+Its findings, for tuning:
+
+- y_t includes the sentence being spoken, which is what pushes latency down; the full reference
+  improves quality but costs latency; a higher α gives better quality and more lag.
+- A regular reward pattern along the input beat other placements and n_w < 8 gained nothing, so
+  source time stands in fairly for words.
+- RL only sharpens what SFT left room for: it cannot teach a model supervised at full-sentence
+  delay to start early. The caches delay each target by U[0, 0.5 × its source] (its δ = 0.5).
+- Its train BLEU ran ~60 against ~30 in evaluation: rewards fit the training references' style,
+  so select on real speech (FLEURS dev), never on rollout BLEU.
+- Not built: an α sweep, a penalty on speech while the source is silent (rooms make such text
+  cost BLEU, [noisy-source](noisy-source.md#rooms)); add one only if the rollouts show a need.
 
 ## Design
 
 - **A window** is `--tau` (20) updates. Each window:
   1. a bf16 copy of the policy samples `--group` (4) rollouts for each of the window's
-     `--streams` (32) × 20 streams. Updates take the planned streams in a seeded order: planning
-     keeps a document's rows together, so in plan order one long recording (~75 streams) would
-     fill 2–3 updates. The plan is SFT's, late starts included: a late teacher target, which GRPO
-     never uses, still pushes the next source later (median gap after a late row 4.8 s against
-     2.2 s in `vi-en`);
+     `--streams` (32) × 20 streams, taken in a seeded order: planning keeps a document's rows
+     together, so in plan order one long recording (~75 streams) would fill 2–3 updates. The plan
+     is SFT's (a tenth single rows), late starts included: a late target, which GRPO never uses,
+     still pushes the next source later (median gap after a late row 4.8 s against 2.2 s, `vi-en`);
   2. CPU workers compute the rewards as each generation batch lands;
   3. the policy scores every rollout, giving π_old's logprobs.
 - **A phone student** (`--config-path` its cut's config) gets streams cut to its codebooks, as the
@@ -38,17 +61,15 @@ EN→VI rewards). Checkpoints, resume and logs are the SFT run's
     codebook delayed d frames stops d frames early. So a rollout's kept tokens do not depend on
     the rollouts it shares a batch or a micro-batch with.
 - **After a rollout's first text EOS**, its text tokens and its audio from the EOS frame on stay
-  out of the loss (`kept_tokens`), as SFT streams end. No reward reads them, so training them
-  would only add noise; in a single-row stream they are most of the frames. They stay in place as
-  inputs: set to -1, they would change the context of the delayed codebooks in the two frames
-  before the EOS (shown on a tiny CPU model). `eos_rate` in the train log is the share of
-  rollouts that ended.
+  out of the loss (`kept_tokens`), as SFT streams end: no reward reads them, and in a single-row
+  stream they are most of the frames. They stay in place as inputs: set to -1, they would change
+  the delayed codebooks' context in the two frames before the EOS (shown on a tiny CPU model).
+  `eos_rate` in the train log is the share of rollouts that ended.
 - **An update** takes its own 128 rollouts in `--micro-batch` forwards, cut within its own rows,
   each as long as its rows' last kept token needs, in 16-frame buckets (`forward_frames`,
-  `micro_frames`): the model is causal, so the frames after it change no kept logit. π_old's
-  pass cuts them the same way, because another batch shape picks other kernels. Every rollout
-  is used by exactly one update. The train log's `rollout_frames` and `forward_frames` are an
-  update's mean rollout and forward lengths.
+  `micro_frames`): the model is causal. π_old's pass cuts them the same way (another batch shape
+  picks other kernels). Every rollout serves exactly one update. The train log's `rollout_frames`
+  and `forward_frames` are an update's mean lengths.
 - **Rollout layout:** rollouts replay the stream's cached Vietnamese through `LMGen` with
   `stop_on_eos` off, and are stored in the cache's training layout (`grpo_rollout.rollout`).
   - `LMGen` reads the input given at step s as source frame s − 1 (step 0's input is never read).
@@ -72,11 +93,12 @@ EN→VI rewards). Checkpoints, resume and logs are the SFT run's
     included. A row's reference is its cache text stream.
   - Texts are decoded as evaluation decodes (`generation.decode_text_batch`): tokens above PAD, and a
     rollout's text ends at its first EOS, so an early EOS loses the rest of the translation.
-  - A boundary follows every 31 frames (2.5 s) of Vietnamese speech, plus one at T, because the
-    cache has no Vietnamese words.
+  - A boundary follows every 31 frames (2.5 s, about 8 syllables at the TTS's pace) of source
+    speech, plus one at T, which the paper lacks, so the tail is trained by the final BLEU: the
+    cache has no source words.
   - Normalization z-scores over the group with its unbiased std plus 1e-4, so a frame where every
     rollout scores the same gets 0. Centered advantages (r − mean, Dr. GRPO) lost to it on the
-    heads student and are not in the code ([heads-on-policy-runs](heads-on-policy-runs.md#probe-results)).
+    heads student and are not in the code ([student-heads](student-heads.md#on-policy-runs)).
 - **A teacher** (`--teacher-weight`) adds the reverse KL to it on the rollouts, or alone with
   `--reward-coef 0`: [on-policy-distillation](on-policy-distillation.md); the 3B's own start as
   a KL anchor: [exposure-bias](exposure-bias.md#anchored-grpo).
@@ -89,30 +111,27 @@ EN→VI rewards). Checkpoints, resume and logs are the SFT run's
   and whose median end offset on each is at most `LATENCY_LIMIT_S` (3 s).
   The rewards need nothing per direction: a row's reference is its own text track decoded with
   the run's tokenizer (the start weight's, the Vietnamese swap), Vietnamese for an `en-vi` row.
-  - The limit: quality first (user, 2026-11-22: "latency can be bit more relax"). It was the start's
-    offset (update 0's) plus 0.5 s, which blocked every `both_heads_z2` checkpoint; since 2026-11-25
-    it is 3 s fixed, both ways and every run. The user asked whether it should be (2026-11-25); the
-    agent implemented it and the user has not objected (1 s of slack, #181, for one merge first).
-    The start's offset varies 0.1–0.3 s between runs; 3B starts are 2.7–4.1 s (VI→EN) and 3.4–3.7
+  - The limit: quality first (user, 2026-11-22: "latency can be bit more relax"). The start's
+    offset (update 0's) plus 0.5 s blocked every `both_heads_z2` checkpoint, so since 2026-11-25 it
+    is 3 s fixed, both ways and every run (the user asked whether it should be; the agent
+    implemented it and the user has not objected). 3B starts are 2.7–4.1 s (VI→EN) and 3.4–3.7
     (EN→VI), so update 0 can be late. A silent start no longer stops the run. Blocked is not kept.
-  - `val_log.jsonl` records each evaluation's `healthy`, `on_time` and `promoted` (this step is
-    now the best).
-- **Length:** `--updates` defaults to the paper's 2,000. Every evaluation promotes, so a run that
-  has stopped improving is simply stopped; its stop cannot be extended.
+  - `val_log.jsonl` records each evaluation's `healthy`, `on_time` and `promoted` (now the best).
+- **Length:** `--updates` defaults to the paper's 2,000; a run that stops improving is stopped
+  (every evaluation promotes), and its stop cannot be extended.
 - **Losing work:** `hf_sync` uploads only evaluation-step pairs, so a lost pod costs up to
   `--eval-every` (200) updates. A preemption on the same disk costs at most a window.
 - **Saves** land on window boundaries (`--save-every` 20 updates, and `--updates` a multiple of
   τ). A resume starts its window again with the same seeds, unique to each window and batch
   (32-bit, from `SeedSequence((seed, step, batch))`).
-- **Reward workers** are forked when the pool starts, before CUDA and any thread. A fork pool
-  starts all its workers at the first submit only from Python 3.11, which GRPO requires.
-  - Forked workers also hold the launcher's run lock, and a pool never notices its parent dying.
-  - So each worker sets `PR_SET_PDEATHSIG` and dies with the trainer. Otherwise a killed trainer
-    would leave workers holding the lock, and every relaunch would exit "already running".
+- **Reward workers** are forked when the pool starts, before CUDA and any thread (a fork pool
+  starts all its workers at the first submit only from Python 3.11, which GRPO requires). They
+  hold the launcher's run lock and a pool never notices its parent dying, so each sets
+  `PR_SET_PDEATHSIG` and dies with the trainer; else every relaunch would exit "already running".
 
 ## Checks
 
-On the Mac (MPS, bf16 upstream model, 2026-11-04):
+On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Running](#running)):
 
 - **Reward math:** on a hand-built stream, an on-time correct rollout beats the same words late,
   which beats one wrong word, which beats silence. Advantages are suffix sums of the normalized
@@ -124,8 +143,6 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04):
   loss −Σ c·A, and a step along the gradient raised Σ c·A·logp (a no-grad old pass: ratio
   1.0012, 6 tokens clipped).
 
-The CUDA profile and dry run are under [Running](#running).
-
 ## Running
 
 - **Optimize it heavily before its full run, on the box it runs on** (user, 2026-11-10: "remember
@@ -133,7 +150,7 @@ The CUDA profile and dry run are under [Running](#running).
   halve an update (measured below):
   - the fp32 policy and AdamW's states wait in pinned host memory while a window generates
     (`HostOffload`: 35 → 5.8 GiB resident, so generation batches of 512 rows fit, not 256; a 32 GB
-    card needs [`--park-states`](heads-on-policy-runs.md#on-the-5090) too);
+    card needs [`--park-states`](phone-student.md#parking) too);
   - rollouts are as long as their stream plus evaluation's tail, and forwards are cut to their
     last kept token ([A rollout's length](#design)). The user approved moving the last reward
     there (2026-11-10, again 2026-11-13).
@@ -142,13 +159,11 @@ The CUDA profile and dry run are under [Running](#running).
   8-bit AdamW states were measured and rejected ([sft-speed](sft-speed.md#measurements)).
 - **The GPU's idle between stages** (2026-11-14, 40 updates from the two-way model, each host step
   timed; `/Volumes/data/hibiki-zero-evals/box-60447659/idle_prof/`): a steady window (20 updates,
-  406 s) idled ~14 s. ~8 s was a `gc.collect()` after each generation batch (1.9 s each), ~1 s
-  the one after the window's generator is dropped, 1.9 s moving the states, ~2 s each batch's
-  warm-up and graph capture, 0.4 s `empty_cache`. Dropping the per-batch collection (#124) cut
-  generation's gaps 8.4 → 0.7 s a window, but the window's end collection rose 1.1 → 5.2 s (the
-  ~2.6M objects of garbage a window leaves) and updates spiked to 8–12 s four times where main's
-  held 6.5–7.1. At best ~1%, inside one run's noise, so it was closed (2026-11-15) and the
-  collection stays.
+  406 s) idled ~14 s: ~8 s of `gc.collect()` after each generation batch (1.9 s each), ~1 s the
+  one after the window's generator is dropped, 1.9 s moving the states, ~2 s each batch's warm-up
+  and graph capture, 0.4 s `empty_cache`. Without the per-batch collection generation's gaps fell
+  8.4 → 0.7 s a window, but the window's end collection rose 1.1 → 5.2 s (~2.6M objects) and
+  updates spiked to 8–12 s against 6.5–7.1: at best ~1%, inside one run's noise, so it stays.
 - **Profile first, on the pod**, with `nvidia-smi` sampled beside it: `python -m
   training.finetune.grpo_profile --cache-dir … --pair-cache-dir … --model-weight START --out-dir …`
   times generation at each `--gen-batch` (after compilation, graph captures in), the rewards
@@ -170,27 +185,22 @@ The CUDA profile and dry run are under [Running](#running).
   | First update's ratio | exactly 1 |
 
   The profiler's estimate for the first window at its own lengths (640 streams; rollouts average
-  819 frames and forwards 635 after the EOS cut; 90% of rollouts end) at `--gen-frames 614400`
-  (512 rows of 1,200): ~11.7 s of generation, ~1.6 s of old logprobs and ~5.3 s of update, so
-  ~18.6 s an update. The profile overstates the short forwards' speed: in a run (2026-11-13, the
-  end-to-end check below) an update took ~20.5 s, with ~11.0 s of generation, 2.4 s of old
-  logprobs and 7.0 s of update. That compares with main's full-length rollouts at 34.4 s on the
-  same streams. So 800 updates take ~4.9 h and 2,000 ~12 h with the evaluations (~3.7 min each);
-  the rollouts' mean final BLEU was 33.5.
-- **The cut changes almost no reward** (2026-11-13). The same full-length rollouts were scored
-  over 1,200 frames and over their cut length: the final model, GRPO's first 128 streams in its
-  seeded order, 4 rollouts each.
+  819 frames and forwards 635 after the EOS cut; 90% end) at `--gen-frames 614400` (512 rows of
+  1,200): ~11.7 s of generation, ~1.6 s of old logprobs, ~5.3 s of update, ~18.6 s an update. It
+  overstates the short forwards' speed: in the end-to-end check below an update took ~20.5 s
+  (~11.0 / 2.4 / 7.0 s), against 34.4 s with full-length rollouts on the same streams. So 800
+  updates take ~4.9 h and 2,000 ~12 h with the evaluations (~3.7 min each); final BLEU 33.5.
+- **The cut changes almost no reward** (2026-11-13): the same full-length rollouts scored over
+  1,200 frames and over their cut length (the final model, GRPO's first 128 streams, 4 each).
 
   | Direction | Groups | Final BLEU, full / cut | Words past the cut | Same best rollout | Rank correlation |
   |---|---|---|---|---|---|
   | EN→VI | 75 | 26.92 / 26.98 | 0.34% | 100% | 0.989 |
   | VI→EN | 53 | 37.55 / 37.56 | 0.07% | 98% | 0.989 |
 
-  So what the cut drops is the rare late babble, and the groups' order, which the advantages
-  follow, holds.
-- **End-to-end check** (2026-11-13, on 60447659, no Hub). A 40-update run at the launcher's
-  sizes was stopped after its step-20 pair and resumed. Beside it, main ran 20 updates on the
-  same streams.
+  The cut drops the rare late babble, and the groups' order, which the advantages follow, holds.
+- **End-to-end check** (2026-11-13, on 60447659, no Hub): a 40-update run at the launcher's sizes,
+  stopped after its step-20 pair and resumed, beside main's 20 updates on the same streams.
   - The first ratio was exactly 1 at the start and after the resume. No recompile landed
     between π_old's pass and an update.
   - The resumed state equalled the saved pair bit for bit, and every `HostOffload` round trip
@@ -204,33 +214,27 @@ The CUDA profile and dry run are under [Running](#running).
     0.922 against 0.920, with no systematic difference in loss or clipping.
   - Each process pays once: ~63–80 s of compilation in its first π_old pass, and 10–19 s each
     to pin the writer's and the offload's buffers.
-  - A resumed window draws statistically equivalent rollouts, not identical ones: generation
-    isn't bit-reproducible across processes.
-  - Evaluation itself moves ~±0.7 chrF between runs of the same weights, so judge a trend over
-    several evaluations, not one.
-- **Profiled on the H200 box** (2026-11-10, alone on the GPU, round 4's final model): generation
-  at 192 / 512 / 640 rows 25.1 / 44.4 / 52.3 ms a step (6.36 / 9.60 / 10.17 rollouts/s, peak
-  66 / 107 / 124 GiB); π_old's logprobs 53,100–62,300 and the update 16,200–20,400 frames/s at
-  micro-batch 2–6. Then every rollout ran 1,202 steps and every forward 1,200 frames; the H100
-  profile above has the cut rollouts and forwards.
-- **The start policy** loads as SFT's does (`model.load_policy`), so its text EOS input row
-  is reset to PAD's ([sft-training](sft-training.md#trainer)). Rollouts and scoring share the
-  row, and the first ratio is still 1.
-- **A failed evaluation promotes nothing**, though its pair still reaches the Hub. The non-empty
-  gate allows a tenth of a set's rows ([sft-evaluation](sft-evaluation.md#checkpoint-selection)).
+  - A resumed window draws statistically equivalent rollouts, not identical ones (generation
+    isn't bit-reproducible across processes), and evaluation moves ~±0.7 chrF between runs of the
+    same weights, so judge a trend over several evaluations, not one.
+- **On the H200 box** (2026-11-10, alone on the GPU, round 4's final model, every rollout 1,202
+  steps and every forward 1,200 frames, before the cut): generation at 192 / 512 / 640 rows 25.1 /
+  44.4 / 52.3 ms a step (6.36 / 9.60 / 10.17 rollouts/s, peak 66 / 107 / 124 GiB); π_old's
+  logprobs 53,100–62,300 and the update 16,200–20,400 frames/s at micro-batch 2–6.
+- **The start policy** loads as SFT's does (`model.load_policy`): its text EOS input row is reset
+  to PAD's ([sft-training](sft-training.md#trainer)); rollouts and scoring share it, ratio still 1.
+- **A failed evaluation promotes nothing**, though its pair still reaches the Hub (the non-empty
+  gate: [sft-evaluation](sft-evaluation.md#checkpoint-selection)).
 - **The gradient norm's scale** (0.42–0.95 million before clipping in a 2026-11-06 dry run,
   against SFT's ~8–15): the loss sums over every kept token of the update's 128 rollouts
-  (Σ_q c_q Σ_t, as the paper writes it), so its norm runs ~10⁵ times SFT's mean loss. Clip 1.0
-  rescales it, AdamW's step ignores scale, and a clipped parameter gradient (~2e-5) stays far
-  above eps 1e-8, so it changes nothing.
+  (Σ_q c_q Σ_t, as the paper writes it). Clip 1.0 rescales it, AdamW's step ignores scale, and a
+  clipped parameter gradient (~2e-5) stays far above eps 1e-8, so it changes nothing.
 - **The two-way run** (user, 2026-11-13): `grpo_launch.sh grpo_twoway
   weights/twoway_final.safetensors`, the two-way SFT's final model
   (`runs/twoway_sft/model_step287558.safetensors`, hard-linked into `weights/`), `--updates
-  2000`, judged at 800 from its evaluations (every 200, against update 0 too, since promotion
-  only compares checkpoints), going on while the selecting chrF still rises beyond that noise.
-  The rate is constant, so the longer `--updates` is the same run up to 800. Its caches: the
-  tranche's real Vietnamese speech to English, English to Vietnamese from its voice-cloned
-  English and `en_speech`'s real recordings.
+  2000` (the rate is constant), judged at 800 against update 0 too and continued while the
+  selecting chrF still rose beyond noise. Its caches: the tranche's real Vietnamese speech to
+  English, English to Vietnamese from its voice-cloned English and `en_speech`'s recordings.
   - **Its evaluations** (`runs/grpo_twoway/val_log.jsonl`; "selecting" is the mean chrF of FLEURS
     dev both ways, "of 8" the mean over all eight sets, "EOS" the share of the eight sets' 1,833
     rows that emit the text EOS; every set passes its gates at every update):
@@ -250,16 +254,14 @@ The CUDA profile and dry run are under [Running](#running).
 
     800 looked like a plateau; the user had it go on to 1,000 ("maybe try one more 1k before we
     stop it", 2026-11-13), which set a new best. It went on toward 2,000, to stop after two
-    evaluations in a row without a new best while the mean of 8 stopped rising too (1,600 was no
-    best, but its mean of 8 rose): a set's chrF moves ~±0.7 between evaluations, so
-    the +0.1 at 1,200 was within noise, and 1,400's +0.8 (both directions up) is not. 200
-    updates take ~70 min with their evaluation. 1,800 met the rule, so the run was stopped there
-    (TERM to the launcher, 2026-11-14 06:51 UTC+7); its best is update 1,400.
+    evaluations in a row without a new best while the mean of 8 stopped rising too (a set's chrF
+    moves ~±0.7 between evaluations: 1,200's +0.1 was noise, 1,400's +0.8, both directions up, is
+    not). 200 updates take ~70 min with their evaluation. 1,800 met the rule, so the run was
+    stopped there (TERM to the launcher, 2026-11-14 06:51 UTC+7); its best is update 1,400.
   - **Its EOS share falls** while the train log's `eos_rate` rises (0.93 at update 1 to 0.96):
-    no reward pays for an EOS, and one before a stream's last row loses the rest of its text
-    ([rewards](#design)), so on validation's single rows the policy holds it back more often,
-    while the last word comes sooner (the end offsets above). The live runtimes never stop at an
-    EOS, so for them a missing one costs nothing.
+    no reward pays for an EOS, and one before a stream's last row loses the rest of its text, so
+    on validation's single rows the policy holds it back more often, while the last word comes
+    sooner. The live runtimes never stop at an EOS, so for them a missing one costs nothing.
   - **Its test sets** (2026-11-14, `eval.py` seed 43 on the 11 two-way test sets, 7,015 rows):
     the mean chrF goes 41.12 (update 0) → 45.48 (1,400) → 45.68 (1,800). 1,400 beats update 0
     on every set (+2.6 FLEURS-vi test, +4.9 FLEURS-en test, up to +5.9), ends sooner (FLEURS
@@ -279,21 +281,19 @@ The CUDA profile and dry run are under [Running](#running).
   - **Its caches** (from 2026-11-23): the tranche's VI→EN rows; EN→VI, the tranche's noisy copies
     and round 4e's 500 `en_speech` shards clean and noisy, timed by their `vi-en` copy
     (`--pair-cache-dir`): [envi-data](envi-data.md#the-runs-on-it).
-  - **Start weight:** `--model-weight` loads on every resume, before the pair replaces it, so it
-    must outlive the run: keep it in `weights/`, not in an SFT run directory that gets cleared.
+  - **Start weight:** `--model-weight` loads on every resume, before the pair replaces it: keep it
+    in `weights/`, not in an SFT run directory that gets cleared.
   - **Sizes** ([sft-recovery](sft-recovery.md#launcher)): disk 131 GiB on the 3B (94 at
     `--keep-checkpoints 1`; an SFT run's pairs, ~81 GiB, go first once on the Hub), GPU states
     46.7, RAM 92; the heads student under the 3B 42 at 1, 24.9 and 54.
-  - **Stopping:** `kill -TERM` the launcher's pid alone and wait for its final sync: it uploads
-    the newest pair, the best and the logs, which reach the Hub only then. At update 800 it took
-    ~53 min: Xet uploaded ~4.8 GB of the model and ~4.5 GB of the trainer state as new data, at
-    ~12 MB/s. A group kill (`kill -- -PGID`, `restart.sh`) kills `hf_sync` too. Nothing
-    restarts a crashed run.
-  - Relaunching a finished run loads the model and exits 0 (`train.py` exits before loading).
+  - **Stopping:** `kill -TERM` the launcher's pid alone and wait for its final sync, which uploads
+    the newest pair, the best and the logs (~53 min at update 800: Xet sent ~4.8 GB of the model
+    and ~4.5 GB of the trainer state as new data at ~12 MB/s). A group kill (`kill -- -PGID`,
+    `restart.sh`) kills `hf_sync` too. Nothing restarts a crashed run. Relaunching a finished run
+    loads the model and exits 0 (`train.py` exits before loading).
   - No commits or edits to tracked files in the run's worktree while it runs: a resume needs
     `run_id.json`'s commit at HEAD, and the preflight no tracked changes.
 
-  `train_log.jsonl` holds, per update:
-  - the loss, the ratio mean and its maximum deviation, and the clip fraction;
-  - the gradient norm and the final BLEU;
-  - the window's generation, reward-wait and old-logprob seconds.
+  `train_log.jsonl` holds, per update, the loss, the ratio mean and its maximum deviation, the
+  clip fraction, the gradient norm, the final BLEU, and the window's generation, reward-wait and
+  old-logprob seconds.

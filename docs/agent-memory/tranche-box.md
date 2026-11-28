@@ -9,7 +9,7 @@ Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#op
 **Box 62513802** (2026-11-25, rented by the user's 5090 watcher at 11:47 UTC): an RTX 5090, Russia,
 $0.511/h, `ssh -p 17399 root@109.195.243.87`; 32 GB at 575 W, driver 595.91.07, an i5-14600K with
 a 19.2-CPU quota, 123 GiB of RAM, 350 GB of disk. It ran the heads student's 6-bit palettization
-finish ([student-palettize](student-palettize.md#the-6-bit-run)), then the level-stage test
+finish ([student-heads](student-heads.md#6-bit-finish)), then the level-stage test
 ([runs](exposure-bias-runs.md#the-level-stage-test)) and PR #187's check.
 - The Hub gives ~45–58 MB/s down but takes uploads at only ~1–2 MB/s: a final pair (15.4 GB)
   takes 2–4 h, so wait for the run's sync before destroying the box.
@@ -17,7 +17,7 @@ finish ([student-palettize](student-palettize.md#the-6-bit-run)), then the level
   a connection, so re-fetch the missing parts and check the sha256).
 
 The one before, 62366622 (2026-11-24 to 25; an RTX 5090, Switzerland, $0.671/h, 500 W of 600), ran
-`both_heads_z` 200 → 1,800 and `both_heads_z2` 400 → 1,200 ([runs](heads-on-policy-runs.md#both_heads_z-continued));
+`both_heads_z` 200 → 1,800 and `both_heads_z2` 400 → 1,200 ([runs](student-heads.md#on-policy-runs));
 destroyed 2026-11-25 09:53 UTC at the user's request once both runs' Hub files matched by sha256.
 - Uploads from the Mac run at ~20 KB/s: the box clones the repo from GitHub. The Hub gave ~80 MB/s.
 - The default openslr mirror serves the rooms' bank at ~250 KB/s a connection; `aria2c -x16` over
@@ -27,7 +27,7 @@ Past boxes' records and scripts (no weights, but 62170174's) are in
 `/Volumes/data/hibiki-zero-evals/box-<id>/`: 62366622 (above; `run_both_heads_z.tgz` and
 `run_both_heads_z2.tgz`, the tests and logs of both runs),
 62188551 (an RTX 5090, 32 GB, UAE, $0.631/h; it ran `both_heads_z2`,
-[heads-on-policy-runs](heads-on-policy-runs.md#both_heads_z2), destroyed 2026-11-24),
+[student-heads](student-heads.md#on-policy-runs), destroyed 2026-11-24),
 61906288 (an RTX 5090, South Korea; it built the rest of the EN→VI data, [envi-data](envi-data.md#the-box-run)),
 62170174 (an H100 SXM, Japan; the 3B's experiments 1 and 2,
 [exposure-bias-runs](exposure-bias-runs.md), destroyed 2026-11-23), 61345966 (the RTX PRO 6000 below) and 60447659 (an H100 SXM, Japan).
@@ -37,12 +37,12 @@ destroyed 2026-11-22 04:25 UTC at the user's request; Beijing, $1.217/h; 96 GB, 
 580.178.04, a 61-CPU quota, 171 GiB of RAM, 300 GB of disk). Its network sat behind a slow proxy
 ([Bring-up](#a-box-behind-a-slow-proxy)).
 - It ran `student_heads14_cb16` (16 codebooks, from `ce80c0b`, started 2026-11-20 05:19 UTC): 0.694 s an update, ~37 h for 190,126 updates plus 12 validations
-  ([student-heads](student-heads.md#runs)). `student_heads14` (8 codebooks) stopped for it at
+  ([student-heads](student-heads.md#sft-run)). `student_heads14` (8 codebooks) stopped for it at
   ~22,600; its 16,000 pair and best are on the Hub.
 - The user (2026-11-20): run it to the end and score its test sets both ways, without asking.
   Then upload everything and destroy the box. The user (2026-11-21): "should run grpo after
   distil". So the distilled best goes through GRPO first (`grpo_launch.sh`, as `grpo_student`
-  ran: [student-grpo](student-grpo.md#run)), and the test sets score GRPO's best. GRPO loads,
+  ran: [phone-student](phone-student.md#depformer-student)), and the test sets score GRPO's best. GRPO loads,
   samples and scores through the same `model.build_lm`, `get_lmgen` and forward as the heads
   student's training and validation. The rooms' noise bank was fetched ahead of time.
 - One session runs the box's jobs from 2026-11-21 (user: "you in control of the training on the box
@@ -58,7 +58,7 @@ destroyed 2026-11-22 04:25 UTC at the user's request; Beijing, $1.217/h; 96 GB, 
      model, is `weights/twoway_final.safetensors` (fetched 2026-11-21, sha256 checked).
   It stopped before the run (user, 2026-11-22: "let's finish everything and stop before the long
   run"; "can destroy this pro 6000 box when everything done"), once 1, 2 and the probes of 3 were
-  done ([probe results](heads-on-policy-runs.md#probe-results)). Before it was destroyed:
+  done ([probe results](student-heads.md#on-policy-runs)). Before it was destroyed:
   - every run's pairs, bests and logs were on the Hub, with the probes' last uploads made without
     Xet ([Bring-up](#a-box-behind-a-slow-proxy)); `audit_hub.py` (box-only) matched every weight
     and run file over 10 MB by sha256 against the Hub's LFS objects;
@@ -108,8 +108,8 @@ parts were prefetched 8 at a time (a builder prefetch is drafted, not merged).
 **SFT round 4b: DONE (2026-11-09 18:25 – 2026-11-10 01:16 UTC, commit `1d26c15`)**:
 `full_epoch4b`, 6,737 h of source (540,689 streams, 4.44M rows), 57,368 steps at 0.41 s,
 `--batch-frames 8192 --eval-batch-size 128 --keep-checkpoints 1`, LR 3e-6, seed 46. Its final
-model is its best (`full_epoch4b/` of the model repo, with its pair and logs); results in the
-[plan](../vi_en_parity_plan.md#order), with its test sets against rounds 2 and 3 (eight sets in
+model is its best (`full_epoch4b/` of the model repo, with its pair and logs); results in
+[real-vi-tranche](real-vi-tranche.md#sft-results), with its test sets against rounds 2 and 3 (eight sets in
 one `eval.py` call, 11 min a model; outputs in each run's `eval/cmp_step*/`, local only).
 
 **SFT round 4 redo: `full_epoch4e`**: round 4b's arguments with 500
@@ -242,8 +242,8 @@ quota's threads), training and validation caches and validation sets, set once b
 | voice-en-speech | `voice.py run en_speech`: the EN-VI dataset's Vietnamese heard, its broken rows voiced again ([tranche-tts](tranche-tts.md#vietnamese)) | it exits 0 after its last shard |
 | cache | every source's caches both ways in one pass ([tranche-cache](tranche-cache.md)) | every voiced shard has its caches on the Hub |
 | student-slices-5090, student-slices-decay-5090 | the slices student's Stage 1 and its decay ([student-slices](student-slices.md)) | its `--max-steps`, then `test_sets.sh` |
-| student-slices-refit-5090, student-slices-pal6-5090 | the slices' refit on the on-policy trunk and its 6-bit finish ([slices-on-policy](slices-on-policy.md)) | the same |
-| student-slices-wide-5090, student-slices-wide-warm-5090, and their `-decay-5090` | the wide slices, from random or the teacher's depformer, then their decays ([student-slices](student-slices.md#wide-slices)) | the same |
+| student-slices-refit-5090, student-slices-pal6-5090 | the slices' refit on the on-policy trunk and its 6-bit finish ([slices-runs](slices-runs.md#refit)) | the same |
+| student-slices-wide-5090, student-slices-wide-warm-5090, and their `-decay-5090` | the wide slices, from random or the teacher's depformer, then their decays ([student-slices](student-slices.md#training)) | the same |
 
 GRPO starts with `grpo_launch.sh RUN <weight> [ARGS]` instead (from the checkout, [grpo](grpo.md#running)); stop
 it with TERM to the launcher alone. `test_sets.sh CONFIG WEIGHT OUT_DIR` scores a model on the 13
