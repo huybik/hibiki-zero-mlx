@@ -18,6 +18,9 @@ place of its 16 parallel heads, which lost the speaker's voice ([student-heads](
 trunk out ─► slice 0 (reads text) ─► cb 0 ─► slice 1 ─► cb 1 ─► ... ─► slice 8 (reads cb 7) ─► cb 8..15
 ```
 
+1.346B parameters, 134.7M of them in the 512 × 2 slices; the wide student (1024 × 3) has 1.783B, 571.4M in
+its slices.
+
 - 9 slices (moshi's depformer layers: RMS norms, SiLU gating, no positional embedding), each with its
   own weights, input linear from the trunk, input embedding of the token before it and output
   LayerNorm; 16 output linears, the last slice's 8 reading its one output. Slice k reads codebook

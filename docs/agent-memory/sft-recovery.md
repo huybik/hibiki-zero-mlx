@@ -104,6 +104,11 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
   carries on. `hf_sync` re-uploads `run_config.json` and `train_args.json` only when their size
   changes (an edit keeping every width, such as 2 to 3 epochs, needs a manual upload to
   `RUN/metadata/`).
+- A GRPO run is extended the same way (`both_heads_z`, 200 → 2,000 updates): its last pair, best
+  and logs from the Hub; `updates` and `total_steps` edited in `run_config.json` and
+  `train_args.json` (sizes such as `--gen-frames` or `--micro-batch` are not resume keys and may
+  change); `run_id.json`'s commit set to the code that resumes and uploaded as `run.json`. Copy
+  the start's files to another Hub prefix first: the run prunes its own.
 - A pair is saved before its validation, and a validation's log line is written after its promotion.
   A resume at a validation step (a multiple of `--val-every`) that `val_log.jsonl` lacks validates
   it first; a finished run exits 0 after loading the data and before loading the model (the boot

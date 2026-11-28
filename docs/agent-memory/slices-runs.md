@@ -9,8 +9,8 @@ and the wide slices on trial. Back to [CONTEXT.md](../../CONTEXT.md) ·
 [Release](#release) · [Speech Live](#speech-live) · [Voice](#voice) · [Wide slices](#wide-slices) ·
 [Not yet](#not-yet). The student, its jobs and speed: [student-slices](student-slices.md); the
 shared recipe: [phone-student](phone-student.md). All on box 62513802 (RTX 5090), raw outputs in
-`/Volumes/data/hibiki-zero-evals/box-62513802/<run>/`; off-policy validations on the seven sets,
-seed 47 (the 6-bit finish's at seed 50; the on-policy run's on its 10 default sets).
+`/Volumes/data/hibiki-zero-evals/box-62513802/<run>/`; off-policy validations on the seven sets at
+each run's `--seed` (Stage 1 47, its decay 49, the refit 51, the 6-bit finish 50; the on-policy run's on its 10 default sets).
 
 ## Off-policy stages
 
@@ -278,6 +278,7 @@ the user's clips (`arch_ab.py`).
 ## Not yet
 
 - The user's listening to the wide slices on the phone; if they win, their decay
-  (`restart.sh student-slices-wide-warm-decay-5090`), the 6-bit finish and a release.
+  (`restart.sh student-slices-wide-warm-decay-5090`, which branches from update 16,000: wide Stage 1
+  stopped at 12,000, so point it at that pair first), the 6-bit finish and a release.
 - The iPhone 13 Pro Max gate of the finished model (10 minutes in HibikiBench), the user's
   ([lm-npu](lm-npu.md#next)).

@@ -118,7 +118,7 @@ Its findings, for tuning:
     (EN→VI), so update 0 can be late. A silent start no longer stops the run. Blocked is not kept.
   - `val_log.jsonl` records each evaluation's `healthy`, `on_time` and `promoted` (now the best).
 - **Length:** `--updates` defaults to the paper's 2,000; a run that stops improving is stopped
-  (every evaluation promotes), and its stop cannot be extended.
+  (every evaluation promotes); extending one is by hand ([sft-recovery](sft-recovery.md#checkpoints-and-recovery)).
 - **Losing work:** `hf_sync` uploads only evaluation-step pairs, so a lost pod costs up to
   `--eval-every` (200) updates. A preemption on the same disk costs at most a window.
 - **Saves** land on window boundaries (`--save-every` 20 updates, and `--updates` a multiple of

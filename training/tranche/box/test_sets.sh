@@ -1,6 +1,6 @@
 #!/bin/bash
 # A model's test call: the 13 test sets in one eval.py call, seed 43, batch 64, LAAL, as
-# both_heads_z's and the heads 6-bit finish's tests ran (student-heads.md#tests, student-heads.md#tests),
+# both_heads_z's and the heads 6-bit finish's tests ran (student-heads.md#tests),
 # with the voice scored and no speech written. Run it alone on the GPU; a finished OUT_DIR (its
 # metrics.json) is skipped, so a rerun continues.
 #   test_sets.sh CONFIG MODEL_WEIGHT OUT_DIR

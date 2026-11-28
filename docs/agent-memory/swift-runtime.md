@@ -175,4 +175,5 @@ on its thread. Encode wait near 0 means the GPU's encode fits beside the decode.
   codebooks in bf16 95 / 87%. q3 is out anywhere; dropping codebooks 8–15 costs about as much as
   q4.
 - Long input breaks the model, not the port: on a 64 s clip looped for 6 minutes, Python and
-  Swift both started repeating after ~1.6 min and emitted garbage after ~2.4 min.
+  Swift both started repeating after ~1.6 min and emitted garbage after ~2.4 min; resetting the
+  session in silence is the fallback if long sessions need it.

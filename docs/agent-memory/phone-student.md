@@ -30,8 +30,7 @@ recipe now: cut → off-policy distillation → on-policy stage → 6-bit finish
   ([student-heads](student-heads.md#voice)).
 - **The depformer student** (`student_dep10`, GRPO update 2,000, `release/student_grpo2000_mlx_q6/`,
   MLX): 39.48 in its own test calls; plain SFT left it far behind and it overheats on the phone's
-  GPU ([Depformer student](#depformer-student)). The Swift runtime runs only Core ML LMs now
-  ([lm-npu](lm-npu.md#export)).
+  GPU ([Depformer student](#depformer-student)). Swift runs only Core ML LMs ([lm-npu](lm-npu.md#export)).
 
 ## Cut
 
@@ -67,7 +66,12 @@ parent (28 layers, 16+16 codebooks, depformer 6 layers x 9 step slices)
 (`[33, T]`, silence at 16 codebooks), then cut to the model's rows (`streams.model_rows`: text,
 target 0..k-1, source 0..k-1). `validate.py`, `eval.py` and GRPO do the same. A run reads
 `<dir>/config.json` at every load and its start weight on every resume, and neither syncs to the
-run's Hub prefix: keep the student dir with the run, or recut it on a new box.
+run's Hub prefix: keep the student dir with the run, or recut it on a new box. A distillation
+run's resume also needs its teacher in `weights/`, which is not on the prefix either.
+
+Students train at peak 5e-5: a rate probe (2026-11-14, 1,500 updates a rate at 12,288 frames)
+put both students' best validation loss near 1e-4, 3e-5 close, 3e-4 already worse and the
+trainer's scaled default 3.7e-6 far too low; a run 127× longer wants less than the short best.
 
 Profile a new student's frames/s at 4,608, 8,192 and 12,288 frames an update before its run (user,
 2026-11-13): a smaller model may fit larger batches whole and run them faster.
@@ -88,8 +92,7 @@ distilled updates gained more than its last 32,000 ([Depformer student](#depform
   student whose delays differ (the heads') is scored only where both masks hold.
 - On a 5090 the slices' distillation runs chunked (`distill.compute_distill_losses_chunked`, no
   full-vocab logits) with the teacher in FP8 (`--fp8-teacher all`) ([sft-speed-5090](sft-speed-5090.md#slices-distillation-kernels)).
-- Validation is unchanged (CE against the targets, free-running chrF and voice); the train log's
-  losses are KL values, not CE.
+- Validation is unchanged (CE against the targets, free-running chrF and voice); train losses are KL.
 - The rate: a converged trunk drifts at the usual SFT peaks. The depformer student's KL stalled at
   3e-5 and fell at 1e-5; the slices' trunk lost text at 5e-5 and at 1e-5, so it stays frozen
   ([student-slices](student-slices.md#training)).
@@ -115,8 +118,7 @@ HF_HUB_DISABLE_XET=1 ./training/tranche/box/grpo_launch.sh RUN weights/START.saf
 - **Stop rule** (user, 2026-11-15: "let's stop distil when 2 rounds of validation not improving"):
   two validations in a row with no new best on the selecting mean (FLEURS dev both ways) or the
   mean of all sets. A validation the latency gate blocked while either mean rose is not "not
-  improving" (the agent's reading, put to the user 2026-11-24, not yet answered). The gate is 3 s
-  ([grpo](grpo.md#design)).
+  improving" (the agent's reading, put to the user 2026-11-24, not yet answered; gate 3 s, [grpo](grpo.md#design)).
 - Compare probes by their change from their own update 0, and judge on several sets: a set's
   chrF moves more than its row-resampling interval says (`en-vi-val` cv27 −4.30 in a validation,
   −0.10 in a test call of the same model).
@@ -188,8 +190,7 @@ On the Mac, `nice -n 19`, from the snap on the Hub's `phone/` (ssh from a box ra
    clip-vi.wav --minutes 10`, wired, from cool), which the user runs, and Speech Live.
 
 Five sampled rows check the path and the tables; the box's test call compares models:
-`training/tranche/box/test_sets.sh CONFIG MODEL_WEIGHT OUT_DIR` (13 sets, seed 43, batch 64, LAAL,
-voice scored).
+`training/tranche/box/test_sets.sh CONFIG MODEL_WEIGHT OUT_DIR` (13 sets, seed 43, batch 64, LAAL, voice).
 
 ## Speech Live
 
@@ -207,8 +208,7 @@ iPhone 13 Pro Max:
   `/Volumes/data/hibiki-zero-evals/mac/npu-agree/phone/speechlive-sampling-2026-11-25/`.
 - **The −20 dBFS level stage stays**: at +14 dB ([the level-stage test](exposure-bias-runs.md#the-level-stage-test))
   EN→VI fell to 32.8 chrF over three runs against 38.6 (p ≈ 0.03), mostly mistranslation; VI→EN
-  37.4 against 39.0. On 870 s of noise alone the gate opened once and wrote nothing. Files:
-  `level-d27d931/` in the folder above.
+  37.4 against 39.0. On 870 s of noise alone the gate opened once and wrote nothing (`level-d27d931/`).
 - **Apple's voice processing** on the mic (`AudioIO`, `setVoiceProcessingEnabled`, gain control
   off; the depformer student, 2026-11-15): while only the phone spoke, the mic's median was
   −87 dBFS (the room −48, the clips −19), the gate opened on 2% of those frames and the phone's

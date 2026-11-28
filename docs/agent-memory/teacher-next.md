@@ -169,7 +169,7 @@ Weighed 2026-11-23 and not run:
 
 - A quick SFT (~40,000 updates, ~2,700 h, ~3.3 h): experiment 1's control arm does its job.
 - Experiment 3, centered advantages on the 3B: z-scored won on the student
-  ([heads-on-policy-runs](student-heads.md#on-policy-runs)).
+  ([student-heads](student-heads.md#on-policy-runs)).
 - A peak-rate probe: constant-rate checkpoints compare fairly only after a decay, so each arm
   costs one. A rate too high shows at the first validations as the learning-rate test's knock-back
   did (FLEURS dev −2 chrF at 3e-6 and −3.4 at 1e-5 by 2,500 updates;

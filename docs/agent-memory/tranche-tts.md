@@ -243,7 +243,7 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   | rejected: 5 s references (`REF_S`) | 69.5 | 1,145× | 6.9% | 0.035 | 0.572 | 3.19 |
   | rejected: 5 s references and the gate | 76.8 | 1,262× | 7.0% | 0.035 | 0.575 | 3.19 |
 
-  Paired against VoxCPM2 on rows neither broke, voice match −0.0909 ± 0.0024 before the gate, −0.0901 with it,
+  Paired against VoxCPM2 on rows neither broke, voice match −0.0909 ± 0.0024 for the code before this round, −0.0901 with the gate,
   −0.1130 with 5 s references: those lose 0.02 of voice match, ~9 standard errors. At 58.3 rows/s (34.3 s):
   denoise 11.2 s, speaker encoder 1.7, codec encode 1.4, admission 2.4, frames 7.6, decode 6.8; peak 13.0 GiB
   allocated.
