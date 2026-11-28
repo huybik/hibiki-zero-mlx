@@ -5,8 +5,8 @@ eval_sets builds giga-heldout by the same rules, and translate.py rejects replie
 
 - `spoken`: a transcript as compared, lower-case words with numbers written out (asr.cer's), in Vietnamese or English;
 - the evaluation overlap: a row sharing a run of OVERLAP_N syllables (or a whole shorter sentence) with
-  a FLEURS vi or MultiMed-ST vi evaluation sentence (data/eval/, built by training.finetune.eval_sets;
-  `eval_grams`, `overlaps`);
+  a FLEURS vi or MultiMed-ST vi evaluation sentence, or for an English source OVERLAP_N words with a FLEURS en
+  one (data/eval/, built by training.finetune.eval_sets; `eval_grams`, `overlaps`);
 - `vi_gate`: the Vietnamese side's gate on a row's asr_vi (its language, its CER against the transcript), and
   `en_gate` the English side's on an English source's asr_en (`GATES`, by the source's language);
 - `NON_LATIN`, `VI_LETTERS`: letters of another script than Vietnamese's, and Vietnamese's own beyond ASCII.
@@ -22,7 +22,9 @@ from pathlib import Path
 from training.tranche.repo import MAX_CER, REPO, SOURCES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-EVAL_SETS = ("fleurs-vi/dev", "fleurs-vi/test", "multimed-vi/select", "multimed-vi/final")
+# The evaluation sets a source's transcripts must not overlap, by its language, and their text field.
+EVAL_SETS = {"vi": ("fleurs-vi/dev", "fleurs-vi/test", "multimed-vi/select", "multimed-vi/final"),
+             "en": ("fleurs-en/dev", "fleurs-en/test")}
 # Syllables. Over the first tranche, no row shares a 13-syllable run with an evaluation sentence;
 # runs of 10 or fewer match only stock broadcast phrases ("cảm ơn quý vị và các bạn đã quan tâm", 80 rows).
 OVERLAP_N = 13
@@ -72,25 +74,26 @@ def runs(words: list[str]) -> set[tuple[str, ...]]:
     return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
-def grams_of(texts: Iterable[str]) -> Grams:
+def grams_of(texts: Iterable[str], lang: str = "vi") -> Grams:
     """The runs of these sentences, by length."""
     grams: Grams = {}
     for text in texts:
-        if found := runs(spoken(text)):
+        if found := runs(spoken(text, lang)):
             grams.setdefault(len(next(iter(found))), set()).update(found)
     return grams
 
 
-def eval_grams(eval_dir: Path = REPO_ROOT / "data/eval") -> Grams:
-    """The runs of the evaluation sentences."""
+def eval_grams(eval_dir: Path = REPO_ROOT / "data/eval", lang: str = "vi") -> Grams:
+    """The runs of the evaluation sentences in `lang`."""
     import json
 
-    return grams_of(json.loads(line)["text_vi"] for name in EVAL_SETS for line in open(eval_dir / f"{name}.jsonl"))
+    return grams_of((json.loads(line)[f"text_{lang}"] for name in EVAL_SETS[lang]
+                     for line in open(eval_dir / f"{name}.jsonl")), lang)
 
 
-def overlaps(text: str, grams: Grams) -> bool:
+def overlaps(text: str, grams: Grams, lang: str = "vi") -> bool:
     """Whether the transcript holds one of the runs."""
-    w = spoken(text)
+    w = spoken(text, lang)
     return any(tuple(w[i:i + n]) in found for n, found in grams.items() for i in range(len(w) - n + 1))
 
 

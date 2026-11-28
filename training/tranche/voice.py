@@ -2,6 +2,7 @@
 """VieNeu-TTS v3 Turbo voicing both ways, each row in its own speaker's voice, on its engine (vieneu/engine.py)
 ([tranche-tts](../../docs/agent-memory/tranche-tts.md); speed: its [optimizing-vieneu](../../docs/agent-memory/tranche-tts.md#optimizing-vieneu)):
 - English for the real-Vietnamese tranche (`run <source>`): each segments row's text_en from its Vietnamese clip;
+- Vietnamese for an English source (`run yodas_en`): each segments row's text_vi from its English clip;
 - Vietnamese for the EN-VI dataset (`run en_speech`): each en_speech train row's text_vi from its English clip, where
   the Vietnamese the dataset holds (the Mac's MLX voicing, training/en_vi_dataset/tts.py) is broken.
 
@@ -19,6 +20,10 @@ ASR server up (`restart.sh asr`):
       Opus from 24 kHz, decoded at 48 kHz, en_duration_s, en_asr, en_wer, en_tries, en_broken). Rows the cache build
       drops on the Vietnamese side (`filters.vi_gate` on asr_vi, at the source's max_cer), and those whose text_en is missing or has nothing
       speakable, are not voiced: en_tries 0, the other columns null.
+  /workspace/envs/vieneu/bin/python -m training.tranche.voice run yodas_en
+      the same for an English source (`repo.Source.lang`): its text_vi, gated on its asr_en (`filters.en_gate`),
+      into <root>/<source>/vi_audio/<shard> (vi_audio as Ogg Opus from 48 kHz, vi_duration_s, vi_asr, vi_cer,
+      vi_tries, vi_broken).
   /workspace/envs/vieneu/bin/python -m training.tranche.voice run en_speech
       every en_speech train shard of the tranche repo (the EN-VI dataset's copy) without vi_check yet: each row's
       Vietnamese as the dataset holds it heard first, the broken ones (and any without audio) voiced again; writes
@@ -76,8 +81,8 @@ MAX_OPEN = 3  # shards in the voicer at once: those finishing their slowest rows
 class Shard:
     source: str
     name: str  # its file's name: a segments shard's, or an en_speech train shard's
-    lang: str  # the language it is voiced in: "en", or "vi" for en_speech
-    dst: Path  # <root>/<source>/en_audio/<name>, or <root>/en_speech/vi_check/<name>
+    lang: str  # the language it is voiced in: "en" for a Vietnamese source, "vi" for an English one and en_speech
+    dst: Path  # <root>/<source>/<lang>_audio/<name>, or <root>/en_speech/vi_check/<name>
     ids: list[str]
     texts: list[str]  # each row's line, in `lang`
     clips: list[np.ndarray] | None  # the voiced rows' references (`reference`), until enrolled
@@ -183,31 +188,42 @@ def prepare(key: str, pool, rows: list[tuple[str, bytes, str]]) -> tuple[list, l
     return [clips[k] for k in keep], [lines[k] for k in keep], mute
 
 
+def voiced_lang(source: str) -> str:
+    """The language a tranche source's rows are voiced in: the other one than its clips speak."""
+    from training.tranche.repo import SOURCES
+
+    return "en" if SOURCES[source].lang == "vi" else "vi"
+
+
 def load_segments(source: str, name: str, root: Path, pool) -> Shard:
-    """A tranche segments shard, voiced in English: all its rows but those the cache build drops on the Vietnamese
-    side (`filters.vi_gate` on asr_vi), those missing text_en and those with nothing speakable in it."""
+    """A tranche segments shard, voiced in the other language: all its rows but those the cache build drops on the
+    real clip's side (`filters.GATES` on its asr part), those missing their translation and those with nothing
+    speakable in it."""
     import pyarrow.parquet as pq
 
-    from training.tranche.filters import vi_gate
+    from training.tranche.filters import GATES
     from training.tranche.repo import SOURCES, part_file
 
+    src, lang = SOURCES[source], voiced_lang(source)
+    heard, text_col = f"asr_{src.lang}", f"text_{lang}"
     get = lambda part: pq.read_table(part_file(root, source, part, name))  # noqa: E731
     seg = get("segments").select(["id", "text", "audio"])
-    en = dict(zip(*get("text_en").select(["id", "text_en"]).to_pydict().values()))
+    line = dict(zip(*get(text_col).select(["id", text_col]).to_pydict().values()))
     ids, texts = seg.column("id").to_pylist(), seg.column("text").to_pylist()
-    no_en = {i for i in ids if not en.get(i)}
-    if no_en:
-        log(f"{source}/{name}: {len(no_en)} rows without text_en, e.g. {next(x for x in ids if x in no_en)}")
-    vi = get("asr_vi").select(["id", "asr_vi", "language", "cer"]).to_pylist()
-    if [r["id"] for r in vi] != ids:
-        raise SystemExit(f"{source}/{name}: its asr_vi does not hold the segments' rows in their order")
-    # The cache build rejects the vi_gate rows as "not voiced" and the no_en rows gracefully.
-    max_cer = SOURCES[source].max_cer
-    skipped = no_en | {i for i, text, r in zip(ids, texts, vi) if vi_gate(r | {"text": text}, max_cer)}
-    voiced = [(i, a["bytes"], en[i]) for i, a in zip(ids, seg.column("audio").to_pylist()) if i not in skipped]
+    untranslated = {i for i in ids if not line.get(i)}
+    if untranslated:
+        log(f"{source}/{name}: {len(untranslated)} rows without {text_col}, "
+            f"e.g. {next(x for x in ids if x in untranslated)}")
+    asr = get(heard).select(["id", heard, "language", "cer"]).to_pylist()
+    if [r["id"] for r in asr] != ids:
+        raise SystemExit(f"{source}/{name}: its {heard} does not hold the segments' rows in their order")
+    # The cache build rejects the gated rows as "not voiced" and the untranslated rows gracefully.
+    gate = GATES[src.lang]
+    skipped = untranslated | {i for i, text, r in zip(ids, texts, asr) if gate(r | {"text": text}, src.max_cer)}
+    voiced = [(i, a["bytes"], line[i]) for i, a in zip(ids, seg.column("audio").to_pylist()) if i not in skipped]
     clips, lines, mute = prepare(f"{source}/{name}", pool, voiced)
-    return Shard(source, name, "en", root / source / "en_audio" / name, ids, [en.get(i, "") for i in ids], clips,
-                 lines, {}, skipped | mute)
+    return Shard(source, name, lang, root / source / f"{lang}_audio" / name, ids, [line.get(i, "") for i in ids],
+                 clips, lines, {}, skipped | mute)
 
 
 def load_en_speech(name: str, root: Path, pool, checks) -> Shard:
@@ -276,7 +292,7 @@ def write_shard(shard: Shard) -> None:
 
 def out_part(source: str) -> str:
     """The part a source's shards are voiced into."""
-    return "vi_check" if source == EN_SPEECH else "en_audio"
+    return "vi_check" if source == EN_SPEECH else f"{voiced_lang(source)}_audio"
 
 
 def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[str, str]]:
@@ -298,15 +314,16 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
             continue
         # A shard waits for its translation, pushed or still only here (translate runs beside voice),
         # and while a row of it has none (translate's next pass fills it).
-        translated = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/text_en/")}
-        for p in (args.root / source / "text_en").glob("*.parquet"):
-            if pq.read_table(p, columns=["text_en"]).column("text_en").null_count:
+        text_col, heard_part = f"text_{voiced_lang(source)}", f"asr_{repo.SOURCES[source].lang}"
+        translated = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{text_col}/")}
+        for p in (args.root / source / text_col).glob("*.parquet"):
+            if pq.read_table(p, columns=[text_col]).column(text_col).null_count:
                 translated.discard(p.name)
             else:
                 translated.add(p.name)
-        # and for its Vietnamese ASR (asr_vi: YODAS's from ingest), whose gates skip rows.
-        heard = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/asr_vi/")}
-        heard |= {p.name for p in (args.root / source / "asr_vi").glob("*.parquet")}
+        # and for its ASR (asr_vi or asr_en: YODAS's from ingest), whose gates skip rows.
+        heard = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{heard_part}/")}
+        heard |= {p.name for p in (args.root / source / heard_part).glob("*.parquet")}
         waiting = 0
         for f in sorted(f for f in files if f.startswith(f"{source}/segments/")):
             name = f.rsplit("/", 1)[1]
@@ -317,7 +334,7 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
             else:
                 waiting += 1
         if waiting:
-            log(f"{source}: {waiting} translated shards wait for their asr_vi")
+            log(f"{source}: {waiting} translated shards wait for their {heard_part}")
     return todo[: args.limit]
 
 

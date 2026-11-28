@@ -1,0 +1,50 @@
+# The 40k-hour generation
+
+Read when generating new real-speech rows toward the ~40k-hour dataset on the box, either direction: which corpora,
+how much of each, the stages and their order, what each stage stores for the plan's gates, and the run's state.
+Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) · [Stages](#stages) · [State](#state)
+
+## Goal
+
+- The user (2026-11-28): "aim for 40k total with balance mix of both", on the RTX 5090 box, by the fastest route it
+  has, one step at a time (real speech → translation → voicing → cache), following
+  [data_50k_quality_plan](../data_50k_quality_plan.md); the box's disk may be cleared of anything generation does
+  not need. A separate session cleans the current data by the same plan (training-time row selection,
+  `training/finetune/rows.py`).
+- So ~20k h of real English and ~20k h of real Vietnamese in all. The cleanup session's first estimate of what
+  survives its gates: ~6–7k h of `en_speech`'s real English and ~5k h of the tranche's real Vietnamese for `vi-en`
+  (1.5–2.5k h clean enough to be an `en-vi` target). New: ~13–14k h of real English, ~15k h of real Vietnamese.
+
+## Sources
+
+- **English: YODAS3's `data/en`** (`repo.SOURCES["yodas_en"]`; 2,045 tars, 17.5 TB, CC BY 3.0 like the Vietnamese),
+  cut by the Vietnamese tars' own code (`yodas.py`) at 20 min a video: a sample of 24 tars held 54.9 h of caption
+  runs a tar under that cap (36.8 h under 10 min, 101.6 h uncapped), so ~270 tars give ~13k h. Spontaneous YouTube
+  speech of every genre, the plan's missing English (section 2), as `en-vi` source (real, noisy is fine) and, where
+  clean, `vi-en` target.
+  - Emilia-YODAS EN (`amphion/Emilia-Dataset`, ~1,362 tars, already cut, diarized and DNSMOS-filtered) is gated:
+    neither huybik nor anquachdev has access (2026-11-28); the user would accept its terms on the Hub.
+- **Vietnamese: YODAS3's tars 0023–0079**, at 60 min a video: 4,401 h of caption runs (2,859 under 20 min, 6,290
+  uncapped), kept at CER ≤ 0.25 against the caption (`Source.max_cer`). Then **YODAS2's** `vi` (14.7k h of whole
+  videos, captions timed by cue, not by word: it needs its own cutter). GigaSpeech 2, PhoAudiobook and viVoice are
+  in the tranche whole; open Vietnamese beyond YODAS2 is small or of unclear terms ([vi-corpora](vi-corpora.md)).
+
+## Stages
+
+What each stage changed for the plan (its section in brackets):
+
+- Ingest (`ingest segments yodas|yodas_en`, [tranche-yodas](tranche-yodas.md#rows)): rows of 5–16 s (`ROW_S`, [3]:
+  22.4 s lost 18.8% of the pilot's VieNeu rows to the 280-frame cap) and caption runs of 2–5 s whole (`SHORT_S`,
+  [2]); each row's transcript is Qwen3-ASR's, gated on its CER against YouTube's ASR caption, two systems agreeing
+  ([4]); its asr part stores the video's `bandwidth_hz` and the row's `spread_db` (loud against quiet 20 ms frames)
+  for the clean-target choice ([1], [7]).
+- Translation (`translate.py`, [tranche-translate](tranche-translate.md)): `--direction vi-en` for `yodas`
+  (Index-Translate-35B-A3B), `--direction en-vi` for `yodas_en` (Qwen3.8-27B NVFP4), each in document order with
+  its doc's earlier rows as context ([5]).
+- Voicing (`voice.py run yodas yodas_en`, [tranche-tts](tranche-tts.md)): English for `yodas`, Vietnamese for
+  `yodas_en` (`vi_audio`), each from the row's own clip, every try heard by the ASR ([6]).
+- Cache (`cache.py build yodas yodas_en --direction both`, [tranche-cache](tranche-cache.md)): every row both ways
+  (a row's pair times its source); which rows train which direction is the trainer's row selection, by the stored
+  quality columns ([1], [7]). English rows are dropped when they share 13 words with a FLEURS en sentence.
+
+## State
