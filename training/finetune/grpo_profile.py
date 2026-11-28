@@ -65,6 +65,7 @@ from training.paths import (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, nargs="+", required=True)
+    parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
     parser.add_argument("--pair-cache-dir", type=Path, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
     parser.add_argument("--model-weight", type=Path, required=True, help="Start checkpoint.")
     parser.add_argument("--out-dir", type=Path, required=True)
@@ -260,7 +261,8 @@ def main() -> None:
     info = load_checkpoint_info(args)
     tokenizer = info.get_text_tokenizer()
     pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs)
+    curation = require_file(args.curation, "curation") if args.curation is not None else None
+    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation)
     codebooks = int(info.lm_config["dep_q"])  # a stream's, fewer for a phone student
     teach = grpo_objective.teacher_info(args, codebooks)
     dataset = grpo_rollout.stream_dataset(args, info, rows, layout, codebooks, info.get_mimi(device=device))

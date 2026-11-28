@@ -3,7 +3,7 @@ evaluation's voice scores (`generation.generate_batch`, `inference/tools/gate.py
 
 - `speaker_sim`: cosine between WeSpeaker ResNet34-LM (VoxCeleb) embeddings of the source file as
   recorded (not through the level stage, which lifts the pauses' noise) and the translation, each
-  cut to its stretches of speech (`_speech`), so pauses more than 30 dB under the speech do not
+  cut to its stretches of speech (`speech`), so pauses more than 30 dB under the speech do not
   dilute either (a noisy recording's pauses stay: every model meets the same source embedding).
 - `hnr_db`: the translation's harmonics-to-noise ratio over its loud 40 ms frames, voiced or not.
   A rough or breathy voice, or speech turning to noise, scores low; a steady buzz is periodic
@@ -23,6 +23,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import scipy.fft
 import soxr
 import sphn
 import torch
@@ -36,6 +37,7 @@ SPEAKER_MODEL = ("Wespeaker/wespeaker-voxceleb-resnet34-LM", "f0c48c298fd835726c
 RATE = 16_000
 COLUMNS = ("speaker_sim", "hnr_db")
 MIN_SPEECH_S = 1.0
+EMBED_STEP_S = 0.04  # `embeddings`' trim: one Kaldi frame step is 0.01 s
 
 
 class _Block(nn.Module):
@@ -101,7 +103,7 @@ def _encoder(device: str) -> SpeakerEncoder:
 TRANSLATION_FLOOR_DB = -70.0
 
 
-def _speech(x: np.ndarray, floor_db: float = -120.0, frame: int = 400, gap: int = 12) -> np.ndarray:
+def speech(x: np.ndarray, floor_db: float = -120.0, frame: int = 400, gap: int = 12) -> np.ndarray:
     """The 25 ms frames within 30 dB of the loudest and above `floor_db`, and the gaps under
     `gap` frames (0.3 s) between them, joined: whole stretches of speech, since every join of
     loose frames moves the embedding (two borderline frames flipped by 16-bit rounding moved a
@@ -125,6 +127,39 @@ def _embedding(x: np.ndarray, device: str) -> torch.Tensor:
         return F.normalize(_encoder(device)(kaldi.fbank(wav[None], RATE, "hamming"))[0], dim=0)
 
 
+def embeddings(clips: list[np.ndarray], device: str, batch_s: float = 256.0) -> np.ndarray:
+    """Unit embeddings [len(clips), 256] of 16 kHz clips of speech (`speech`'s cuts, a second or
+    more each), many at a time: each clip trimmed to a multiple of EMBED_STEP_S, so clips of one
+    length share a forward pass and a clip's embedding never depends on the others. Against each
+    clip whole (2026-11-29): on 1,536 viVoice clips and their halves, cosine at least 0.988, 0.995
+    at the 1st percentile (trimming to 0.1 s, 0.974 and 0.989; cutting each batch of neighbours to
+    its shortest instead, 0.873 and 0.953); on 8,106 shorter Common Voice ones, 0.953 and 0.990. A forward pass takes `batch_s` seconds of audio (at
+    least one clip), which bounds its activations' memory whatever the clips' length. The ResNet
+    runs in float16 and the filterbank in float32 (its power overflows float16 into NaN): on 8,106
+    Common Voice clips and halves every cosine to float32 rounded to 1.0000, at 1.7x the speed
+    on the RTX 5090 (bfloat16 throughout: 0.9992 at 1.2x)."""
+    step = int(EMBED_STEP_S * RATE)
+    lengths = np.array([len(clip) // step * step for clip in clips])
+    out = np.zeros((len(clips), 256), dtype=np.float32)
+    for n in np.unique(lengths):
+        same = np.flatnonzero(lengths == n)
+        batch = max(1, int(batch_s * RATE) // n)
+        for start in range(0, len(same), batch):
+            rows = same[start : start + batch]
+            # MPS compiles a graph for each input shape it meets and keeps it: a group's leftover
+            # counts made new shapes chunk after chunk, and the curation's pass on a viVoice shard
+            # slowed from 37 s to 106 s in 12 shards as its process grew to 9 GB. Repeats of the
+            # batch's clips pad its count to a power of two, so a length has a few shapes.
+            taken = np.resize(rows, min(batch, 1 << (len(rows) - 1).bit_length())) if device == "mps" else rows
+            wav = torch.from_numpy(np.stack([clips[row][:n] for row in taken]) * (1 << 15)).to(device)
+            with torch.no_grad():
+                feats = kaldi.fbank(wav, RATE, "hamming")
+                with torch.autocast(torch.device(device).type, dtype=torch.float16):
+                    embedded = _encoder(device)(feats)
+                out[rows] = F.normalize(embedded[: len(rows)].float(), dim=1).cpu().numpy()
+    return out
+
+
 def _finite(x: np.ndarray, what: str) -> np.ndarray:
     if not np.isfinite(x).all():
         raise ValueError(f"{what} has non-finite samples")
@@ -138,23 +173,25 @@ def _source_embedding(path: str, output_rate: int, device: str) -> torch.Tensor 
     (a 16 kHz FLEURS clip scored against itself at 24 kHz went from 0.96-0.99 to 1.00)."""
     data, rate = sphn.read(path)
     x = _finite(np.asarray(data, np.float32).mean(0), f"source {path}")
-    speech = _speech(soxr.resample(soxr.resample(x, rate, output_rate), output_rate, RATE))
-    return _embedding(speech, device) if len(speech) >= MIN_SPEECH_S * RATE else None
+    cut = speech(soxr.resample(soxr.resample(x, rate, output_rate), output_rate, RATE))
+    return _embedding(cut, device) if len(cut) >= MIN_SPEECH_S * RATE else None
 
 
 def hnr_db(x: np.ndarray) -> float:
     """Harmonics-to-noise ratio of 16 kHz audio (a second or more): 40 ms Hann windows every
     10 ms within 26 dB of the loudest, each with its normalized autocorrelation's peak r between
-    the lags of 400 and 60 Hz (clipped to 0 .. 0.999), as 10 log10(m / (1 - m)) of their mean m."""
+    the lags of 400 and 60 Hz (clipped to 0 .. 0.999), as 10 log10(m / (1 - m)) of their mean m.
+    In float32: within 4e-6 dB of float64 on 400 viVoice and Common Voice clips, at 2.3x the speed
+    (the curation's audio pass scores millions)."""
     n = 640
-    frames = np.lib.stride_tricks.sliding_window_view(x, n)[::160].astype(np.float64)
-    rms = np.sqrt(np.mean(frames**2, axis=1))
+    frames = np.lib.stride_tricks.sliding_window_view(np.asarray(x, np.float32), n)[::160]
+    rms = np.sqrt(np.mean(np.square(frames), axis=1))
     frames = frames[rms >= rms.max() * 0.05]
     window = np.hanning(n)
-    frames = (frames - frames.mean(1, keepdims=True)) * window
-    ac = np.fft.irfft(np.abs(np.fft.rfft(frames, 2 * n)) ** 2)[:, :n]
+    frames = (frames - frames.mean(1, keepdims=True)) * window.astype(np.float32)
+    ac = scipy.fft.irfft(np.abs(scipy.fft.rfft(frames, 2 * n)) ** 2)[:, :n]
     wac = np.fft.irfft(np.abs(np.fft.rfft(window, 2 * n)) ** 2)[:n]
-    ac = ac / np.maximum(ac[:, :1], 1e-12) / (wac / wac[0])
+    ac = ac / np.maximum(ac[:, :1], 1e-12) / (wac / wac[0]).astype(np.float32)
     lo, hi = RATE // 400, RATE // 60
     m = float(np.clip(ac[:, lo:hi].max(axis=1), 0, 0.999).mean())
     return 10 * math.log10(max(m, 1e-6) / (1 - m))
@@ -165,12 +202,12 @@ def score(source: str | Path, output: np.ndarray, sample_rate: int, device: str 
     source file."""
     output = _finite(np.asarray(output, np.float32), f"the translation of {source}")
     out = soxr.resample(output, sample_rate, RATE)
-    speech = _speech(out, TRANSLATION_FLOOR_DB)
-    if len(speech) < MIN_SPEECH_S * RATE:
+    cut = speech(out, TRANSLATION_FLOOR_DB)
+    if len(cut) < MIN_SPEECH_S * RATE:
         return {"speaker_sim": "", "hnr_db": ""}
     source_embedding = _source_embedding(str(source), sample_rate, str(device))
     return {
         "speaker_sim": "" if source_embedding is None
-        else round(float(source_embedding @ _embedding(speech, str(device))), 4),
+        else round(float(source_embedding @ _embedding(cut, str(device))), 4),
         "hnr_db": round(hnr_db(out), 2),
     }

@@ -11,7 +11,8 @@ delay. A row whose Vietnamese runs on past its last word (`Aligner.max_tail_s`) 
     VI     [em không chịu nổi phải xa anh]        cached delay: ahead of the English
     VI              [em không chịu nổi phải xa anh] floored
 
-So is a Libriheavy row whose English text a bad book scan garbled (`packs.ocr_damaged`).
+So is a Libriheavy row whose English text a bad book scan garbled (`packs.ocr_damaged`), and, with a
+curation (`curate.py`'s table), every row it leaves out of the row's direction.
 """
 from __future__ import annotations
 
@@ -128,8 +129,20 @@ class _Pack:
     ocr: np.ndarray  # rows whose English is OCR-damaged (`packs.ocr_damaged`)
 
 
+def curated_out(curation: Path) -> dict[str, set[str]]:
+    """By direction, the ids a curation (`curate.py`'s table) leaves out: those with a gate in its
+    `vi_en` or `en_vi` column."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    table = pq.read_table(curation, columns=["id", "vi_en", "en_vi"])
+    return {direction: set(table["id"].filter(pc.is_valid(table[direction.replace("-", "_")])).to_pylist())
+            for direction in ("vi-en", "en-vi")}
+
+
 def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
-              pair_dirs: list[Path] | tuple[Path, ...] = ()) -> tuple[list[Row], Layout]:
+              pair_dirs: list[Path] | tuple[Path, ...] = (),
+              curation: Path | None = None) -> tuple[list[Row], Layout]:
     """Every row of the grounded cache shards in `cache_dirs` that fits `max_frames` once its target
     starts where `start_floor` puts it, whose text reads the same on `tokenizer`, the run's, and
     whose pair is found.
@@ -143,7 +156,8 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
     for its aligner's frame grids (`CAPACITY_REASONS`: fast or dense speech, a sound row) trains at
     its cached delay; and when its Vietnamese, its own or its pair's, runs on past its last text token longer than
     the aligner allows (`Aligner.max_tail_s`: TTS that babbled past its text); and when it is a
-    Libriheavy row whose English is OCR-damaged (`packs.ocr_damaged`, recorded in its pack). A shard none
+    Libriheavy row whose English is OCR-damaged (`packs.ocr_damaged`, recorded in its pack); and when
+    `curation` leaves it out of its direction (`curated_out`). A shard none
     of whose rows has a pair raises: its other direction was not given.
 
     Rows load memory-mapped from each shard's pack (`packs.pack_shard`), built in parallel the first
@@ -155,6 +169,7 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
     holds a few (two-way.md). Any other mismatch raises."""
     shard_paths = pack(cache_dirs)
     trained = set(shard_paths)
+    left_out = curated_out(curation) if curation is not None else {}
     layout: Layout | None = None
     swapped: dict[str, np.ndarray] = {}  # by a shard's tokenizer: the slots the run's reassigned
     packs: list[_Pack] = []
@@ -238,6 +253,10 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
         dropped["reassigned"] += int((~keep).sum())
         dropped["ocr"] += int((keep & shard.ocr).sum())
         keep &= ~shard.ocr
+        if left_out:
+            curated = np.array([row_id in left_out[shard.direction] for row_id in shard.ids], dtype=bool)
+            dropped["curation"] += int((keep & curated).sum())
+            keep &= ~curated
         dropped["unpaired"] += int((keep & (where == -1)).sum())
         dropped["other clip"] += int((keep & (where == -2)).sum())
         keep &= (where >= 0) | (where == -3)
@@ -291,7 +310,8 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
         f"{Path(tokenizer).name} reassigned, {dropped['unpaired']} the other direction's cache lacks, "
         f"{dropped['other clip']} whose pair there is another clip, "
         f"{dropped['tail']} whose Vietnamese runs on past its last word, "
-        f"{dropped['ocr']} whose English is OCR-damaged, {dropped['long']} over {max_frames} "
+        f"{dropped['ocr']} whose English is OCR-damaged, {dropped['curation']} the curation leaves out, "
+        f"{dropped['long']} over {max_frames} "
         f"frames; {len(moved)} start after their cached delay"
         + (f", by {np.median(moved) / FRAME_RATE:.2f} s median" if len(moved) else "")
         + f"; {unfloored} at it, whose pair the other direction's aligner could not time (fast speech)",

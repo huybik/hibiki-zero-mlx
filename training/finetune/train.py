@@ -179,6 +179,7 @@ def parse_args() -> argparse.Namespace:
     # No abbreviations: h100.sh must be able to reject --out-dir.
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--cache-dir", type=Path, nargs="+", action="extend", required=True)
+    parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
     parser.add_argument("--pair-cache-dir", type=Path, nargs="+", action="extend", default=[], help="The other direction's caches of the training and validation rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir or --val-cache-dir.")
     parser.add_argument(
         "--val-cache-dir", type=Path, nargs="+", action="extend", required=True,
@@ -416,7 +417,8 @@ def main() -> None:
     teacher_info = None if args.teacher_weight is None else teacher_checkpoint_info(args)
     frames = streams.frame_range(args.stream_seconds)
     pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs)
+    curation = require_file(args.curation, "curation") if args.curation is not None else None
+    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation)
     # On the CPU in float32, so every machine and resume encodes the same silence (up to a rare
     # near-tie in a residual code); at the cache's codebooks, which streams are assembled at.
     # Keep Mimi on CPU during training (~0.4 GiB saved on 32 GB cards); move to GPU only for
