@@ -1,4 +1,4 @@
-# Tranche translation (VI→EN)
+# Tranche translation (VI↔EN)
 
 Read when touching `training/tranche/translate.py` or the `mt` env of `training/tranche/box/envs.sh`,
 or translating the tranche on the box.
@@ -7,101 +7,88 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [real-vi-tranche](real-vi-tranche.md#p
 
 ## Running
 
-`training/tranche/translate.py`, in the env `/workspace/envs/mt` that `box/envs.sh mt` builds (vLLM 0.34.0
-and FlashInfer's prebuilt kernels, `flashinfer-jit-cache`: without them the first run compiles its own, an FP8
-MoE in about an hour), translates in vLLM in its own process. It reads each segments shard's `id`, `doc` and
-`text` from the Hub and translates each row as its own prompt, with up to two earlier rows of its doc as
-context. The default `--direction vi-en` runs Index-Translate-35B-A3B and writes
-`<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `ingest push <source> --part text_en` uploads it
-beside the segments. `--direction en-vi` runs Qwen3.8-27B (`nvidia/Qwen3.8-27B-NVFP4-QAD` under 64 GiB at
-`max_num_seqs` 256, `Qwen/Qwen3.8-27B` FP8 from 64 GiB) with a spoken-Vietnamese TTS prompt and the quality
-gate flipped, writing `<root>/<source>/text_vi/<shard>.parquet` (`id`, `text_vi`); why: [Bake-off](#bake-off).
+`training/tranche/translate.py`, in `/workspace/envs/mt` (`box/envs.sh mt`: vLLM 0.34.0 and FlashInfer's
+prebuilt `flashinfer-jit-cache`), translates in vLLM in its own process using a single model for both
+directions: **`Qwen3.8-27B`** (`nvidia/Qwen3.8-27B-NVFP4-QAD`@`cd46ab5` on <64 GiB Blackwell GPUs;
+`Qwen/Qwen3.8-27B`@`3756181` quantized to FP8 on ≥64 GiB GPUs). `--direction vi-en` (default) writes
+`<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `--direction en-vi` uses the spoken-Vietnamese
+TTS prompt with the quality gate flipped and writes `<root>/<source>/text_vi/<shard>.parquet` (`id`, `text_vi`).
 
 - It takes the GPU memory voice and the ASR server hold, so translation and voice take turns: stop voice and
   the ASR server, run `translate.py <source> --shards FIRST:` over the pushed shards, `ingest push <source>
-  --part text_en`, then restart them. Eight shards (`GROUP = 8`, `--group`) go into each generate call, and the
-  next group is read meanwhile.
-- The model by card (`engine` reads the card's memory from NVML: torch's would start CUDA in the main
-  process): from 64 GiB the FP8 35B (BF16 weights quantized as they load) at 0.9 of the GPU, `auto` KV and SSM
-  cache; under it IndexTeam's own NVFP4 build, `Index-Translate-35B-A3B-preview-FP4`@`111ff5e` (21 GB,
-  Blackwell only; the FP8 35B does not fit a 32 GB RTX 5090, and a 48 GB card would keep ~8 GB beside its
-  weights), at 0.95 with `mamba_ssm_cache_dtype` bfloat16 and `kv_cache_dtype` fp8. Both run 512 sequences,
-  `max_model_len` 2048, 16,384-token prefill steps, async scheduling and `language_model_only`. Prefix caching
-  stays off: the ~73-token instruction prefix is shorter than one aligned hybrid block (1,088 tokens), so it
-  never hits and cuts concurrency ~3×. Every knob has a flag (`--max-num-seqs`, `--max-model-len`,
-  `--max-num-batched-tokens`, `--kv-cache-dtype`, `--mamba-ssm-cache-dtype`, `--moe-backend`, `--mtp-tokens`,
-  `--model`, `--quantization`, `--no-async-scheduling`).
-- Why bfloat16 SSM state on the 5090: vLLM honors the checkpoint's `mamba_ssm_dtype: "float32"` (61.4 MiB a
-  sequence for the 30 linear-attention layers), which capped the Mamba cache blocks at 317–339 and refused 512
-  sequences; bfloat16 (31.4 MiB) with fp8 KV halves both page sizes together, keeps the hybrid attention block at
-  1,088 tokens (1.49% padding) and holds 117,145 KV tokens at 512 sequences. fp8 KV alone forced a 2,112-token
-  block and slowed 256 sequences.
-- Each try is one generate call, its prompts sorted longest first and pre-tokenized (the chat template, then
-  the batch tokenizer, into `TokensPrompt`), the greedy try deduplicated over identical prompts. Each row's
-  `max_tokens` follows `bad()`'s length gate (`row_max_tokens`: 2.2 characters a token plus 16, in steps of 32,
-  at most 512), so a runaway reply stops 2–5× sooner without cutting one the gate would accept.
-- Opt-in: `--context-rows 1 --max-context-chars 120` (one context row, its last 120 characters), and
-  `--window K` (`--window-context-rows 1`), which packs up to K consecutive rows of a doc (at most 1,600
-  Vietnamese characters) into one numbered `n|English` prompt, accepted only when every line parses and passes
-  `bad()`, else its rows go to single-row translation. The default stays `--window 1` until a full-shard audit
-  of YODAS rows finds no words moved between lines ([Speed](#speed) has what each gives).
+  --part text_en` (or `text_vi`), then restart them. Twelve shards (`GROUP = 12`, `--group`) go into each
+  generate call to keep the 5090 batch saturated across shard tails, while the next group is read in parallel.
+- Default 5090 (`fp4`, <64 GiB via NVML) engine settings, tuned on `Qwen3.8-27B-NVFP4-QAD` (64 dense layers:
+  48 GDN linear-attn + 16 full-attn, 17.21 GiB loaded, 307 NVFP4 W4A4 + 94 FP8 W8A8 layers):
+  `gpu_memory_utilization=0.97`, `max_num_seqs=384` (with automatic step-down on Mamba block limits),
+  `max_num_batched_tokens=6144`, `max_model_len=2048` (`1024` if `--window 1`), `mamba_ssm_cache_dtype=bfloat16`,
+  `kv_cache_dtype=fp8`, `language_model_only=True`, `async_scheduling=True`, `enable_prefix_caching=False`
+  (hybrid 832-token blocks never hit a short instruction prefix), `OMP/OPENBLAS/MKL_NUM_THREADS=1`, and 13
+  coarse CUDA graph buckets (`1..384` instead of vLLM's 51 default graphs). Coarse graphs drop capture from
+  10 s / 0.96 GiB to 3 s / 0.38 GiB and `batched=6144` cuts peak activation memory 2.38 → 1.32 GiB, expanding
+  the KV+Mamba cache **+61%** (`217 → 350` blocks, `5.53 → 8.91 GiB`, 107,520 KV tokens) and dropping engine
+  init from 118 s to **37 s**. ≥64 GiB cards run FP8 at `0.90`, `512` seqs, `16384` batched tokens, `auto` caches.
+- Default prompt packing (`w8_terse`): packs up to `--window 8` consecutive same-doc rows (≤ `--max-window-chars
+  2400`, `--window-context-rows 0`, terse `n|translation` prompt) into one request, and merges packed windows
+  plus any leftover singletons into **one** longest-first pre-tokenized `TokensPrompt` greedy pass so mixed
+  datasets never drain the GPU twice. `--pack-independent` defaults on for `vivoice` (all docs are singletons)
+  and off elsewhere. A window is accepted only when every line parses `1..n` and passes `bad()`; rejected
+  windows fall back to single-row translation (with up to `CONTEXT_ROWS = 2` earlier doc rows, per-row
+  `max_tokens` tight to `bad()`'s length gate, deduplicated on greedy try 0). Failed singletons from the merged
+  pass skip directly to sampled retries with token bans.
+- Every engine and packing knob has a CLI flag (`--window`, `--max-window-chars`, `--window-context-rows`,
+  `--no-terse-prompt`, `--pack-independent`, `--max-num-seqs`, `--max-model-len`, `--max-num-batched-tokens`,
+  `--kv-cache-dtype`, `--mamba-ssm-cache-dtype`, `--no-coarse-cudagraph`, `--model`, `--quantization`,
+  `--no-async-scheduling`).
 
 ## Speed
 
-On the RTX 5090 (box 62513802, 2026-11-28; vLLM 0.34.0, torch 2.14.0+cu130, FlashInfer 0.7.3, the NVFP4 build),
-alone on the GPU, on FLEURS dev (149 sentences), the first 4,000 rows of YODAS shard 0000 (212.7 Vietnamese
-characters, 51.6 output tokens a row; chrF against the Hub's `text_en` of that shard) and the first 2,000
-lowercased rows of GigaSpeech 2 archive 50 (80.1 characters, 16.9 tokens; lowercased against Muse's English).
-Records in `/Volumes/data/hibiki-zero-evals/box-62513802/translate-5090opt-2026-11-28/`. The first three rows
-build on each other; each row below them is the default plus that one setting:
+### Qwen3.8-27B RTX 5090 sweep (2026-11-28, current default)
 
-| Setting | YODAS rows/s | Archive 50 rows/s | FLEURS chrF / BLEU | Archive 50 chrF / BLEU | YODAS chrF |
+Nine-arm validation on box `62513802` (`vllm==0.34.0`, `torch==2.14.0+cu130`, `flashinfer==0.7.3`,
+`nvidia/Qwen3.8-27B-NVFP4-QAD`, alone on GPU). Datasets: FLEURS-vi dev (361), YODAS shard 0000 (4,000 rows,
+213 VI chars/row), GigaSpeech 2 Archive 50 (2,000 rows vs Muse), FLEURS-en dev (392), and mixed `en_speech_val`
+(300 = 150 Common Voice + 150 consecutive Libriheavy vs Sonnet 5.5). Raw logs and `summary.json` in
+`/Volumes/data/hibiki-zero-evals/box-62513802/q38-5090opt-2026-11-28/`:
+
+| Arm | Init | YODAS 4k | Arch 50 2k (chrF / BLEU) | `en_val` 300 (chrF / BLEU) | FLEURS vi · en |
 |---|---:|---:|---:|---:|---:|
-| before: `max_model_len` 4096, 256 sequences, `auto` KV and SSM | 42.5 | 97.5 | 64.75 / 37.33 | 70.07 / 41.60 | 87.65 |
-| `language_model_only`, 2048, async scheduling, per-row `max_tokens`, sorted, deduplicated, pre-tokenized | 43.3 | 102.0 | 64.67 / 37.09 | 70.09 / 41.94 | 87.68 |
-| bfloat16 SSM, fp8 KV, 512 sequences (the default) | 50.5 | 110.0 | 64.47 / 36.74 | 70.44 / 42.20 | 87.58 |
-| `--moe-backend flashinfer_cutlass` (what vLLM picks itself) | 51.8 | | 64.67 / 36.94 | | 87.52 |
-| `--context-rows 1 --max-context-chars 120` | 59.6 | 121.9 | 64.80 / 36.91 | 69.96 / 41.53 | 82.57 |
-| `--window 4` (99.7% / 99.8% of windows accepted) | 70.7 | 168.6 | 64.39 / 36.34 | 70.87 / 45.42 | 77.81 |
-| `--window 6` (99.4% / 99.8%) | 70.3 | 179.1 | 64.62 / 36.51 | 70.76 / 45.22 | 76.41 |
-| `--window 8` (98.9% / 100.0%) | 70.6 | 189.0 | 64.78 / 37.06 | 71.38 / 46.52 | 75.75 |
+| Bake-off `K=1` (`seqs=256`, `16k` batched, 51 CGs) | 93.7 s | 31.2 r/s *(2k)* | 73.6 r/s (70.16 / 44.63) | 41.8 r/s *(K=1)* | 64.85/37.77 · 59.23/39.08 |
+| `base_w6` (merged `W=6 ctx=1`, `0.95`, `seqs=256`, 51 CGs) | 117.7 s | 41.4 r/s | 107.7 r/s (70.18 / 45.10) | 47.2 r/s (63.42 / 44.20) | 64.37/36.81 · 59.62/39.16 |
+| `vram_w6` (`0.97`, `seqs=384`, `batched=6144`, 13 CGs, `len=1536`) | 41.4 s | 47.3 r/s | 125.5 r/s (70.32 / 45.39) | 45.4 r/s (63.34 / 44.06) | 64.46/37.16 · 59.60/39.97 |
+| `bf16kv_w6` (`vram_w6` + `kv_cache_dtype=auto`, FlashAttn v2) | 37.4 s | 46.7 r/s | 125.5 r/s (70.18 / 45.28) | 46.7 r/s (63.33 / 44.12) | 64.34/36.98 · 59.48/39.46 |
+| `compile_w6` (`vram_w6` + `CompilationMode.VLLM_COMPILE`) | 37.3 s | 47.1 r/s | 125.8 r/s (70.32 / 45.39) | 45.7 r/s (63.34 / 44.06) | 64.46/37.16 · 59.60/39.97 |
+| `w8_ctx0` (`vram` + `W=8`, `max_chars=2400`, `ctx=0`, `len=2048`) | 37.3 s | 50.3 r/s | 129.7 r/s (69.89 / 44.70) | 45.7 r/s (63.38 / 44.33) | 64.44/37.05 · 59.46/39.42 |
+| **`w8_terse` (default: `w8_ctx0` + terse window prompt)** | **37.3 s** | **51.5 r/s** | **138.0 r/s** (**70.26 / 45.48**) | **46.6 r/s** (63.87 / 44.65) | 64.27/36.83 · 59.56/39.72 |
+| `w10_terse_indep` (`W=10`, `3000` chars, `pack_independent=True`) | 37.3 s | 48.9 r/s | 134.1 r/s (70.25 / 45.29) | 25.2 r/s (64.47 / 46.42) | 64.27/36.83 · 59.56/39.72 |
 
-- Prompt tokens a YODAS row: 241.0 (at most 407) by default, 166.7 with the trimmed context, 99.2, 86.6 and
-  82.7 (at most 644) at windows of 4, 6 and 8; Archive 50's 141.9, then 45.3 and 39.7 at 6 and 8. Windows lift
-  Archive 50's scores but move YODAS's English furthest from the Hub's (75.75–77.81 chrF against 87.52–87.68
-  for the single-row settings), which the audit is to judge. On the 4,000-row slice 633–1,020 windows drain
-  partly at the tail; full shard groups should run faster.
-- Rejected: fp8 KV with float32 SSM (512 and 384 sequences refused, 256 ran 39.7 rows/s); `--moe-backend`
-  `marlin` 47.8 rows/s (492 W), `b12x` 40.0 (the GPU 66.7% busy), `flashinfer_b12x` out of memory by 38 MiB at
-  512 sequences (384 untried), `flashinfer_cutedsl` unsupported on sm_120; `--max-num-batched-tokens 32768`
-  (Mamba cache blocks 505, refused); `--mtp-tokens 1`, which fails at load: `model_mtp.safetensors` is BF16 and
-  in neither the checkpoint's `quantization_config.ignore` nor its index, so vLLM looks for NVFP4 scales it
-  lacks. `limit_mm_per_prompt` and `language_model_only` both load 20.95 GiB (the whole model 21.73).
-- The NVFP4 build against the FP8 (2026-11-25, before these settings): FLEURS dev chrF 64.5, BLEU 36.4 (the
-  FP8's 65.1 in the [bake-off](#bake-off)); GigaSpeech 2 archive 60, 21,810 rows in 225 s (97 rows/s, the GPU
-  92% busy), none failed, chrF 90.3 against the FP8's English.
-- The YODAS pilot (2026-11-25, 256 sequences, 23 shards, 264,665 rows of 213 Vietnamese characters on average,
-  ~3× GigaSpeech 2's): 44 rows/s, 99.8 min, the GPU ~89% busy at ~460 W; 10 rows failed every try, reruns
-  translated 9 and the last was blanked by hand ([tranche-yodas](tranche-yodas.md#voice)). At that speed
-  YODAS's ~20k h (~5.2M rows) takes ~32.8 5090-hours.
-- On the H100 (2026-11-07, the FP8 35B, GigaSpeech 2, ~21,700 rows an archive): 204 rows/s, an archive in
-  ~1.8 min, at 0.9 of the GPU, 512 sequences and 16k-token prefill steps; 125 rows/s at 0.75 beside the ASR
-  server with 256 (PyTorch's allocator hitting out-of-memory). The GPU sat near 58% and 430 W while vLLM's
-  engine loop and the main process each held a core: the engine was CPU-bound (async scheduling and
-  pre-tokenized prompts came after). py-spy cannot attach in this container (no ptrace).
-- Open, from the plan of 491422c, with their gains (projected unless measured above):
-  - windows of 4–8 by default once the audit passes: 70.3–70.7 YODAS rows/s against the default's 50.5–51.8;
-  - the 30 linear-attention layers, BF16 in the NVFP4 checkpoint (1.88 GiB, 42% of prefill FLOPs), quantized
-    to FP8 W8A8: ~1.15–1.25× and ~0.94 GiB freed (the FP8 build, which quantizes them, scored 65.1 / 37.7 on
-    FLEURS dev);
-  - multi-token prediction from the shipped MTP head, once it is added to `ignore` or quantized to NVFP4 (1.69
-    GB BF16 → ~0.46 GB): 1.3–1.6×, greedy output unchanged;
-  - SGLang or TensorRT-LLM on the same checkpoint: 10–30% over vLLM on such batches, by the plan;
-  - Index-Translate-9B quantized to NVFP4 with windows of 6: ~180–260 YODAS rows/s, its quality under NVFP4
-    unmeasured (the 9B in BF16 64.8 FLEURS dev and 68.7 archive 50, the 35B FP8 65.1 and 70.5);
-  - retries deferred to one pass and a streaming engine across groups (the plan put tail drains, runaway rows
-    and CPU gaps at 10–20% of the time, before the per-row caps and sorting), and rows that fail `vi_gate`
-    skipped where a source is not gated at ingest (GigaSpeech 2's 5.5%).
+- **`w8_terse` wins end-to-end:** **+65.2%** on YODAS vs `K=1` (`51.5 r/s`, 98.1% GPU, 525 W, 99.0% window accept,
+  0 failed rows), **+87.4%** on Arch 50 (`138.0 r/s`, 99.6% accept, highest Arch 50 BLEU `45.48` of all 9 arms),
+  and `46.6 r/s` on mixed `en_speech_val` (`63.87 / 44.65`, 100% accept, 0 failed rows) with `37.3 s` init.
+  At `51.5 r/s`, YODAS's ~5.2M rows take ~28.0 5090-hours (~185k rows/hr).
+- **Rejected arms & hardware limits:**
+  - `kv8_w6`: explicit `kv_cache_memory_bytes=8 GiB` failed at startup (smaller than `vram_w6`'s `11.21 GiB`
+    available; could not fit 384 Mamba blocks).
+  - `compile_w6` / `compile_bf16kv_w6`: vLLM 0.34.0 auto-enables `VLLM_USE_BREAKABLE_CUDAGRAPH=1` on hybrid GDN
+    models and overrides `CompilationMode.VLLM_COMPILE (3)` back to `NONE (0)` — identical to `vram_w6`.
+  - `w10_terse_indep`: `W=10` crosses a second 832-token hybrid KV block on YODAS and increases window fallback;
+    packing singletons into 44 windows on a 300-row slice under-saturated batch size (`25.2 r/s`), so
+    `--pack-independent` defaults on only for `vivoice` (where 12-shard groups produce 1,000+ windows).
+  - No native MTP: `Qwen3.8-27B-NVFP4-QAD` has 11 `mtp.layers.0.*` keys but omits `mtp.fc.weight`; 0 calibrated
+    KV scales (`k_scale=v_scale=q_scale=0`, so `fp8` KV uses dynamic scaling; `bf16` KV is within 1%).
+
+### Prior Index-Translate-35B-A3B baselines (before 2026-11-28)
+
+Recorded in `/Volumes/data/hibiki-zero-evals/box-62513802/translate-5090opt-2026-11-28/` (2026-11-28, RTX 5090,
+NVFP4 build) and earlier runs:
+
+- `Index-Translate-35B-A3B-preview-FP4` (512 seqs, bf16 SSM, fp8 KV): `50.5–51.8 r/s` YODAS (`K=1`, `70.3–70.7 r/s`
+  at `W=4–8`), `110.0 r/s` Arch 50 (`K=1`, `168.6–189.0 r/s` at `W=4–8`). Rejected: fp8 KV + fp32 SSM (capped at
+  256 seqs, `39.7 r/s`), `marlin` (`47.8`), `b12x` (`40.0`), `flashinfer_b12x` (OOM at 512), `mtp_tokens=1`
+  (`model_mtp.safetensors` lacks NVFP4 scales).
+- Earlier production runs: YODAS pilot (23 shards, 264,665 rows, 5090 at 256 seqs): `44 r/s`, 99.8 min, 10
+  failed (9 recovered on rerun, 1 blanked). H100 FP8 35B (GigaSpeech 2, 2026-11-07): `204 r/s` alone (`125 r/s`
+  beside ASR at 0.75 GPU, CPU-bound before async scheduling and pre-tokenization).
 
 ## Replies
 
@@ -155,8 +142,9 @@ build on each other; each row below them is the default plus that one setting:
   flight.
 - Who translated what: Muse Spark 1.3 Contributor through OpenRouter the first tranche and GigaSpeech 2
   archives 13–50, in batches of up to 40 consecutive rows (all 840,520 rows of the first tranche in ~55 min for
-  $9.75; it wrote Chinese mid-sentence in 22 of the first 24,681 rows: "the keeper of the江湖 ledger"); the 35B
-  everything after ([real-vi-tranche](real-vi-tranche.md#pipeline)).
+  $9.75; it wrote Chinese mid-sentence in 22 of the first 24,681 rows: "the keeper of the江湖 ledger");
+  Index-Translate-35B-A3B from archive 51 through the YODAS pilot; `Qwen3.8-27B` from 2026-11-28 on
+  ([real-vi-tranche](real-vi-tranche.md#pipeline)).
 
 ## Bake-off
 
@@ -206,6 +194,6 @@ Head-to-head on box `62513802` (`vllm==0.34.0`, `bf16` SSM + `fp8` KV, `enable_t
 | `nvidia/Qwen3.6-35B-A3B-NVFP4` | 59.85/39.28 · 59.89/39.65 | 18/20 | 63.51/44.12 (72.8 / 60.9) | 63.19/44.87 (94.7%) | **73.1 r/s** | 2 / 0 |
 | **`nvidia/Qwen3.8-27B-NVFP4-QAD`** | 59.23/39.08 · 60.04/**40.77** | **3/20** | 64.90/**46.39** (72.3 / 62.8) | 65.21/47.78 (100%) | 41.8 r/s | **0 / 0** |
 
-- **Takeaways:**
-  - **VI→EN stays on `Index-Translate-35B-A3B-preview-FP4`:** `Qwen3.6-35B-A3B` is +6% faster on YODAS but loses −0.7 to −2.0 chrF across every VI→EN eval; `Qwen3.8-27B` matches quality at −37% speed (dense 27B, 64 layers caps at `seqs=256`).
-  - **Local EN→VI defaults to `nvidia/Qwen3.8-27B-NVFP4-QAD`:** `Index-Translate` ignored spoken-TTS digit expansion (`20/20` digits kept vs `3/20` on `Qwen3.8-27B`, which explains `Qwen3.8`'s lower raw-digit FLEURS chrF while leading no-digit BLEU `40.77`) and made English sense errors on side-by-side inspection (*"impounding the Post property"* → *"tạm giữ thuộc tính Post"*, *"a gate that would stay shut"* → *"không chịu đóng lại"*, *"left the works"* → *"rời khỏi công việc"*). `Qwen3.8-27B-NVFP4-QAD` resolved all three accurately from context with `0` CJK leaks at ~42–49 rows/s (~150k rows/hr on a single 5090).
+- **Takeaways (both directions unified on `Qwen3.8-27B`):**
+  - **EN→VI:** `Index-Translate` ignored spoken-TTS digit expansion (`20/20` digits kept vs `3/20` on `Qwen3.8-27B`, explaining `Qwen3.8`'s lower raw-digit FLEURS chrF while leading no-digit BLEU `40.77`) and made English sense errors (*"impounding the Post property"* → *"tạm giữ thuộc tính Post"*, *"a gate that would stay shut"* → *"không chịu đóng lại"*, *"left the works"* → *"rời khỏi công việc"*). `Qwen3.8-27B-NVFP4-QAD` resolved all three with `0` CJK leaks.
+  - **VI→EN:** At `K=1` (`seqs=256`) `Qwen3.8-27B` trailed `Index-Translate` in throughput (`31.2` vs `49.2 r/s`), but the `w8_terse` 5090 optimization (`seqs=384`, 13 coarse CGs, `batched=6144`, `W=8 ctx=0` terse, [Speed](#speed)) lifted `Qwen3.8-27B` to **`51.5 r/s` YODAS / `138.0 r/s` Arch 50 (`70.26 / 45.48`)** — surpassing single-row `Index-Translate` while simplifying the stack to one Apache-2.0 model for both directions.
