@@ -38,9 +38,10 @@ What each stage changed for the plan (its section in brackets):
   [2]); each row's transcript is Qwen3-ASR's, gated on its CER against YouTube's ASR caption, two systems agreeing
   ([4]); its asr part stores the video's `bandwidth_hz` and the row's `spread_db` (loud against quiet 20 ms frames)
   for the clean-target choice ([1], [7]).
-- Translation (`translate.py`, [tranche-translate](tranche-translate.md)): `--direction vi-en` for `yodas`
-  (Index-Translate-35B-A3B), `--direction en-vi` for `yodas_en` (Qwen3.8-27B NVFP4), each in document order with
-  its doc's earlier rows as context ([5]).
+- Translation (`translate.py`, [tranche-translate](tranche-translate.md)): Qwen3.8-27B NVFP4 both ways,
+  `--direction vi-en` for `yodas`, `--direction en-vi` for `yodas_en`, consecutive rows of a video packed 8 to a
+  prompt ([5]). At its measured ~51 rows/s and ~407 rows an hour of audio (both languages' tars), ~2.2 h of
+  translation per 1,000 h.
 - Voicing (`voice.py run yodas yodas_en`, [tranche-tts](tranche-tts.md)): English for `yodas`, Vietnamese for
   `yodas_en` (`vi_audio`), each from the row's own clip, every try heard by the ASR ([6]).
 - Cache (`cache.py build yodas yodas_en --direction both`, [tranche-cache](tranche-cache.md)): every row both ways
@@ -48,3 +49,12 @@ What each stage changed for the plan (its section in brackets):
   quality columns ([1], [7]). English rows are dropped when they share 13 words with a FLEURS en sentence.
 
 ## State
+
+- Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)). Shared with the
+  cleanup session's audio pass (2026-11-29, user): it runs `nice -n 19` in tmux `curate` under `/workspace/curate`,
+  so ingest's cutting keeps the CPU; the ASR server runs at 0.6 of the GPU without MPS so its WeSpeaker pass fits
+  beside it and a crash of one process cannot take down the other (the MPS fault in tranche-box).
+- Ingest from `/workspace/wt-gen40k` (this branch, detached) into `/workspace/tranche/repo`, log
+  `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079, then `yodas_en` 0000–0334 (~40.5 h kept a tar, so
+  ~13.5k h). Two checks of tars en 0000–0001 and vi 0023–0024 at `--no-push` came first (the numbers in
+  [tranche-yodas](tranche-yodas.md#gate)).

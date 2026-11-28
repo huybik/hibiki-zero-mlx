@@ -47,8 +47,9 @@ RATE = 24_000  # Mimi's rate: the rows are stored at it
 ROW_S = (5.0, 16.0)
 SHORT_S = 2.0  # a run shorter than a row, a turn on its own between pauses or tags, is kept whole from this long (plan, 2)
 # Whole short runs are ~1% of a tar's hours (YODAS3 en 0000: 0.42 of 40.4 h), so this share of the cuts in a longer run
-# ends a row of SHORT_S to ROW_S[0] at its widest pause, ~30% of rows for the plan's 10-15% of hours of short rows.
-SHORT_SHARE = 0.3
+# ends a row of SHORT_S to ROW_S[0] at its widest pause: 0.3 gave 9.4% (en 0001) and 9.6% (vi 0024) of the hours under
+# 5 s, so 0.35 for the plan's 10-15%.
+SHORT_SHARE = 0.35
 # A video's rows at most: many voices and topics rather than a few long videos. Vietnamese is scarce (YODAS3's tars
 # 0023-0079 hold ~2,860 h of caption runs under 20 min a video, ~4,400 h under 60), English plentiful.
 CAP_S = {"yodas": 3600.0, "yodas_en": 1200.0}

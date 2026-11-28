@@ -15,8 +15,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tran
 - [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) (Apache-2.0, ~130M, 48 kHz,
   trained from scratch on ~10k h of English and Vietnamese; clones from a speaker embedding plus
   MOSS-Audio-Tokenizer-Nano reference codes; the `vieneu` 3.7.1 SDK's steps, batched on the GPU) voices both ways on
-  the box (user, 2026-11-28): `voice.py run <source>` the tranche's English, `voice.py run en_speech` the EN-VI
-  dataset's Vietnamese where the dataset's is broken. The MLX port that voiced the dataset on the Mac stays for the
+  the box (user, 2026-11-28): `voice.py run <source>` the tranche's English (an English source's Vietnamese, `run
+  yodas_en`), `voice.py run en_speech` the EN-VI dataset's Vietnamese where the dataset's is broken. The MLX port that voiced the dataset on the Mac stays for the
   Mac's nights ([vi-tts](vi-tts.md)).
 - For YODAS's ~20k h the user set the bar (2026-11-26): at least ~1,000× real time (RTF 0.001) on the 5090, at
   VoxCPM2's accuracy, chosen by the measures below without a listening test; and the rule (2026-11-26): optimize
@@ -115,7 +115,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tran
 `voice.py run <source>` voices each tranche segments shard on the Hub that has its `text_en` and `asr_vi` but no
 `en_audio`, except those held out for evaluation (`repo.SOURCES[...].heldout`,
 [giga-heldout](sft-evaluation.md#evaluation-sets)); each row from its own Vietnamese clip, as the paper conditions
-on the source speaker.
+on the source speaker. An English source (`repo.Source.lang`, [data-40k](data-40k.md)) is voiced the other way by
+the same code: its `text_vi` from its English clip into `vi_audio` (`vi_*` columns as `en_speech`'s `vi_check`),
+gated on its `asr_en` (`filters.en_gate`).
 
 - Rows not voiced (`en_tries` 0, the other English columns null): those the cache build drops on the Vietnamese
   side alone (`filters.vi_gate` on asr_vi: language, CER over 0.15, a nghìn/triệu/tỷ the transcript lacks; 5.5%

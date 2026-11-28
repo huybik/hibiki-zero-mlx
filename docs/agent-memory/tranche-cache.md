@@ -12,6 +12,10 @@ and `asr_vi` are on the Hub into `<root>/cache/<source>/shard_<shard>.pt`, pushe
 of the cache repo (`repo.CACHE_REPO`), one cache per source (see
 [Decision](real-vi-tranche.md#decision)); `--direction en-vi` (its tokenizer the Vietnamese swap, `paths.DIRECTION_TOKENIZERS`) builds
 the other way into `<root>/cache/en-vi/<source>/` and `en-vi/<source>/` ([two-way](two-way.md)).
+An English source (`yodas_en`, [data-40k](data-40k.md)) reads `text_vi`, `vi_audio` and `asr_en` instead
+(`cache.parts`): its real clip and transcript are the English side, gated by `filters.en_gate`, `vi_broken` and a
+13-word overlap with FLEURS en. Every row is built both ways; which direction trains on a row is the trainer's
+selection, by the quality columns of the asr part ([data-40k](data-40k.md#stages)).
 The tranche's `en-vi` caches were timed by omniASR; a rebuild now uses wav2vec2-base-vietnamese-250h,
 whose 0.55 floor is calibrated on TTS rows and on YODAS's real speech
 ([two-way](two-way.md#vietnamese-aligner)).
@@ -37,7 +41,8 @@ draws use split `train`. It skips the shards held out for evaluation
   timing; [cache-build](cache-build.md#rows)). The Vietnamese side comes first since 2026-11-07, when voice.py began skipping the
   rows `vi_gate` drops at the default 0.15 (null `en_audio`); shards built before then counted
   rows failing both sides as `en_broken` or "Vietnamese letters". A looser `--max-cer` turns those rows into "not voiced".
-- `--max-cer` 0.15 for every source (2026-11-06), from the CER of the first shards:
+- `--max-cer` defaults to each source's `repo.Source.max_cer`: 0.15 (2026-11-06), from the CER of the first shards
+  below, but YODAS's Vietnamese at 0.25 from tar 0023 ([tranche-yodas](tranche-yodas.md#gate)):
 
   | Source | Rows | p90 | p99 | Over 0.10 | Over 0.15 |
   |---|---:|---:|---:|---:|---:|

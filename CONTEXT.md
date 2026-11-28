@@ -44,8 +44,8 @@ inference/ (Apple Silicon)
   ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)).
 - The teacher's next round has run its gates; the data gate failed on quiet clips and the full
   SFT waits for the user ([teacher-next](docs/agent-memory/teacher-next.md)). The YODAS pilot showed
-  no gain, and the user decides on the tranche's scale-up
-  ([tranche-yodas](docs/agent-memory/tranche-yodas.md#pilot-results)).
+  no gain; the user then chose ~40k h of real speech, half each language, by
+  `docs/data_50k_quality_plan.md`, generated on the box ([data-40k](docs/agent-memory/data-40k.md)).
 
 ## Essential invariants
 
@@ -133,7 +133,8 @@ inference/ (Apple Silicon)
 | The real-Vietnamese tranche, its SFT results | [real-vi-tranche](docs/agent-memory/real-vi-tranche.md) | `tranche/{repo,ingest,filters,asr}.py` |
 | The box's translation: the tranche VI→EN, `--direction en-vi` | [tranche-translate](docs/agent-memory/tranche-translate.md) | `tranche/translate.py`, the `mt` env |
 | VieNeu TTS on the box, the ASR check | [tranche-tts](docs/agent-memory/tranche-tts.md) | `tranche/{voice,asr}.py`, `tranche/vieneu/` |
-| YODAS3's Vietnamese, its pilot | [tranche-yodas](docs/agent-memory/tranche-yodas.md) | `tranche/yodas.py` |
+| YODAS3's Vietnamese and English ingest, the pilot | [tranche-yodas](docs/agent-memory/tranche-yodas.md) | `tranche/yodas.py` |
+| The 40k-hour generation: sources, sizes, stages, state | [data-40k](docs/agent-memory/data-40k.md) | `tranche/` on the box |
 | The tranche's caches and row gates | [tranche-cache](docs/agent-memory/tranche-cache.md) | `tranche/cache.py` |
 | Box bring-up, job order, the launchers | [tranche-box](docs/agent-memory/tranche-box.md) | `training/tranche/box/` |
 | Vietnamese speech corpora | [vi-corpora](docs/agent-memory/vi-corpora.md) | `tranche/repo.py` (`SOURCES`) |
