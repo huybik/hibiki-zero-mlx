@@ -86,12 +86,15 @@ What each stage changed for the plan (its section in brackets):
 
 - Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)). Shared with the
   cleanup session's audio pass (2026-11-29, user): it runs `nice -n 19` in tmux `curate` under `/workspace/curate`,
-  so ingest's cutting keeps the CPU; the ASR server runs at 0.6 of the GPU without MPS so its WeSpeaker pass fits
-  beside it and a crash of one process cannot take down the other (the MPS fault in tranche-box).
+  but its workers still take ~40% of the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese
+  tar beside it against ~6 alone; its GPU part ends ~18:00 UTC+7, 2026-11-29); the ASR server runs at 0.6 of the
+  GPU without MPS so its WeSpeaker pass fits beside it and a crash of one process cannot take down the other (the
+  MPS fault in tranche-box).
 - Ingest from `/workspace/wt-gen40k` (this branch, detached) into `/workspace/tranche/repo`, log
   `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079 (~5 min a tar), then `yodas_en` 0000–0334 (~40.5 h
   kept a tar, so ~13.5k h), then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000) once its bandwidth
   is measured. Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in
   [tranche-yodas](tranche-yodas.md#gate)), YODAS2 [above](#yodas2).
-- Then translation (`mt` env and Qwen3.8-27B NVFP4 prepared beside the ingest), voicing and the cache build, each
-  over all of the ingest's shards in turn: ~50 h of translation for ~9.4M rows at ~51 rows/s.
+- Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
+  and the cache build, each over all of the ingest's shards in turn: ~50 h of translation for ~9.4M rows at ~51
+  rows/s, the whole GPU (the ASR server stopped).
