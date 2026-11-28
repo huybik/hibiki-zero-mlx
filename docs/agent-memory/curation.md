@@ -79,9 +79,10 @@ the cache build decodes it (`audio/decode.py`, Opus throughout):
   user allowed dropping the line "if too little data"; EN→VI keeps ~2/3 of the first two-way run's
   ~8,500 h ([two-way](two-way.md#two-way-run)), so it stays.
 - viVoice's own recordings read under 10.5 kHz in 25% of rows: they leave EN→VI, not VI→EN.
-- Speed: the workers' CPU bounds the pass on box 62513802 (its 19.2-CPU quota full beside the
-  gen-40k ingest, the workers at SCHED_IDLE get ~10 cores): ~65 rows/s on Libriheavy, ~97 once
-  `hnr_db` ran in float32. At equal priority the process feeding the GPU had waited on its 17
+- Speed: the workers' CPU bounds the pass on box 62513802, whose 19.2-CPU quota it shares with
+  the gen-40k ingest: 17 workers took ~8 CPUs, ~65 rows/s on Libriheavy, ~97 once `hnr_db` ran in
+  float32, and slowed the ingest by ~70% ([tranche-box](tranche-box.md#operating)), so the rest ran
+  with 8. At equal priority the process feeding the GPU had waited on its 17
   workers and embedded 3.5x slower (a batch's launch ~28 ms against ~20); small Common Voice
   shards had left the GPU idle until one chunk stream ran across shards. On the box's i5-14600K
   the ResNet on the CPU is useless (under 1 s of audio a second a core).
