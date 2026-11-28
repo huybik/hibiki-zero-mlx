@@ -72,12 +72,12 @@ class Client:
         return (language, raw) if language else parse(raw)
 
 
-def cer(text: str, asr: str) -> float:
+def cer(text: str, asr: str, lang: str = "vi") -> float:
     """A transcript's character error rate against its text, both as `filters.spoken` writes them (numbers as
-    words); against no text, 1 for any transcript and 0 for none."""
+    words of `lang`); against no text, 1 for any transcript and 0 for none."""
     import jiwer
 
     from training.tranche.filters import spoken
 
-    ref, hyp = " ".join(spoken(text)), " ".join(spoken(asr))
+    ref, hyp = " ".join(spoken(text, lang)), " ".join(spoken(asr, lang))
     return jiwer.cer(ref, hyp) if ref else float(bool(hyp))

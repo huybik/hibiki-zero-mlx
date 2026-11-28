@@ -3,11 +3,12 @@
 them, voice.py skips the rows `vi_gate` drops, YODAS's ingest gates its heard rows by `vi_gate`,
 eval_sets builds giga-heldout by the same rules, and translate.py rejects replies `broken` flags.
 
-- `spoken`: a transcript as compared, lower-case syllables with numbers written out (asr.cer's);
+- `spoken`: a transcript as compared, lower-case words with numbers written out (asr.cer's), in Vietnamese or English;
 - the evaluation overlap: a row sharing a run of OVERLAP_N syllables (or a whole shorter sentence) with
   a FLEURS vi or MultiMed-ST vi evaluation sentence (data/eval/, built by training.finetune.eval_sets;
   `eval_grams`, `overlaps`);
-- `vi_gate`: the Vietnamese side's gate on a row's asr_vi (its language, its CER against the transcript);
+- `vi_gate`: the Vietnamese side's gate on a row's asr_vi (its language, its CER against the transcript), and
+  `en_gate` the English side's on an English source's asr_en (`GATES`, by the source's language);
 - `NON_LATIN`, `VI_LETTERS`: letters of another script than Vietnamese's, and Vietnamese's own beyond ASCII.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from training.tranche.repo import REPO, SOURCES
+from training.tranche.repo import MAX_CER, REPO, SOURCES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVAL_SETS = ("fleurs-vi/dev", "fleurs-vi/test", "multimed-vi/select", "multimed-vi/final")
@@ -40,21 +41,23 @@ NON_LATIN = re.compile(r"[^\W\d_\x00-ɏḀ-ỿ]")
 VI_LETTERS = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
 
 
-def spoken(text: str) -> list[str]:
-    """Lower-case NFC syllables without punctuation, numbers written out as Vietnamese words:
+def spoken(text: str, lang: str = "vi") -> list[str]:
+    """Lower-case NFC words (Vietnamese syllables) without punctuation, numbers written out as words of `lang`:
     PhoAudiobook and GigaSpeech 2 spell numbers, while Qwen3-ASR and FLEURS write digits (on
-    PhoAudiobook, digit rows were 48% of those over 0.1 CER before this)."""
+    PhoAudiobook, digit rows were 48% of those over 0.1 CER before this); YouTube's English captions
+    mix both."""
     from num2words import num2words
 
     def say(digits: str) -> str:
         if len(digits) > MAX_DIGITS:
-            return " ".join(num2words(int(d), lang="vi") for d in digits)
-        return num2words(int(digits), lang="vi")
+            return " ".join(num2words(int(d), lang=lang) for d in digits)
+        return num2words(int(digits), lang=lang)
 
     text = unicodedata.normalize("NFC", text).lower()
-    text = re.sub(r"(?<=\d)[.,](?=\d{3}\b)", "", text)  # 1.500.000: thousands separators
+    text = re.sub(r"(?<=\d)[.,](?=\d{3}\b)", "", text)  # 1.500.000, 1,500,000: thousands separators
     text = re.sub(r"\d+", lambda m: f" {say(m.group())} ", text)
-    return [NUMBER_VARIANTS.get(w, w) for w in re.sub(r"[^\w\s]", " ", text).split()]
+    words = re.sub(r"[^\w\s]", " ", text).split()
+    return [NUMBER_VARIANTS.get(w, w) for w in words] if lang == "vi" else words
 
 
 Grams = dict[int, set[tuple[str, ...]]]  # evaluation runs by length
@@ -119,10 +122,6 @@ def training_texts(revision: str) -> Iterator[tuple[str, list[tuple[str, str, st
                     yield source, rows
 
 
-# Above 0.15 the corpus transcript and the clip differ by phrases (PhoAudiobook's repeated clauses);
-# from 0.10 to 0.15 mostly the ASR's misses on names and loanwords, numbers and percentages spelled
-# otherwise, a word at a cut edge (tranche-cache#gates).
-MAX_CER = 0.15
 # GigaSpeech 2's transcripts drop these from numbers ("hơn một chuyến" where the speaker says "hơn
 # một nghìn chuyến"), a wrong fact the CER barely sees (tranche-cache#gates).
 MAGNITUDES = ("nghìn", "triệu", "tỷ")
@@ -144,6 +143,19 @@ def vi_gate(row: dict, max_cer: float = MAX_CER) -> str | None:
     if any(heard > written for heard, written in zip(magnitudes(row["asr_vi"]), magnitudes(row["text"]))):
         return "the ASR hears a nghìn/triệu/tỷ the transcript lacks"
     return None
+
+
+def en_gate(row: dict, max_cer: float = MAX_CER) -> str | None:
+    """The first English-side filter that drops a row of an English source (its `text`, the caption, and its asr_en
+    part's columns): heard as another language, or its transcript and the caption far apart."""
+    if row["language"] != "English":
+        return f"language {row['language'] or 'none'}"
+    if round(row["cer"], 6) > max_cer:
+        return f"CER {round(row['cer'], 6)} over {max_cer}"
+    return None
+
+
+GATES = {"vi": vi_gate, "en": en_gate}  # a source's real side's gate, by the language its clips speak
 
 
 def broken(en: str, vi: str) -> bool:

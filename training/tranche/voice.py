@@ -17,7 +17,7 @@ ASR server up (`restart.sh asr`):
       every segments shard (each has its text_en and asr_vi) on the Hub without en_audio yet, but those held out
       for evaluation (`repo.SOURCES[...].heldout`); writes <root>/<source>/en_audio/<shard> (id, en_audio as Ogg
       Opus from 24 kHz, decoded at 48 kHz, en_duration_s, en_asr, en_wer, en_tries, en_broken). Rows the cache build
-      drops on the Vietnamese side (`filters.vi_gate` on asr_vi), and those whose text_en is missing or has nothing
+      drops on the Vietnamese side (`filters.vi_gate` on asr_vi, at the source's max_cer), and those whose text_en is missing or has nothing
       speakable, are not voiced: en_tries 0, the other columns null.
   /workspace/envs/vieneu/bin/python -m training.tranche.voice run en_speech
       every en_speech train shard of the tranche repo (the EN-VI dataset's copy) without vi_check yet: each row's
@@ -46,7 +46,7 @@ from training.tranche.vieneu.engine import ENROL_PIECE, OUT_RATE, Request, Voice
 EN_SPEECH = "en_speech"  # the EN-VI dataset's rows in the tranche repo, voiced in Vietnamese; every other source in English
 WHISPER_NORMALIZER = ("openai/whisper-large-v3", "06f233f")  # its English normalizer only
 # A try is broken over these: the English's WER under Whisper's normalizer (as the TTS bake-off scored), the
-# Vietnamese's CER over filters.spoken at the gate's filters.MAX_CER.
+# Vietnamese's CER over filters.spoken at the gate's default, repo.MAX_CER.
 BROKEN = {"en": 0.2, "vi": 0.15}
 # Seconds of audio per character of the line: the bake-off's median English, within the Mac's Vietnamese medians on
 # en_speech (0.060-0.068, 2026-11-28); a try off it by 2x either way is broken.
@@ -189,7 +189,7 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     import pyarrow.parquet as pq
 
     from training.tranche.filters import vi_gate
-    from training.tranche.repo import part_file
+    from training.tranche.repo import SOURCES, part_file
 
     get = lambda part: pq.read_table(part_file(root, source, part, name))  # noqa: E731
     seg = get("segments").select(["id", "text", "audio"])
@@ -202,7 +202,8 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     if [r["id"] for r in vi] != ids:
         raise SystemExit(f"{source}/{name}: its asr_vi does not hold the segments' rows in their order")
     # The cache build rejects the vi_gate rows as "not voiced" and the no_en rows gracefully.
-    skipped = no_en | {i for i, text, r in zip(ids, texts, vi) if vi_gate(r | {"text": text})}
+    max_cer = SOURCES[source].max_cer
+    skipped = no_en | {i for i, text, r in zip(ids, texts, vi) if vi_gate(r | {"text": text}, max_cer)}
     voiced = [(i, a["bytes"], en[i]) for i, a in zip(ids, seg.column("audio").to_pylist()) if i not in skipped]
     clips, lines, mute = prepare(f"{source}/{name}", pool, voiced)
     return Shard(source, name, "en", root / source / "en_audio" / name, ids, [en.get(i, "") for i in ids], clips,

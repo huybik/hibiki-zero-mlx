@@ -2,25 +2,26 @@
 the repos, the sources at their pinned commits, the segments' schema, a shard's parts read from the box or the Hub,
 the pushes, and the log line the stages print. PhoAudiobook (its 224 shards of original chunks), viVoice (354) and
 GigaSpeech 2 (240 archives) are in the tranche repo whole, each row with its asr_vi; YODAS3's tars are cut by
-`ingest segments yodas`.
+`ingest segments yodas` (Vietnamese) and `ingest segments yodas_en` (English, whose rows carry asr_en instead).
 
 Every source goes to the public repos of the anquachdev account (`REPO`, `CACHE_REPO`), gated by the
 sources' terms: GigaSpeech 2's own terms of access, which let a researcher share it with those who first
 agree to them; PhoAudiobook with its author's permission (the user, 2026-11-06). A stage writes a shard's
-part to <root>/<source>/<part>/<shard>.parquet (segments, text_en, en_audio, asr_vi; the caches
+part to <root>/<source>/<part>/<shard>.parquet (segments, text_en, en_audio, asr_vi; for an English source text_vi,
+vi_audio, asr_en; the caches
 <root>/cache/<source>/shard_<shard>.pt) and `push` uploads the folder. The segments' rows, sorted by seq within
 a shard (`SCHEMA`):
   id, source
   doc       the recording the row comes from, as far as the corpus tells; a doc never spans
             shards. PhoAudiobook: one reader's run of chunks in rising time (it names no book);
             GigaSpeech 2: the recording; viVoice: the row itself (its rows are shuffled);
-            YODAS3: the video.
+            YODAS3 (both languages): the video.
   seq       the row's order within its shard, and so within its doc
   speaker   the corpus's reader or channel, which can be a platform rather than one voice;
             none for GigaSpeech 2 and YODAS3, whose recordings may hold several voices
   start_s, end_s  the times the corpus names the clip by, within the recording; the trimmed
             audio can be seconds shorter than end - start, so seams come from alignment
-  text      the corpus transcript (YODAS3: Qwen3-ASR's); duration_s, source_rate and audio
+  text      the corpus transcript (YODAS3: Qwen3-ASR's), in the source's language; duration_s, source_rate and audio
             {bytes, path} of the clip
 """
 from __future__ import annotations
@@ -41,6 +42,10 @@ ROOT = Path("/workspace/tranche/repo")
 # <source>/<part>/<shard>; CACHE_REPO the caches, as <source>/shard_<shard>.pt.
 REPO = "anquachdev/en-vi-speech-20k"
 CACHE_REPO = "anquachdev/mimi-en-vi-speech-20k"
+# Above 0.15 the corpus transcript and the clip differ by phrases (PhoAudiobook's repeated clauses);
+# from 0.10 to 0.15 mostly the ASR's misses on names and loanwords, numbers and percentages spelled
+# otherwise, a word at a cut edge (tranche-cache#gates). A source's own `max_cer` may differ.
+MAX_CER = 0.15
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,10 @@ class Source:
     # Shards (by their parquet name) held out of training as an evaluation set of the tranche's own
     # distribution (eval_sets' giga-heldout): voice.py and the cache build skip them.
     heldout: frozenset[str] = frozenset()
+    lang: str = "vi"  # the language its real clips speak: the other one is translated and voiced
+    # The most the ASR's transcript and the corpus's (or the caption's) may differ, CER over `filters.spoken`: the
+    # real side's gate (`filters.GATES`) at ingest, voice and the cache build.
+    max_cer: float = MAX_CER
 
 
 SOURCES = {
@@ -60,8 +69,15 @@ SOURCES = {
     # not yet voiced or cached when they were held out (2026-11-09; 185 waits on its translation).
     "giga": Source("speechcolab/gigaspeech2", "8dc0d0e", r"data/vi/train/\d+\.tar\.gz",
                    heldout=frozenset({"86.parquet", "98.parquet"})),
-    # YODAS3 (`espnet/yodas3` renamed): ~550 videos a tar, none in YODAS2 (training/tranche/yodas.py).
-    "yodas": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/vi/audio/\d+\.tar"),
+    # YODAS3 (`espnet/yodas3` renamed): ~550 videos a tar, none in YODAS2 (training/tranche/yodas.py). Its transcript
+    # is Qwen3-ASR's, the caption YouTube's ASR: two systems agreeing, so 0.15-0.25, where the caption is mostly the
+    # one wrong (tranche-yodas#gate), is kept from tar 0023 on (the plan's dual-ASR agreement, 2026-11-28).
+    "yodas": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/vi/audio/\d+\.tar",
+                    max_cer=0.25),
+    # YODAS3's English (2,045 tars): real English speech, the source of en-vi rows (and, where clean, the target of
+    # vi-en ones), cut and heard as the Vietnamese tars are.
+    "yodas_en": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/en/audio/\d+\.tar",
+                       lang="en"),
 }
 SCHEMA = pa.schema([
     ("id", pa.string()), ("source", pa.string()), ("doc", pa.string()), ("seq", pa.int64()),

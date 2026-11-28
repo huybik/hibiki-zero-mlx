@@ -19,10 +19,11 @@ shares (`training.cache.build`, [cache-build](../../docs/agent-memory/cache-buil
 
 A row is dropped, with the first reason that applies (the shard's `rejected`), when
   - Qwen3-ASR heard its clip as another language than Vietnamese, or none;
-  - its corpus transcript and that ASR differ by more than --max-cer (CER over `filters.spoken`);
+  - its corpus transcript and that ASR differ by more than --max-cer (CER over `filters.spoken`; by default the
+    source's own, `repo.Source.max_cer`);
   - the ASR hears more nghìn/triệu/tỷ than the transcript holds (GigaSpeech 2's transcripts drop them);
-    (these three are `filters.vi_gate`, which voice.py applies before voicing: from 2026-11-07 such
-    rows have a null en_audio, and one dropped at the default --max-cer but kept by a looser one is
+    (these three are `filters.vi_gate`, which voice.py applies before voicing at the source's threshold: from
+    2026-11-07 such rows have a null en_audio, and one dropped at that threshold but kept by a looser --max-cer is
     "not voiced");
   - its English came out broken from the TTS (`en_broken`);
   - the ASR of its English writes Vietnamese letters its text_en lacks (a Vietnamese lead-in);
@@ -49,7 +50,7 @@ from typing import Any
 from training.cache.build import MODELS, Builder, DualBuilder, default_workers, summary
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
 from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, exclusive
-from training.tranche.filters import MAX_CER, VI_LETTERS, eval_grams, overlaps, vi_gate
+from training.tranche.filters import VI_LETTERS, eval_grams, overlaps, vi_gate
 from training.tranche.repo import CACHE_REPO, REPO, ROOT, SOURCES, Pushes, an_token, log, part_file
 
 SPLIT = "train"  # the delay draw's key
@@ -71,7 +72,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("sources", nargs="+", choices=sorted(SOURCES))
     p.add_argument("--root", type=Path, default=ROOT)
     p.add_argument("--limit", type=int, help="build only this many shards (a staged start)")
-    p.add_argument("--max-cer", type=float, default=MAX_CER)
+    p.add_argument("--max-cer", type=float, help="default: each source's own (repo.Source.max_cer)")
     p.add_argument("--max-frames", type=int, default=280, help="The trainer's frame cap.")
     p.add_argument("--device", choices=list(MODELS), default="cuda")
     p.add_argument("--direction", choices=[*DIRECTIONS, "both"], default=DEFAULT_DIRECTION,
@@ -108,7 +109,7 @@ def gate(row: dict[str, Any], max_cer: float, grams) -> str | None:
     if reason := vi_gate(row, max_cer):
         return reason
     if row["en_audio"] is None:
-        return "not voiced"  # skipped by voice.py: vi_gate at MAX_CER, text_en missing or unspeakable; also past a looser --max-cer
+        return "not voiced"  # skipped by voice.py: vi_gate at the source's max_cer, text_en missing or unspeakable; also past a looser --max-cer
     if row["en_broken"]:
         return "en_broken"
     if letters := vietnamese_letters(row["en_asr"], row["text_en"]):
@@ -127,7 +128,7 @@ def fetch_shard_parts(root: Path, key: tuple[str, str]) -> dict[str, Path]:
 
 def read_shard(
     root: Path,
-    max_cer: float,
+    max_cer: float | None,
     grams,
     key: tuple[str, str],
     drop_inputs: bool = False,
@@ -139,6 +140,7 @@ def read_shard(
     import pyarrow.parquet as pq
 
     source, name = key
+    max_cer = SOURCES[source].max_cer if max_cer is None else max_cer
     files = prefetched if prefetched is not None else fetch_shard_parts(root, key)
 
     # Read lightweight metadata columns first; check row-id alignment and run gates before
@@ -315,7 +317,8 @@ def build_shards(args: argparse.Namespace, todo: list[tuple[str, str]], pushes: 
             began, hours = time.monotonic(), 0.0
             for k, shard in enumerate(builder.run(todo, read, workers)):
                 source, name = shard.key
-                payload = builder.payload(shard, {"file": shard.file, "rows": shard.size}, max_cer=args.max_cer)
+                payload = builder.payload(shard, {"file": shard.file, "rows": shard.size},
+                                          max_cer=args.max_cer or SOURCES[source].max_cer)
                 if written is not None:
                     written.result()
                 key = cache_key(args.direction, source)
@@ -369,7 +372,8 @@ def build_shards_dual(args: argparse.Namespace, todo: list[tuple[str, str]], pus
                     key = cache_key(d, source)
                     dst = cache_dir(args.root, key) / shard_file(name)
                     if not dst.exists():
-                        pl = builder.payload(d, sh, {"file": sh.file, "rows": sh.size}, max_cer=args.max_cer)
+                        pl = builder.payload(d, sh, {"file": sh.file, "rows": sh.size},
+                                             max_cer=args.max_cer or SOURCES[source].max_cer)
                         written.append(writes.submit(write, pl, dst))
                 hours += mimi_hours(sh_ve.samples) + mimi_hours(sh_ev.samples)
                 now = time.monotonic()

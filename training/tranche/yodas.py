@@ -1,20 +1,23 @@
 #!/usr/bin/env python
-"""YODAS3's Vietnamese as a tranche source (`ingest segments yodas`): rows cut from its videos at
-their captions' word times, transcribed by Qwen3-ASR
+"""YODAS3 as tranche sources (`ingest segments yodas`, its Vietnamese; `ingest segments yodas_en`, its English): rows
+cut from its videos at their captions' word times, transcribed by Qwen3-ASR
 ([tranche-yodas](../../docs/agent-memory/tranche-yodas.md)).
 
-Each audio tar of `espnet/yodas3.1`'s data/vi (~550 videos, ~157 h, a <video>.json and <video>.webm
+Each audio tar of `espnet/yodas3.1`'s data/<lang> (~550 videos, ~157 h, a <video>.json and <video>.webm
 each) is downloaded while the one before it is cut. A video's captions are YouTube's ASR: unpunctuated
 and often wrong, but timed word by word. So they only place the rows: runs of words no more than
-RUN_GAP_S apart and with no tag ("[âm nhạc]") between them, the longest first up to CAP_S a video
-(a longer run cut at a pause), are decoded alone and cut into rows of 5-22.4 s at the quietest point
-of the widest pause between two words. Every row is
-heard by the ASR server (`asr.Client`, its language detected), whose transcript becomes the row's `text`; its
-CER against the caption (`asr.cer`) is the row's check. Written per tar, both pushed as they come:
-  <root>/yodas/segments/<tar>.parquet   the segments' schema (repo.SCHEMA); doc the video, speaker none
-  <root>/yodas/asr_vi/<tar>.parquet     the transcript again, its language, and its CER against the
-                                        caption (the gates' `cer`, as every source's asr_vi)
-keeping the rows `filters.vi_gate` passes (the caption standing as the transcript).
+RUN_GAP_S apart and with no tag ("[âm nhạc]", "[Music]") between them, the longest first up to the source's CAP_S a
+video (a longer run cut at a pause), are decoded alone and cut into rows of ROW_S at the quietest point of the widest
+pause between two words; a run too short for one, a turn of SHORT_S or more, is a row whole. Every row is heard by
+the ASR server (`asr.Client`, its language detected), whose transcript becomes the row's `text`; its CER against the
+caption (`asr.cer`, in the source's language) is the row's check. Written per tar, both pushed as they come:
+  <root>/<source>/segments/<tar>.parquet   the segments' schema (repo.SCHEMA); doc the video, speaker none
+  <root>/<source>/asr_<lang>/<tar>.parquet the transcript again (asr_<lang>), its language, its CER against the
+                                           caption (the gates' `cer`, as every source's asr_vi), the video's
+                                           estimated bandwidth (bandwidth_hz) and the row's level spread
+                                           (spread_db: its loud and quiet frames apart, a clean recording's
+                                           pauses far below its speech), for the clean-target gate
+keeping the rows the source's gate passes (`filters.GATES` at its `max_cer`, the caption standing as the transcript).
 """
 from __future__ import annotations
 
@@ -36,8 +39,14 @@ import numpy as np
 from training.tranche.repo import log
 
 RATE = 24_000  # Mimi's rate: the rows are stored at it
-ROW_S = (5.0, 22.4)  # the trainer's row lengths: the rows are cut to them
-CAP_S = 1200.0  # a video's rows at most: many voices and topics rather than a few long videos
+# Rows are cut to these lengths: 16 s keeps a row's English (~1.2x the Vietnamese, VieNeu ~12% slower) under the
+# trainer's 280 frames, where 22.4 s lost 18.8% of the pilot's VieNeu rows, and leaves long rows room for their delay
+# (data_50k_quality_plan, 3).
+ROW_S = (5.0, 16.0)
+SHORT_S = 2.0  # a run shorter than a row, a turn on its own between pauses or tags, is kept whole from this long (plan, 2)
+# A video's rows at most: many voices and topics rather than a few long videos. Vietnamese is scarce (YODAS3's tars
+# 0023-0079 hold ~2,860 h of caption runs under 20 min a video, ~4,400 h under 60), English plentiful.
+CAP_S = {"yodas": 3600.0, "yodas_en": 1200.0}
 RUN_GAP_S = 2.0  # word starts further apart end a run
 MIN_PAUSE_S = 0.33  # a cut needs this between two word starts: a word's own length (~0.29 s at 3.4 syllables/s) plus a gap
 WORD_S = 0.2  # a cut's window starts this long after the earlier word's start
@@ -166,9 +175,21 @@ def decode(container, stream, a: float, b: float) -> tuple[np.ndarray, float]:
     return resample_poly(pcm, RATE // g, rate // g).astype(np.float32), off
 
 
-def video_rows(tar: str, index: int, meta: dict, webm: bytes, row_s: tuple[float, float]) -> tuple[list[dict], str]:
-    """A video's rows, each with its Ogg Opus (`audio`) and the 16 kHz WAV the ASR hears (`wav`),
-    and why it gives none ("" when it gives some). In a cutting process."""
+def spread_db(clip: np.ndarray) -> float:
+    """A clip's spread between its loud and quiet 20 ms frames, dB (the 95th minus the 10th percentile of their
+    levels), as VieNeu's denoiser gate measures a reference (`engine.level_spread`)."""
+    n = len(clip) // FRAME
+    if n < 2:
+        return 0.0
+    db = 10 * np.log10(np.square(clip[: n * FRAME].reshape(n, FRAME), dtype=np.float64).mean(axis=1) + 1e-12)
+    lo, hi = np.percentile(db, [10, 95])
+    return round(float(hi - lo), 2)
+
+
+def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
+               row_s: tuple[float, float]) -> tuple[list[dict], str]:
+    """A video's rows, each with its Ogg Opus (`audio`), the 16 kHz WAV the ASR hears (`wav`) and its quality
+    columns (`bandwidth_hz`, `spread_db`), and why it gives none ("" when it gives some). In a cutting process."""
     import av
 
     from training.audio.decode import encode_opus
@@ -180,16 +201,18 @@ def video_rows(tar: str, index: int, meta: dict, webm: bytes, row_s: tuple[float
     if tag_share > MAX_TAG_SHARE:
         return [], "music"
     runs = runs_of(words, tags)  # every run bounds its neighbours' rows, the short ones too
-    long = [k for k, r in enumerate(runs) if r[-1][0] - r[0][0] + TAIL_S[0] >= row_s[0]]
-    if not long:
+    span = lambda r: r[-1][0] - r[0][0] + TAIL_S[0]  # noqa: E731 - a run's length at the least
+    usable = [k for k, r in enumerate(runs) if span(r) >= SHORT_S]
+    if not usable:
         return [], "no run long enough"
     # The longest runs first, until the video's cap.
-    order = sorted(long, key=lambda k: runs[k][0][0] - runs[k][-1][0])
+    cap = CAP_S[source]
+    order = sorted(usable, key=lambda k: runs[k][0][0] - runs[k][-1][0])
     chosen, total = {}, 0.0  # run index -> the run, cut to the cap, and the bound of its end
     for k in order:
-        if total >= CAP_S:
+        if total >= cap:
             break
-        run, bound = capped(runs[k], CAP_S - total + row_s[1])
+        run, bound = capped(runs[k], cap - total + row_s[1])
         chosen[k] = run, bound
         total += run[-1][0] - run[0][0]
     cuts = []  # in time order: the runs' and each run's rows
@@ -205,21 +228,24 @@ def video_rows(tar: str, index: int, meta: dict, webm: bytes, row_s: tuple[float
                   if k + 1 < len(runs) else math.inf)
             pcm, off = decode(container, stream, max(lo, run[0][0] - LEAD_S[0]), min(hi, run[-1][0] + TAIL_S[1]))
             hi = min(hi, off + len(pcm) / RATE)  # a video shorter than its captions
-            cuts += [(a, b, text, pcm, off) for a, b, text in cut_run(pcm, off, run, lo, hi, row_s)]
+            lengths = row_s if span(run) >= row_s[0] else (SHORT_S, row_s[1])  # a short run: one row, whole
+            cuts += [(a, b, text, pcm, off) for a, b, text in cut_run(pcm, off, run, lo, hi, lengths)]
     rows, kept = [], 0.0
+    bandwidth = meta.get("estimated_bandwidth_hz")
     for a, b, text, pcm, off in cuts:
-        if kept >= CAP_S:
+        if kept >= cap:
             break
         clip = pcm[int((a - off) * RATE):int((b - off) * RATE)]
-        if len(clip) < row_s[0] * RATE:  # a video shorter than its captions
+        if len(clip) < SHORT_S * RATE:  # a video shorter than its captions
             continue
         kept += len(clip) / RATE
         k = len(rows)
-        rows.append({"id": f"yodas/{tar}/{meta['id']}/{k:03d}", "source": "yodas", "doc": f"yodas/{tar}/{meta['id']}",
+        rows.append({"id": f"{source}/{tar}/{meta['id']}/{k:03d}", "source": source, "doc": f"{source}/{tar}/{meta['id']}",
                      "seq": index * 10_000 + k, "speaker": None, "start_s": round(a, 3), "end_s": round(b, 3),
                      "caption": text, "duration_s": round(len(clip) / RATE, 3), "source_rate": RATE,
-                     "audio": {"bytes": encode_opus(clip, RATE), "path": f"yodas_{tar}_{meta['id']}_{k:03d}.opus"},
-                     "wav": wav_16k(clip, RATE)})
+                     "audio": {"bytes": encode_opus(clip, RATE), "path": f"{source}_{tar}_{meta['id']}_{k:03d}.opus"},
+                     "wav": wav_16k(clip, RATE), "bandwidth_hz": None if bandwidth is None else int(bandwidth),
+                     "spread_db": spread_db(clip)})
     return rows, "" if rows else "no row in its runs"
 
 
@@ -246,10 +272,10 @@ def hear_rows(rows: list[dict], hearer, pool: ThreadPoolExecutor) -> list[Future
     return [pool.submit(hearer.hear, row.pop("wav")) for row in rows]
 
 
-def tar_shard(tar: Path, cutters: ProcessPoolExecutor, workers: int, hearer, asr_pool: ThreadPoolExecutor,
+def tar_shard(source: str, tar: Path, cutters: ProcessPoolExecutor, workers: int, hearer, asr_pool: ThreadPoolExecutor,
               finisher: ThreadPoolExecutor, root: Path, row_s: tuple[float, float]) -> Future[str]:
     """Cut one downloaded tar and send its rows to the ASR. Returns once it is cut, with the future
-    (in `finisher`) that gates the heard rows, writes the tar's segments and asr_vi parquets and
+    (in `finisher`) that gates the heard rows, writes the tar's segments and asr parquets and
     gives its stats line: the next tar is cut while the ASR hears this one's last rows."""
     name = tar.stem
     began = time.monotonic()
@@ -272,7 +298,7 @@ def tar_shard(tar: Path, cutters: ProcessPoolExecutor, workers: int, hearer, asr
                 continue
             if meta is None or Path(member.name).stem != meta["id"]:
                 raise ValueError(f"{tar.name}: {member.name} has no metadata before it")
-            pending.add(cutters.submit(video_rows, name, videos, meta, data, row_s))
+            pending.add(cutters.submit(video_rows, source, name, videos, meta, data, row_s))
             videos, meta = videos + 1, None
             # Whichever video is done first: an hours-long one ahead would idle the other cutters.
             while len(pending) >= IN_FLIGHT * workers:
@@ -280,48 +306,54 @@ def tar_shard(tar: Path, cutters: ProcessPoolExecutor, workers: int, hearer, asr
                 settle(finished)
     settle(wait(pending).done)
     cut_s = time.monotonic() - began
-    return finisher.submit(finish_tar, name, root, heard, videos, why, began, cut_s)
+    return finisher.submit(finish_tar, source, name, root, heard, videos, why, began, cut_s)
 
 
-def finish_tar(name: str, root: Path, heard: list[tuple[dict, Future]], videos: int, why: Counter,
+def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Future]], videos: int, why: Counter,
                began: float, cut_s: float) -> str:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from training.tranche import asr
-    from training.tranche.filters import vi_gate
-    from training.tranche.repo import SCHEMA
+    from training.tranche.filters import GATES
+    from training.tranche.repo import SCHEMA, SOURCES
 
+    src = SOURCES[source]
+    heard_col = f"asr_{src.lang}"
     kept, asr_rows, reasons, cers = [], [], Counter(), []
     for row, future in heard:
         language, text = future.result()
         words = row.pop("caption")
-        cer = asr.cer(words, text)
+        quality = {"bandwidth_hz": row.pop("bandwidth_hz"), "spread_db": row.pop("spread_db")}
+        cer = asr.cer(words, text, src.lang)
         cers.append(cer)
-        gate = {"language": language, "cer": cer, "asr_vi": text, "text": words}
-        if reason := vi_gate(gate):
+        gate = {"language": language, "cer": cer, heard_col: text, "text": words}
+        if reason := GATES[src.lang](gate, src.max_cer):
             reasons["magnitudes" if reason.startswith("the ASR") else reason.split(" ")[0]] += 1
             continue
         kept.append(row | {"text": text})
-        asr_rows.append({"id": row["id"], "asr_vi": text, "language": language, "cer": cer})
+        asr_rows.append({"id": row["id"], heard_col: text, "language": language, "cer": cer} | quality)
     kept.sort(key=lambda r: r["seq"])
     order = {r["id"]: k for k, r in enumerate(kept)}
     asr_rows.sort(key=lambda r: order[r["id"]])
-    # asr_vi first: a tar's segments, which mark it done, then mean its asr_vi is there too.
-    for part, table in (("asr_vi", pa.table({"id": [r["id"] for r in asr_rows],
-                                             "asr_vi": pa.array([r["asr_vi"] for r in asr_rows], pa.string()),
-                                             "language": pa.array([r["language"] for r in asr_rows], pa.string()),
-                                             "cer": pa.array([r["cer"] for r in asr_rows], pa.float32())})),
+    col = lambda key, kind: pa.array([r[key] for r in asr_rows], kind)  # noqa: E731
+    # The asr part first: a tar's segments, which mark it done, then mean its asr part is there too.
+    for part, table in ((heard_col, pa.table({"id": col("id", pa.string()), heard_col: col(heard_col, pa.string()),
+                                              "language": col("language", pa.string()), "cer": col("cer", pa.float32()),
+                                              "bandwidth_hz": col("bandwidth_hz", pa.int32()),
+                                              "spread_db": col("spread_db", pa.float32())})),
                         ("segments", pa.Table.from_pylist(kept, schema=SCHEMA))):
-        dst = root / "yodas" / part / f"{name}.parquet"
+        dst = root / source / part / f"{name}.parquet"
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(dst.name + ".part")
         pq.write_table(table, tmp, compression="zstd")
         tmp.replace(dst)
     hours = sum(r["duration_s"] for r in kept) / 3600
+    short = sum(r["duration_s"] for r in kept if r["duration_s"] < ROW_S[0]) / 3600
     cers.sort()
     q = lambda p: cers[min(len(cers) - 1, int(p * len(cers)))] if cers else float("nan")  # noqa: E731
-    return (f"{name}: {videos} videos ({dict(why)}), {len(heard)} rows cut, {len(kept)} kept ({hours:.2f} h), "
+    return (f"{source} {name}: {videos} videos ({dict(why)}), {len(heard)} rows cut, {len(kept)} kept ({hours:.2f} h, "
+            f"{short:.2f} h under {ROW_S[0]:g} s), "
             f"dropped {dict(reasons)}; CER p25/p50/p75/p90 {q(.25):.3f}/{q(.5):.3f}/{q(.75):.3f}/{q(.9):.3f}; "
             f"cut in {cut_s:.0f} s, all in {time.monotonic() - began:.0f} s")
 
@@ -339,23 +371,25 @@ def segments(args: argparse.Namespace) -> None:
     from training.tranche import asr
     from training.tranche.repo import REPO, SOURCES, Pushes, an_token, push_part, shard_files
 
+    source = args.source
+    src = SOURCES[source]
     hub = set(HfApi(token=an_token()).list_repo_files(REPO, repo_type="dataset"))
-    parts = ("asr_vi", "segments")
-    has = lambda part, stem: (f"yodas/{part}/{stem}.parquet" in hub  # noqa: E731
-                              or (args.root / "yodas" / part / f"{stem}.parquet").exists())
-    src = SOURCES["yodas"]
-    files = shard_files("yodas")
+    heard = f"asr_{src.lang}"
+    parts = (heard, "segments")
+    has = lambda part, stem: (f"{source}/{part}/{stem}.parquet" in hub  # noqa: E731
+                              or (args.root / source / part / f"{stem}.parquet").exists())
+    files = shard_files(source)
     picked = [files[i] for i in range(len(files))[args.shards]]
-    if half := [Path(f).stem for f in picked if has("segments", Path(f).stem) and not has("asr_vi", Path(f).stem)]:
-        raise SystemExit(f"yodas: tars {half} have segments but no asr_vi, here or on the Hub; "
+    if half := [Path(f).stem for f in picked if has("segments", Path(f).stem) and not has(heard, Path(f).stem)]:
+        raise SystemExit(f"{source}: tars {half} have segments but no {heard}, here or on the Hub; "
                          "delete their segments (and anything made from them) to cut them again")
     todo = [f for f in picked if not has("segments", Path(f).stem)]
-    log(f"yodas: {len(todo)} of {len(picked)} picked tars to cut, of {len(files)}")
+    log(f"{source}: {len(todo)} of {len(picked)} picked tars to cut, of {len(files)}")
     if args.push:
         for part in parts:
-            local = {p.stem for p in (args.root / "yodas" / part).glob("*.parquet")}
-            if any(f"yodas/{part}/{stem}.parquet" not in hub for stem in local):
-                push_part(args.root, "yodas", part)
+            local = {p.stem for p in (args.root / source / part).glob("*.parquet")}
+            if any(f"{source}/{part}/{stem}.parquet" not in hub for stem in local):
+                push_part(args.root, source, part)
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[var] = "1"
     workers = args.workers or max(1, int(cpu_budget()) - 3)  # the main process, the ASR client and the pushes
@@ -364,14 +398,14 @@ def segments(args: argparse.Namespace) -> None:
     hearer = asr.Client(asr.URL, ASR_IN_FLIGHT, tries=ASR_TRIES, pause_s=0)
     fetch = ThreadPoolExecutor(1, thread_name_prefix="download")
     finisher = ThreadPoolExecutor(1, thread_name_prefix="finish")
-    scratch = args.root / "yodas" / ".download"
+    scratch = args.root / source / ".download"
     url = lambda f: f"https://huggingface.co/datasets/{src.repo}/resolve/{src.revision}/{f}"  # noqa: E731
-    pushes = Pushes(args.root, *parts)  # asr_vi first, as written: segments on the Hub mean asr_vi too
+    pushes = Pushes(args.root, *parts)  # the asr part first, as written: segments on the Hub mean it is there too
 
     def written(done: Future[str]) -> None:
         log(done.result())
         if args.push:
-            pushes.push("yodas")
+            pushes.push(source)
 
     try:
         nxt = fetch.submit(download, url(todo[0]), scratch / Path(todo[0]).name) if todo else None
@@ -379,7 +413,7 @@ def segments(args: argparse.Namespace) -> None:
         for k, f in enumerate(todo):
             tar = nxt.result()
             nxt = fetch.submit(download, url(todo[k + 1]), scratch / Path(todo[k + 1]).name) if k + 1 < len(todo) else None
-            cut = tar_shard(tar, cutters, workers, hearer, asr_pool, finisher, args.root, ROW_S)
+            cut = tar_shard(source, tar, cutters, workers, hearer, asr_pool, finisher, args.root, ROW_S)
             tar.unlink()
             if last:
                 written(last)
