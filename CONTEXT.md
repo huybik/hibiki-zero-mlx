@@ -134,7 +134,7 @@ inference/ (Apple Silicon)
 | The box's translation: the tranche VI→EN, `--direction en-vi` | [tranche-translate](docs/agent-memory/tranche-translate.md) | `tranche/translate.py`, the `mt` env |
 | VieNeu TTS on the box, the ASR check | [tranche-tts](docs/agent-memory/tranche-tts.md) | `tranche/{voice,asr}.py`, `tranche/vieneu/` |
 | YODAS3's Vietnamese and English ingest, the pilot | [tranche-yodas](docs/agent-memory/tranche-yodas.md) | `tranche/yodas.py` |
-| The 40k-hour generation: sources, sizes, stages, state | [data-40k](docs/agent-memory/data-40k.md) | `tranche/` on the box |
+| The 40k-hour generation: sources, sizes, YODAS2's cutter, state | [data-40k](docs/agent-memory/data-40k.md) | `tranche/yodas2.py` |
 | The tranche's caches and row gates | [tranche-cache](docs/agent-memory/tranche-cache.md) | `tranche/cache.py` |
 | Box bring-up, job order, the launchers | [tranche-box](docs/agent-memory/tranche-box.md) | `training/tranche/box/` |
 | Vietnamese speech corpora | [vi-corpora](docs/agent-memory/vi-corpora.md) | `tranche/repo.py` (`SOURCES`) |

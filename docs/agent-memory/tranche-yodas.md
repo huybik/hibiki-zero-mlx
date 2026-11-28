@@ -1,7 +1,8 @@
 # YODAS3 in the tranche
 
 Read when touching `training/tranche/yodas.py` (YODAS3's ingest: `ingest segments yodas`, its Vietnamese, and
-`ingest segments yodas_en`, its English) or weighing YODAS for training (the pilot and its results). The corpus's layout and captions are in
+`ingest segments yodas_en`, its English) or weighing YODAS for training (the pilot and its results). YODAS2's
+cutter (`yodas2.py`) is in [data-40k](data-40k.md#yodas2). The corpus's layout and captions are in
 [vi-corpora](vi-corpora.md#yodas3); the stages after ingest in [real-vi-tranche](real-vi-tranche.md#pipeline).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Rows](#rows) · [Gate](#gate) · [Speed](#speed) ·
 [Running](#running) · [Voice](#voice) · [Pilot](#pilot) · [Pilot results](#pilot-results)

@@ -2,7 +2,8 @@
 
 Read when generating new real-speech rows toward the ~40k-hour dataset on the box, either direction: which corpora,
 how much of each, the stages and their order, what each stage stores for the plan's gates, and the run's state.
-Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) · [Stages](#stages) · [State](#state)
+Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) · [YODAS2](#yodas2) · [Stages](#stages) ·
+[State](#state)
 
 ## Goal
 
@@ -25,9 +26,39 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   - Emilia-YODAS EN (`amphion/Emilia-Dataset`, ~1,362 tars, already cut, diarized and DNSMOS-filtered) is gated:
     neither huybik nor anquachdev has access (2026-11-28); the user would accept its terms on the Hub.
 - **Vietnamese: YODAS3's tars 0023–0079**, at 60 min a video: 4,401 h of caption runs (2,859 under 20 min, 6,290
-  uncapped), kept at CER ≤ 0.25 against the caption (`Source.max_cer`). Then **YODAS2's** `vi` (14.7k h of whole
-  videos, captions timed by cue, not by word: it needs its own cutter). GigaSpeech 2, PhoAudiobook and viVoice are
-  in the tranche whole; open Vietnamese beyond YODAS2 is small or of unclear terms ([vi-corpora](vi-corpora.md)).
+  uncapped), kept at CER ≤ 0.25 against the caption (`Source.max_cer`): ~82 h a tar, ~4.7k h. Then **YODAS2's**
+  `vi` (`yodas2`, [below](#yodas2)): ~4.8 h kept of a vi100/vi101 shard's ~10 h, so ~4.7k h of its 972, and less
+  from vi000's 465 (uploaders' captions, 2.15 GB a kept hour in owsmv4 against 0.33). GigaSpeech 2, PhoAudiobook
+  and viVoice are in the tranche whole; open Vietnamese beyond YODAS2 is small or of unclear terms
+  ([vi-corpora](vi-corpora.md)).
+- So real Vietnamese reaches ~15k h (~5k of the tranche's surviving the cleanup, ~4.7k YODAS3, ~5k YODAS2), short
+  of the 20k: what more there is, YODAS3's videos past 60 min (~1.9k h of 23–79, mostly livestreams), YODAS2 at a
+  looser CER, or the user's choice of more English instead.
+
+## YODAS2
+
+`ingest segments yodas2` (`training/tranche/yodas2.py`, on `yodas.py`'s pipeline through its `Corpus`): a shard is
+`data/vi{000,100,101}/audio/<N>.tar.gz` (~50 whole videos, ~10 h of 24 kHz WAV, one gzip stream) and its
+`text/<N>.json`, named `<subset>-<N>`.
+
+- Its captions are timed by cue only (YouTube's display chunks, p10/p50/p90 1.8/2.7/4.3 s, end to end), and a cue's
+  edge sits in a pause no more often than its middle (shard vi100/00000210: 22% of either within 0.16 s of a frame
+  20 dB under the speech median). So the cues mark only the speech (runs of cues with no tag and no cue of
+  interjections alone, "ừ ừ" being how YouTube writes music), and rows end at quiet stretches of the audio: 20 ms
+  frames at most 6 dB over the run's 5th percentile or 30 dB under its 90th, 0.12 s or longer (~5.6 per 10 s of
+  speech; the longest run without one p50 9 s, p90 35 s).
+- A row's caption is its run's words timed by their place in their cue, 1 s past either edge; its CER
+  (`asr.cer_within`) is against the stretch of that caption the transcript matches best, over the transcript's
+  length.
+- CER ≤ 0.25 like YODAS3's from tar 0023. Sampled 2026-11-28: at 0.12–0.25 the transcript is the better text ("ghen
+  tuông" where the caption has "ghen tôi"); at 0.25–0.35 mostly real speech with garbled names; at 0.35–0.45 gaming
+  and vlog chatter hard to tell from a wrong transcript. Its captions are worse than YODAS3's (CER p50 0.12–0.20
+  against 0.056).
+- Shards vi100-00000210/211 (check, `--workers 6`): 3,386 and 3,441 rows cut, 2,493 and 2,108 kept (6.00 and 5.05 h,
+  11% under 5 s), cut in ~45 s, heard in ~85 s. Open gate on 212/213: 3,040 and 2,926 cut, 15–20% not Vietnamese.
+- Its rows' `bandwidth_hz` is null until the cleanup session's `training/audio/bandwidth.py` (`bandwidth_hz(pcm,
+  rate)`: HiFiTTS-2's estimate, the highest frequency within 50 dB of the Welch peak at 24 kHz) is on main; it then
+  measures each row, with soxr in the ingest env. The plan's gate for a target clip is ≥ 10.5 kHz.
 
 ## Stages
 
@@ -55,6 +86,9 @@ What each stage changed for the plan (its section in brackets):
   so ingest's cutting keeps the CPU; the ASR server runs at 0.6 of the GPU without MPS so its WeSpeaker pass fits
   beside it and a crash of one process cannot take down the other (the MPS fault in tranche-box).
 - Ingest from `/workspace/wt-gen40k` (this branch, detached) into `/workspace/tranche/repo`, log
-  `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079, then `yodas_en` 0000–0334 (~40.5 h kept a tar, so
-  ~13.5k h). Two checks of tars en 0000–0001 and vi 0023–0024 at `--no-push` came first (the numbers in
-  [tranche-yodas](tranche-yodas.md#gate)).
+  `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079 (~5 min a tar), then `yodas_en` 0000–0334 (~40.5 h
+  kept a tar, so ~13.5k h), then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000) once its bandwidth
+  is measured. Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in
+  [tranche-yodas](tranche-yodas.md#gate)), YODAS2 [above](#yodas2).
+- Then translation (`mt` env and Qwen3.8-27B NVFP4 prepared beside the ingest), voicing and the cache build, each
+  over all of the ingest's shards in turn: ~50 h of translation for ~9.4M rows at ~51 rows/s.
