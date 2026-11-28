@@ -129,6 +129,10 @@ with `HF_TOKEN_AN` in the environment:
   Translation and voice find shards on the Hub, so they follow the pushes (the 5090 box uploaded at
   ~2–5 MB/s, ~0.65 GB of segments a tar).
 - `--workers` is the cutting processes, the CPU quota less 3 by default (16 of 19.2 on the 5090).
+- A cutting process once died of heap corruption in native code (`malloc_consolidate(): invalid chunk size`, while
+  cutting vi 0068, ~26k videos into the 40k run), which stops the run with a `BrokenProcessPool`; the tar cut
+  again passed, so it is no one video. A restart resumes at the first tar not written, losing the tar then being
+  heard. `PYTHONFAULTHANDLER=1` makes the next one print the call it died in.
 
 ## Voice
 
