@@ -162,8 +162,9 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
 
 ## CUDA
 
-- `CUDAModels` (and `CUDAModelsDual` / `DualBuilder` for single-pass `--direction both` in
-  `tranche.cache`): runs `mimi_cuda.FastMimiEncoder` (`cuda_mimi`) and `wav2vec2_cuda.FastWav2Vec2CTC`,
+- `CUDAModels` (and, for `tranche.cache --direction both`, `DualBuilder` on `CUDAModelsDual`, which reads
+  each shard once, decodes and resamples each clip once with both directions planned into one slab
+  (`prepare_dual_rows`), and runs one Mimi and both aligners): runs `mimi_cuda.FastMimiEncoder` (`cuda_mimi`) and `wav2vec2_cuda.FastWav2Vec2CTC`,
   each a single FP16 path, with `CUDA_TF32` enabled, over padded batches of up to `CUDA_BATCH_S`
   (320 s) of audio, shortest first (`batches`; both clips of a window in one sort for Mimi, delay
   silence applied zero-copy in `_stage`). `encode` runs in the build's GPU thread
@@ -183,7 +184,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   `wav2vec2_cuda` import Triton at the top and refuse any device but CUDA, so the CUDA path runs only
   on a box with Triton (`box/envs.sh`'s cache env). Measured RTX 5090 parity and speed, and the
   levers measured and removed, are in
-  [cache-speed-cuda](cache-speed-cuda.md#blackwell-kernels-and-pipeline-2026-11-28).
+  [cache-speed-cuda](cache-speed-cuda.md#blackwell-kernels-and-pipeline).
 - transformers reports `wav2vec2.masked_spec_embed` as missing from the checkpoint: it only masks
   in training, so the CTC is unaffected.
 - `DEVICE` is the torch device of `CUDAModels`: CUDA only (pinned staging, `torch.cuda.Event`, the
@@ -204,8 +205,7 @@ Checked on 2026-11-09, after both builders moved onto this build:
   apart, 94.8% of audio codes equal (first codebooks 99.8%). That gap is TF32's: on 40 rows MLX
   matched moshi's CPU float32 on 99.99% of codes (first codebooks all), the Hub's shard 94.7%.
 - So a cache may be built on either device, or partly on each: rows differ only by near-ties.
-- `cache.en_speech` now lists an English clip shorter than one CTC frame as `Rejected`; it used to stop
-  the run with wav2vec2_mlx's ValueError.
+- `cache.en_speech` lists an English clip shorter than one CTC frame as `Rejected`.
 
 ## Speed on the Mac
 
@@ -291,4 +291,5 @@ dataset's rows; speed is real time on the Mimi audio (both clips plus the delay)
 - Check a change against rows already built: the old build's shards (`cache.en_speech`'s
   `en-vi-grounded-v2/` and the tranche's, both on the Hub) must come out equal, or equal but for
   near-ties on another device or with `ane_ctc`, whose device for a row's CTC depends on its window,
-  so on where the build started. Compare speeds interleaved on the same rows.
+  so on where the build started. Compare speeds interleaved on the same rows, and hold a lever to the
+  parity bars in [cache-speed-cuda](cache-speed-cuda.md#judging-a-lever).

@@ -9,8 +9,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) · [How it builds](#how-it
 
 The base tokenizer (`tokenizer_spm_48k_multi6_2.model`) spends ~4.1 pieces per Vietnamese word,
 ~43% of them byte fallbacks, so Vietnamese text needs ~15 tokens/s of speech against the text
-stream's 12.5 Hz, before any PAD. Two-way speech (plan stage 7,
-[vi_en_parity_plan](../vi_en_parity_plan.md)) needs Vietnamese text that keeps up. The swap gives
+stream's 12.5 Hz, before any PAD. Two-way speech
+([two-way](two-way.md)) needs Vietnamese text that keeps up. The swap gives
 Vietnamese letters and syllables their own pieces in slots English never uses, so `text_card`
 stays 48,000 and the text embedding, the head and every runtime keep their shapes: only the
 tokenizer file and the new rows' weights change.

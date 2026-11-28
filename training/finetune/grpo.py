@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""GRPO for the full model (Hibiki-Zero, arXiv 2602.11072v2, §3.3; plan in docs/grpo_plan.md).
+"""GRPO for the full model (arXiv 2602.11072v2 §3.3; docs/agent-memory/grpo.md#the-paper).
 
 Every --tau updates, π_old becomes the current policy:
 1. a bf16 copy of it samples --group rollouts for each stream of the window's updates (the

@@ -17,7 +17,7 @@ fi
 # The container's CPU quota (cgroup cpu.max), not nproc (the host's cores): threads and pools follow it.
 read -r q per < /sys/fs/cgroup/cpu.max; if [[ $q == max ]]; then N=$(nproc); else N=$(( q / per )); fi
 ASR_SNAP=/workspace/.hf_home/hub/models--Qwen--Qwen3-ASR-1.7B/snapshots/7278e1e70fe206f11671096ffdd38061171dd6e5
-# The slices student's jobs (student-slices.md, slices-on-policy.md) share their env, their training and validation
+# The slices student's jobs (student-slices.md, slices-runs.md) share their env, their training and validation
 # caches (the tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
 if [[ $job == student-slices-* ]]; then
   export HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft OMP_NUM_THREADS=$N MAX_JOBS=$N TORCHINDUCTOR_COMPILE_THREADS=$N
@@ -36,7 +36,7 @@ case $job in
        # cache (0.91 GiB) held less than one sequence of the model's own maximum length, and the server did not start.
        # No processor cache: every clip is new, and vLLM's 4 GiB a process (7 of them) only held RAM (31.6 GB in all,
        # 2026-11-26). FP8 (vLLM's online quantization): 1.39x bf16's rows/s, voicing's checks and YODAS's gate as
-       # bf16's but for sung Vietnamese it tags Chinese (tranche-tts-scaleup.md#in-production, 2026-11-28).
+       # bf16's but for sung Vietnamese it tags Chinese (tranche-tts.md#the-check, 2026-11-28).
        cmd=(/workspace/envs/asr/bin/qwen-asr-serve $ASR_SNAP --served-model-name asr --gpu-memory-utilization 0.25
             --max-model-len 4096 --mm-processor-cache-gb 0 --port 8100 --max-num-seqs 256 --quantization fp8
             --api-server-count $(( N / 3 > 0 ? N / 3 : 1 ))) ;;
@@ -94,7 +94,7 @@ case $job in
             --schedule decay --warmup-fraction 0 --max-steps 8000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
-  # The slices' refit on the on-policy trunk (slices-on-policy.md#refit): on-policy updates raised the
+  # The slices' refit on the on-policy trunk (slices-runs.md#refit): on-policy updates raised the
   # text but lowered the speech's clarity (HNR), so the slices are distilled again from the 3B on the
   # SFT data, the trunk frozen, from the on-policy run's best (runs/both_slices_z/best.json), with a
   # fresh optimizer at 5e-5, cosine over 2,000 updates (~0.43 s/update).
@@ -110,8 +110,8 @@ case $job in
             --schedule cosine --warmup-fraction 0.05 --max-steps 2000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 51 --save-every 1000 --val-every 1000
             "${pairs[@]}") ;;
-  # The slices student's 6-bit finish (slices-on-policy.md#phone-finish, the heads student's recipe in
-  # student-palettize.md): the refit's final model on the on-policy trunk (hard-linked to
+  # The slices student's 6-bit finish (slices-runs.md#phone-finish, the heads student's recipe in
+  # phone-student.md#palettization): the refit's final model on the on-policy trunk (hard-linked to
   # weights/both_slices_z_refit.safetensors) distilled from its own bf16 weights with the Core ML export's 6-bit tables in the step, at 5e-7
   # (a usual rate walks the weights from the teacher), 3,072-frame batches, --park-states for the
   # validation on 32 GB.
@@ -124,7 +124,7 @@ case $job in
             --batch-frames 3072 --lr 5e-7 --max-steps 4000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 50 --save-every 1000 --val-every 1000
             "${pairs[@]}") ;;
-  # The wide slices (student-slices.md#wide-slices): 9 slices of 1024x3 for the 512x2 ones, whose voice is hoarse, on
+  # The wide slices (student-slices.md#training): 9 slices of 1024x3 for the 512x2 ones, whose voice is hoarse, on
   # the shipping trunk (the 6-bit finish's snap, frozen, so the text stays the release's), with Stage 1's recipe and
   # then its decay. Two starts: random slices at Stage 1's rate (2e-4), or the teacher's depformer at its layers
   # 0,2,5 (slices.py --audio-from, which the wide slices' shape takes whole) at half the rate, not to scramble it.

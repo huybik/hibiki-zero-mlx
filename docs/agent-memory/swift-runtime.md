@@ -72,8 +72,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
   (`apps/ios/`), copies `HibikiCore` by hand, adding `Translator.mlxMemoryMB()` and keeping the
   −20 dBFS level stage (+14 dB cost the phone EN→VI). It downloads the heads student's Core ML
   `release/student_heads_coreml6` or the slices student's `release/student_slices_coreml6`
-  ([slices-phone](slices-phone.md)) and samples as `lm_gen_config` says
-  ([student-palettize](student-palettize.md#release-and-phone)). Its screen shares the GPU with
+  ([slices-runs](slices-runs.md#release)) and samples as `lm_gen_config` says
+  ([phone-student](phone-student.md#speech-live)). Its screen shares the GPU with
   Mimi's encode, which a hot phone runs short of ([lm-npu](lm-npu.md#speed)).
 
 ## Parity
@@ -175,4 +175,5 @@ on its thread. Encode wait near 0 means the GPU's encode fits beside the decode.
   codebooks in bf16 95 / 87%. q3 is out anywhere; dropping codebooks 8–15 costs about as much as
   q4.
 - Long input breaks the model, not the port: on a 64 s clip looped for 6 minutes, Python and
-  Swift both started repeating after ~1.6 min and emitted garbage after ~2.4 min.
+  Swift both started repeating after ~1.6 min and emitted garbage after ~2.4 min; resetting the
+  session in silence is the fallback if long sessions need it.

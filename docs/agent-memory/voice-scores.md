@@ -8,7 +8,7 @@ Every free-running evaluation that decodes the speech scores it (`training/finet
 training's validation (`TRAINER_GENERATION` decodes and scores but writes no wav), `eval.py`
 (not with `--text-only`; `--no-write-audio` skips the wavs) and the Mac gate. Text-only
 evaluation had missed a phone student speaking in a voice unlike the speaker's
-([student-heads](student-heads.md#codebooks)).
+([student-heads](student-heads.md#voice)).
 
 - Per row `speaker_sim`: cosine of WeSpeaker ResNet34-LM embeddings of the source file as
   recorded (resampled through the translation's rate, so both lose the same band) and the
@@ -50,7 +50,7 @@ evaluation had missed a phone student speaking in a voice unlike the speaker's
   Clarity separates the heads less on English speech, which has more unvoiced sounds. Files:
   `/Volumes/data/hibiki-zero-evals/mac/heads-voice/` and `voice-scores/`. On the slices runs'
   seven validation sets (`eval.py`, seed 47) the teacher means 0.389 / 6.50 dB, the slices student
-  after Stage 1's decay 0.293 / 4.94 ([student-slices](student-slices.md#runs)).
+  after Stage 1's decay 0.293 / 4.94 ([student-slices](slices-runs.md#off-policy-stages)).
 - Cost: scoring takes ~0.08 s a row on the M4 Pro's GPU; source embeddings are cached for the
   process. The validation also decodes every row's speech up to its end frame (`decode_wavs`):
   on CUDA in length-sorted batches of 8 rows (`generation.MIMI_DECODE_CHUNK_CUDA`), each

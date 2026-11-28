@@ -8,13 +8,18 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Checkpoint selection](#checkpoint-sel
 [Side tools](#side-tools) · [Recording results](#recording-results) ·
 [Evaluation sets](#evaluation-sets) · [Input level](#input-level)
 
-Every decoded translation's voice is scored as [voice-scores](voice-scores.md) says. The trainer itself is in [sft-training](sft-training.md); checkpoint files, resume and their sync
-in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
+Every decoded translation's voice is scored as [voice-scores](voice-scores.md) says. The trainer is
+in [sft-training](sft-training.md); checkpoint files, resume and sync in
+[sft-recovery](sft-recovery.md#checkpoints-and-recovery).
 
 ## Checkpoint selection
 
-- Checkpoints are chosen on free-running translation of real Vietnamese (decided 2026-11-02:
-  the last run's teacher-forced loss kept improving while its translations got worse). Each
+- Checkpoints are chosen on free-running translation of real Vietnamese (decided 2026-11-02):
+  the PhoMT run's teacher-forced loss kept improving while its translations got worse
+  ([exposure-bias](exposure-bias.md#why)), and its FLEURS validation loss rose 5.8426 → 7.2782
+  from step 18,000 to 135,000 while unseen PhoMT's fell: its 5% FLEURS share replayed 1,392 rows
+  25.8 times an epoch, so validating on the training domain alone would have promoted step
+  135,000 and hidden the regression. Each
   validation logs the teacher-forced losses of each validation cache's streams, then translates
   `--eval-pairs` (default FLEURS dev, `en-vi-val/cv27` and `en-vi-val/libriheavy`, so build the
   [evaluation sets](#evaluation-sets) before training; rows need `duration_s`) with `eval.py`'s
@@ -46,7 +51,6 @@ in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
   row that never ends generates until its batch does), so FLEURS chrF from mixed batches does not
   compare with FLEURS scored alone: compare checkpoints under one `--pairs` list, seed and batch
   size.
-
 - How far a score can be trusted (round 4's final model, 2026-11-10):
   - The same checkpoint, pairs, seed and batch size in two processes gave `en-vi-val/cv27`
     chrF 43.84 and 43.13 (79 and 80 rows ended): which graphs a process has compiled moves bf16
@@ -58,11 +62,10 @@ in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
     FLEURS dev's 361 rows end that way at each of round 4's validations, worth at most 0.2–0.5
     chrF there.
   - 2–5% of the `en-vi-val` Common Voice rows (clips under ~6 s) get no word and no EOS at all,
-    depending on the seed. The non-empty gate allowed 8 of 180 until 2026-11-10 and a
-    two-update GRPO dry run failed it with nine, at its start and again two updates later; it
-    now allows a tenth of a set (18 of 180, 36 of FLEURS dev's 361), which sampling cannot
-    reach from 5% and a collapse into silence still fails. chrF already counts an empty row
-    as a miss.
+    depending on the seed. The non-empty gate allowed 8 of 180 until 2026-11-10 and a two-update
+    GRPO dry run failed it with nine, at its start and again two updates later; it now allows a
+    tenth of a set (18 of 180, 36 of FLEURS dev's 361), which sampling cannot reach from 5% and a
+    collapse into silence still fails. chrF already counts an empty row as a miss.
 
 ## Side tools
 
@@ -72,9 +75,7 @@ in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
   [two-way](two-way.md)), and files of both directions share batches. Its defaults are
   `generation.GenerationConfig`'s, which training's checkpoint selection uses too.
   - `translate_rows` samples every token at temperature 0.8, top-k 250, as the paper does
-    (Sec. 4.5).
-  - It generates until every row has emitted the text EOS, or 20 s past the batch's longest
-    source.
+    (Sec. 4.5), until every row has emitted the text EOS, or 20 s past the batch's longest source.
   - Each prediction records `end_offset_s`, the time from the end of the source audio to the
     last generated word; the metrics report their median. It times the text as the 3B's
     `max_delay` of 2 places it, so a parallel-heads student's larger one (up to 8,
@@ -86,31 +87,30 @@ in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
     after the source's end; the metrics report their mean (`mean_laal_s`) over the rows with a
     word, so a model that leaves hard rows empty looks faster; so does one that cuts rows short
     (an early EOS or silence leaves late words' even-pace times above their real ones, down to
-    negative LAAL). A word is timed at its last piece (`generation.word_frames`), one frame after the
-    source its token heard, as the end offset is. This is the paper's text LAAL (its RL plots, no
-    table); its Table 1 times Whisper words in the generated speech, which lags the text by
-    `max_delay` frames and each word's length, so its speech LAAL should run above ours.
-  - Decided 2026-11-03. At text temperature 0.4 the step-18,000 model fell behind, stalled and
-    ended 11 of 48 FLEURS rows, against 27 at 0.8 with the same 8 s tail and 33 with a longer
-    one. Its EOS came up to 14 s after a row ended, and the 8 s tail cut a third of them
-    ([analysis](../analysis/eos_and_lag.md)).
-  - On the Mac (48 GB M4 Pro, torch 2.15), `--device mps` can score a checkpoint, though the
-    pod's validation now scores every one ([environment](environment.md#storage)). One call over
-    the second run's five sets in its order with `--seed 43` (1,081 rows) takes 21.5 min at batch
-    64, with a 23 GB peak footprint and swap flat. Measured 2026-11-04:
+    negative LAAL). A word is timed at its last piece (`generation.word_frames`), one frame after
+    the source its token heard, as the end offset is. This is the paper's text LAAL (its RL plots);
+    its Table 1 times Whisper words in the generated speech, which lags the text by `max_delay`
+    frames and each word's length, so its speech LAAL should run above ours.
+  - Decided 2026-11-03 (run 1's step 18,000, 48 FLEURS dev rows): at text temperature 0.4, which
+    sharpens each frame's choice between a word and PAD toward PAD, the model fell behind, stalled
+    and ended 11 rows, against 27 at 0.8 with the same 8 s tail and 33 with a longer one (chrF
+    18.2 → 21.6 → 22.0). Its EOS came 2–14 s after a row ended (median 6.6 s): the 8 s tail cut a
+    third. EOS is all or nothing: a row that ends peaks at P(EOS) 0.9–0.95, 5–38 frames after its
+    last word (training's: a median 13); one that never ends at 0.002–0.05, past any threshold.
+  - On the Mac (48 GB M4 Pro, torch 2.15), `--device mps` can score a checkpoint
+    ([environment](environment.md#storage)): the second run's five sets (1,081 rows, `--seed 43`)
+    in 21.5 min at batch 64, a 23 GB peak footprint, swap flat. Measured 2026-11-04:
     - A step is bound by per-op dispatch, not the GPU: 120 ms at batch 16 and 171 at 64, so rows
       per second nearly triple from 16 to 64. Batch 96 adds ~15% for 4 GiB more and pads more.
     - The KV cache sized to the batch's steps (`generate_batch`) took a batch-64 step from 318 to
       202 ms and 27 to 12 GiB (torch 2.13). Greedy text tokens matched the full cache over 150
       steps; 97% of audio tokens did, the rest split off at bf16 near-ties.
     - moshi's `torch.compile` gains nothing on MPS (`NO_TORCH_COMPILE=1` is within noise).
-    - PyTorch's MPS cache keeps each finished batch's blocks without reusing them (5 GiB a batch,
-      to 50 GB and swap; `gc.collect()` frees nothing): `translate_rows` empties it after each
-      batch on MPS, which holds it at 7 GiB (2026-11-03).
-    - With `--checkpoint`, `eval.py` and `validate.py` neither need nor read `--model-weight`
-      (`model.load_lm`), which the checkpoint overwrites: 3.4 s against 11.0 s on MPS, the same
-      tensors (2026-11-04). `load_model` converts an fp32 checkpoint tensor by tensor, so its
-      fp32 and bf16 copies are never whole at once (that held 18 GiB).
+      PyTorch's MPS cache keeps each finished batch's blocks without reusing them (5 GiB a batch,
+      to 50 GB and swap), so `translate_rows` empties it after each batch on MPS (7 GiB held).
+    - With `--checkpoint`, `eval.py` and `validate.py` never read `--model-weight`
+      (`model.load_lm`): 3.4 s against 11.0 s on MPS. `load_model` converts an fp32 checkpoint
+      tensor by tensor, so its fp32 and bf16 copies are never whole at once (that held 18 GiB).
 - `inference/tools/gate.py` scores an MLX model directory (quantized or BF16) on pairs files
   with this scoring (`metrics.score_sets`) and `translate_rows`' sampling and input, one row at a
   time, on the Mac ([mlx-inference](mlx-inference.md#gates)).
@@ -119,8 +119,7 @@ in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
   `--pair-cache-dir` ([sft-training](sft-training.md#target-timing)).
 - `train.py`, `validate.py` and `eval.py` share `model.py` (loading) and, as each needs them,
   `losses.py` (teacher-forced losses) and `eval_rows.py`, `generation.py` and `metrics.py`
-  (free-running translation and its scores).
-- `train.py` and `eval.py` take a required `--out-dir`.
+  (free-running translation and its scores). `train.py` and `eval.py` take a required `--out-dir`.
 
 ## Recording results
 
@@ -143,11 +142,10 @@ in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
 
 ## Evaluation sets
 
-`training.finetune.eval_sets` (huggingface_hub, pyarrow, sphn, soxr and torch, and for `giga-heldout`
-PyAV and num2words, so it runs on the Mac or the pod)
-writes `eval.py` pair files under `data/eval/`; they are never trained on
-([plan](../vi_en_parity_plan.md#2-evaluation-sets)). FLEURS and MultiMed-ST built and checked
-on 2026-11-01, `en-vi-val` on 2026-11-03. Since 2026-11-04 they are also in the dataset repo under
+`training.finetune.eval_sets` (huggingface_hub, pyarrow, sphn, soxr and torch, and for
+`giga-heldout` PyAV and num2words, so it runs on the Mac or the pod) writes `eval.py` pair files
+under `data/eval/`; they are never trained on. FLEURS and MultiMed-ST built and checked on
+2026-11-01, `en-vi-val` on 2026-11-03. Since 2026-11-04 they are also in the dataset repo under
 `eval/`, audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod)):
 
 | File | Rows | Hours | Use |
@@ -164,10 +162,11 @@ on 2026-11-01, `en-vi-val` on 2026-11-03. Since 2026-11-04 they are also in the 
 | `en-vi-val-en/{cv27,libriheavy}.jsonl` | 360 | 1.04 | English to Vietnamese: `en-vi-val`'s rows with their English recordings; not in `eval/` yet |
 | `en-vi-val-en-noisy/{cv27,libriheavy}.jsonl` | 360 | 1.04 | `en-vi-val-en`'s clips under simulated recording conditions, for English to Vietnamese ([noisy-source](noisy-source.md#evaluation)); not in `eval/` yet |
 
+- **Open: the user's own phone recordings** (conversational Vietnamese on a phone mic, 2–3 min
+  monologues included, long enough to show whether the lag grows), the final gate before shipping.
 - FLEURS is quiet, `fleurs-en` most: its clips peak at a median −39.6 dBFS (191 of 392 under −40),
   `fleurs-vi`'s at −14.5 (135 of 361 under −20), against −2 to −7 for `en-vi-val`, `en-vi-val-en`
   and MultiMed-ST: [input level](#input-level).
-
 - `giga-heldout` (built 2026-11-09) samples, with `random.Random(0)`, 1,000 rows of GigaSpeech 2
   archives 86 and 98 (`repo.SOURCES["giga"].heldout`; 572 and 428 rows from 366 recordings,
   clips 0.7–17.6 s, median 3.38 s), from the rows `filters.vi_gate` keeps that share no run with
@@ -175,16 +174,16 @@ on 2026-11-01, `en-vi-val` on 2026-11-03. Since 2026-11-04 they are also in the 
   build skip them, and nothing had voiced or cached them when they were chosen.
 - Holding out archives does not hold out the text: GigaSpeech 2's recordings repeat stories,
   forecasts and outros across archives, and the same Vietnamese got the same machine English
-  (`98-40-23` and the cached `147-317-17` share their reference). Of the 44,038 rows the gate
-  keeps, 16,717 (38%) share a run (the cache build's rule, `filters.runs`: 13 syllables, or a
-  whole sentence of 9–12) with the transcripts of a doc of any other tranche shard, all of which
-  are or will be training, joined in order as the trainer joins a doc's rows into a stream (a
-  sentence can span two segments: `98-330-175` is `85-142-95` and `-96`); they are dropped before
-  sampling (15,774 when each segment was matched alone). The rule cannot see rows under 9
-  syllables (stock phrases, not leaked content), so they make 24% of the set against 14% of the
-  gated rows (mean clip 3.84 s against 4.18 s), and 66 of those 239 equal a training segment word
-  for word ("xin chào và hẹn gặp lại"), so their references were likely trained on. `en_speech` is not scanned: its Vietnamese
-  translates English read speech.
+  (`98-40-23` and the cached `147-317-17` share their reference). Of the 44,038 rows the gate keeps,
+  16,717 (38%) share a run (the cache build's rule, `filters.runs`: 13 syllables, or a whole
+  sentence of 9–12) with the transcripts of a doc of any other tranche shard, all of which are or
+  will be training, joined in order as the trainer joins a doc's rows into a stream (a sentence can
+  span two segments: `98-330-175` is `85-142-95` and `-96`); they are dropped before sampling
+  (15,774 when each segment was matched alone). The rule cannot see rows under 9 syllables (stock
+  phrases, not leaked content), so they make 24% of the set against 14% of the gated rows (mean clip
+  3.84 s against 4.18 s), and 66 of those 239 equal a training segment word for word ("xin chào và
+  hẹn gặp lại"), so their references were likely trained on. `en_speech` is not scanned: its
+  Vietnamese translates English read speech.
 - Each row is one segment, as a cache row is, decoded as the cache build decodes, but written as
   16-bit WAV (29 clips reach full scale) and resampled by `eval.py` with sphn rather than soxr;
   `text_vi` is the corpus transcript (upper case) and `text_en` the tranche's machine English, so
@@ -196,30 +195,28 @@ on 2026-11-01, `en-vi-val` on 2026-11-03. Since 2026-11-04 they are also in the 
   giga-heldout`: ~5 min on the Mac, most of it reading the text columns of every training shard;
   ~0.9 GB of parquet into the HF cache, 354 MB of 48 kHz WAV). It is not in the cache build's
   overlap check (`filters.EVAL_SETS`): the build drops overlapping rows from the set instead.
-
 - FLEURS `google/fleurs` at `70bb2e8`: `vi_vn` 16 kHz WAV read speech; `text_en` is the `en_us`
   raw text of the same sentence id (every Vietnamese row has one). Several speakers read each
   sentence, so ids are the WAV stems.
-- MultiMed-ST `leduckhai/MultiMed-ST` at `d8c3b30`, Vietnamese `corrected.test` (3,437 rows),
-  split by a `random.Random(0)` shuffle into `select` and `final`. Every clip is **8 kHz** mono
-  Vorbis (the card's 16 kHz is the decode rate): telephone band. Segments are cut mid-phrase
-  (one starts with the tail of "bệnh viện") while the English is a clean sentence, so read chrF
-  rather than BLEU. Only the test split's English was corrected by annotators; `eval` and
-  `train` are raw Gemini drafts and are not used. No conversation ids exist, so the halves may
-  share conversations.
-- `en-vi-val` samples, with `random.Random(0)`, 180 rows per source from the validation split
-  of `anquachdev/common-vi-en` at `2ce8777`: Common Voice dev (173 speakers) and Libriheavy dev
-  (68 speakers). Its Vietnamese is the TTS the training data uses, so read against FLEURS it
-  separates translation failures from the real-speech gap. `sphn` decodes the Opus clips but
-  keeps the encoder's pre-skip (312 samples) and the last packet's padding (168 or 648 samples
-  here); the builder drops both, then writes 48 kHz WAV (a few peaks above full scale clip). That
-  is the training decode (PyAV, FFmpeg's own Opus decoder) on the Common Voice clips, but not on
-  the Libriheavy ones: libopus there sits 2 samples off with differences up to 0.45 (pod,
-  2026-11-04; [noisy-source](noisy-source.md#checks)). Scores are comparable across checkpoints
-  either way. It cuts at the stored duration, not the last granule: the TTS
-  encoder (`en_vi_dataset.tts.encode`) counts the pre-skip twice, so granules run 312 samples high. It refuses a clip that is not mono, has an output gain, or
-  decodes shorter than its stored duration or a 20 ms packet or more longer. The rows keep
-  `speaker` and `source_row`.
+- MultiMed-ST `leduckhai/MultiMed-ST` at `d8c3b30`, Vietnamese `corrected.test` (3,437 rows), split
+  by a `random.Random(0)` shuffle into `select` and `final`. Every clip is **8 kHz** mono Vorbis
+  (the card's 16 kHz is the decode rate): telephone band. Segments are cut mid-phrase (one starts
+  with the tail of "bệnh viện") while the English is a clean sentence, so read chrF rather than
+  BLEU. Only the test split's English was corrected by annotators; `eval` and `train` are raw Gemini
+  drafts and are not used. No conversation ids exist, so the halves may share conversations.
+- `en-vi-val` samples, with `random.Random(0)`, 180 rows per source from the validation split of
+  `anquachdev/common-vi-en` at `2ce8777`: Common Voice dev (173 speakers) and Libriheavy dev (68
+  speakers). Its Vietnamese is the TTS the training data uses, so read against FLEURS it separates
+  translation failures from the real-speech gap. `sphn` decodes the Opus clips but keeps the
+  encoder's pre-skip (312 samples) and the last packet's padding (168 or 648 samples here); the
+  builder drops both, then writes 48 kHz WAV (a few peaks above full scale clip). That is the
+  training decode (PyAV, FFmpeg's own Opus decoder) on the Common Voice clips, but not on the
+  Libriheavy ones: libopus there sits 2 samples off with differences up to 0.45 (pod, 2026-11-04;
+  [noisy-source](noisy-source.md#checks)). Scores are comparable across checkpoints either way. It
+  cuts at the stored duration, not the last granule: the TTS encoder (`en_vi_dataset.tts.encode`)
+  counts the pre-skip twice, so granules run 312 samples high. It refuses a clip that is not mono,
+  has an output gain, or decodes shorter than its stored duration or a 20 ms packet or more longer.
+  The rows keep `speaker` and `source_row`.
 
 ## Input level
 

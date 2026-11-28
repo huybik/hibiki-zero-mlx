@@ -94,7 +94,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
 - Sampling is `lm_gen_config`: every training checkpoint's config and upstream's own say
   temperature 0.8, top-k 250 for text and audio, which training's evaluation and upstream's
   inference (`run.py`, `**lm_gen_config`) use. Text at 0.4, top-k 25 makes the fine-tuned model
-  lag and seldom end ([analysis](../analysis/eos_and_lag.md)).
+  lag and seldom end ([sft-evaluation](sft-evaluation.md#side-tools)).
 - Text comes from `TextDecoder` (both modes): a byte-fallback piece (`<0xE1>`) carries one
   UTF-8 byte, so a character the tokenizer lacks spans frames; the decoder (an incremental UTF-8
   codec with `errors="replace"`) prints it once complete, skips `<unk>`/`</s>`/`<pad>` without
@@ -119,7 +119,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   frames, −34 up to 21%, and at −38 (~0 dB SNR) 2 of 24 clips were dropped whole; the user's voice
   (peaks −21 to −33) passed 185 of 188 frames.
 - `--speaking vi|en` (`translate(speaking=)`, `run_mic`) primes the direction (a trained direction
-  input was tried and does not control it: [two-way](two-way.md#next)): `prime` steps a short sentence in that language
+  input was tried and does not control it: [two-way](two-way.md#wrong-language)): `prime` steps a short sentence in that language
   (`PRIMERS`: `inference/assets/primer_{vi,en}.wav`, FLEURS dev, CC BY 4.0: "Nửa giờ để đi dạo đến
   ngôi làng thú vị này thật xứng đáng." and "U.S. President George W. Bush welcomed the
   announcement.") and then silence until the model has written no word for `PRIMER_SETTLE_S`
@@ -175,11 +175,11 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   model by it (MLX's per-layer `class_predicate`), then loads strictly, shapes included: a record
   that disagrees with the weights fails to load. Without `quantization` the weights are bf16. The
   Swift runtime runs no MLX weights, only a Core ML LM's directory ([lm-npu](lm-npu.md#export)).
-- The recipes (`convert_mlx.py --bits {4,6}`, plan stage 6): that many bits on every
+- The recipes (`convert_mlx.py --bits {4,6}`): that many bits on every
   transformer linear (main and depformer layers), group size 32 at 4 bits and 64 at 6; 8 bits,
   group size 32, on the 34 embeddings, the text head (`text_linear`) and each depformer slice's
   `linear_in` and `linear_out` (82 entries). Those are where fewer bits hurt most: q3 on the heads
-  made the 3B babble ([inference_matrix](../vision/reports/inference_matrix.md)), and 8 bits
+  made the 3B babble ([inference_matrix at 4fb389e](https://github.com/huybik/hibiki-zero-mlx/blob/4fb389e/docs/vision/reports/inference_matrix.md)), and 8 bits
   there matches bf16 heads (teacher-forced argmax agreement with bf16, text 96.7 against 96.5%).
   Quantized from bf16, so scales and biases are bf16. The 3B is 3.28 GB at 6 bits and 2.65 GB at
   4 (uniform q4 was 2.41 GB, BF16 7.7 GB); the 8-bit layers are ~0.48B of its 3.85B parameters
@@ -201,7 +201,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   ready to run (3.3 GB with Mimi and `mimi-decoder.mlmodelc`). On OneVoice (2026-11-14; 100 VI→EN
   and 100 EN→VI short conversational clips, 2–13 s at 16 kHz, from a Google Drive folder the user
   shared; the gate, `--seed 42`): VI→EN chrF 46.3, BLEU 23.6, 72 rows ended; EN→VI chrF 32.2, BLEU
-  11.7, 79 ended, 18 rows in English ([two-way](two-way.md#next)), the other 81 at chrF 37.9. 26–28
+  11.7, 79 ended, 18 rows in English ([two-way](two-way.md#wrong-language)), the other 81 at chrF 37.9. 26–28
   ms a frame on the M4 Pro (~3x real time).
 - **The release** (user, 2026-11-14: "upload the full f32 bundle, so he can run it and use it to
   optimize for qualcomm device"): the recovery repo's `release/twoway_grpo1400/` holds update
@@ -254,8 +254,8 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
 - `inference/tools/gate.py` (`python -m inference.tools.gate --model DIR --pairs … [--limit N]
   [--seed S] --out-dir DIR`, from the repo root, since it imports `training`) scores a model
   directory as training's free-running evaluation scores a checkpoint, to gate a quantization
-  against BF16 (plan stage 6). It translates each row alone in file mode, the MLX seed set to
-  `--seed` + the row's index, and scores each pairs file as its own set with training's
+  against BF16. It translates each row alone in file mode, the MLX seed set to `--seed` + the
+  row's index, and scores each pairs file as its own set with training's
   `metrics.score_sets` (corpus chrF and BLEU, length ratio, empty and ended rows, the health gates,
   the voice scores of each row's decoded speech on the Mac's GPU:
   [voice-scores](voice-scores.md); decoding steps `max_delay` − 1 frames past
@@ -266,7 +266,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   paths relative to the repo root.
 - `python -m inference.tools.bench --model M` reports per-stage milliseconds (Mimi encode, LM, audio head,
   Mimi decode), the RT factor and the artifact size. `--silence` gates rms < 0.10 and peak < 1.1. Its GPU idles
-  on Mimi between steps and clocks down, as live steps do ([student-heads](student-heads.md#inference)).
+  on Mimi between steps and clocks down, as live steps do ([student-heads](student-heads.md#speed)).
 
 ## Memory
 

@@ -80,7 +80,7 @@ On the RTX 5090 box (19.2 CPUs, 2026-11-25), one tar (8.7 GB, ~15k rows) through
   `--max-num-batched-tokens` (2,048 by default), 6 API processes or a compiled audio encoder. So
   a tar's ASR takes ~145 s, the bound once cutting keeps up. Those are bf16's; the server runs FP8
   from 2026-11-28 (1.39× on voicing's checks), which keeps ~0.5% fewer rows at the gate, mostly sung
-  Vietnamese it tags Chinese ([tranche-tts-scaleup](tranche-tts-scaleup.md#in-production)).
+  Vietnamese it tags Chinese ([tranche-tts](tranche-tts.md#the-check)).
 - At 4 OpenMP threads the server spent 170 CPU-s per 3,000 rows, at 1 thread 71, at the same
   rows/s; `restart.sh asr` now runs it at 1.
 - Cutting, one core alone: decoding 6.5 CPU-s per hour of video (ffmpeg's Opus decoder; libopus
@@ -120,7 +120,7 @@ with `HF_TOKEN_AN` in the environment:
 
 Shards 0000–0003 by VoxCPM2 ([tranche-tts](tranche-tts.md)) on the RTX 5090 (2026-11-25/26), the
 rest by VieNeu-TTS v3 Turbo, which `voice.py` now runs
-([tranche-tts-scaleup](tranche-tts-scaleup.md#in-production)). VoxCPM2's speed there (RTF is wall
+([tranche-tts](tranche-tts.md#in-production)). VoxCPM2's speed there (RTF is wall
 time over English voiced): 0.0055–0.0062 alone on the GPU on 2,999 YODAS rows; in production,
 beside the ASR server at 0.22 of the GPU, per shard from the log's cumulative figures:
 
@@ -143,10 +143,10 @@ beside the ASR server at 0.22 of the GPU, per shard from the log's cumulative fi
   the YODAS scale-up (~20k h) needs a TTS at ~1,000× real time (RTF 0.001) or better, at
   VoxCPM2's accuracy, so the newer models are measured first (user, 2026-11-26). None reached
   it; optimized, VieNeu runs 3.1× VoxCPM2 and is chosen for the scale-up by the user's 3× rule
-  ([tranche-tts-scaleup](tranche-tts-scaleup.md#finding)).
+  ([tranche-tts](tranche-tts.md#choice)).
 - VieNeu from shard 0004 on (2026-11-26 17:00 UTC): 0005–0021 in 2.33 h (919.9 h of English,
   ~395× real time end to end), 6.1–8.7% of rows still broken
-  ([tranche-tts-scaleup](tranche-tts-scaleup.md#in-production)).
+  ([tranche-tts](tranche-tts.md#in-production)).
 
 ## Pilot
 
@@ -166,7 +166,7 @@ stop to report and merge after validation done, dont start 20k h yet").
   18.8% of its rows past the trainer's 280 frames against VoxCPM2's 8.7% (~10 of its 12 points);
   the rest is the ASR check, failed on 7.2% against 4.8%. For a scale-up on VieNeu, faster speech or shorter rows at ingest would win back
   ~10% of the rows it voices, beside the enrolment overlap's ~30% of its time
-  ([tranche-tts-scaleup](tranche-tts-scaleup.md#in-production)).
+  ([tranche-tts](tranche-tts.md#in-production)).
 - Arms: the control, then the pilot, each from `twoway_final` on the first two-way run's rows both
   ways and the 3B's 5090 route (`--bf16-adamw`, 14 checkpointed layers, whole 4,608-frame batches,
   [sft-speed-5090](sft-speed-5090.md)), `--max-steps 20000` with the cosine over them, seed 47,

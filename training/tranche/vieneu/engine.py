@@ -1,5 +1,5 @@
 """VieNeu-TTS v3 Turbo's engine for voice.py, its SDK's steps batched on the GPU
-([tranche-tts-scaleup](../../../docs/agent-memory/tranche-tts-scaleup.md#optimizing-vieneu)). Per row, as vieneu
+([tranche-tts](../../../docs/agent-memory/tranche-tts.md#optimizing-vieneu)). Per row, as vieneu
 3.7.1's `generate_batch` after `_enroll_reference(denoise=True, use_ref_codes=True)`:
 - the reference: the row's clip trimmed of silence at 30 dB, its first 8 s, cut to whole quarter seconds so the
   clips batch at 32 lengths, at 44.1 kHz (`reference`, in voice.py's loader processes, a shard ahead); on the GPU,

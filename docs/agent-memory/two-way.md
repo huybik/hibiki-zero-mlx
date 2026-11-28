@@ -1,17 +1,19 @@
 # Two-way speech: English to Vietnamese beside Vietnamese to English
 
-Read when touching a direction (`--direction`, `cache.rows.Settings.direction`, a shard's or
-pack's `direction`), the run's text tokenizer (`--tokenizer`, `model.run_tokenizer`,
-`paths.swap_slots`, a pack's `tokenizer` and `text.bin`), the Vietnamese aligner
-(`cache.timing.ALIGNERS["vi"]`), an `en-vi` cache, the English-audio evaluation sets, or the
-two-way run ([plan stage 7](../vi_en_parity_plan.md#7-two-way-speech)); the next one is [teacher-next](teacher-next.md).
+Read when touching a direction (`--direction`, `cache.rows.Settings.direction`, a shard's or pack's
+`direction`), the run's text tokenizer (`--tokenizer`, `model.run_tokenizer`, `paths.swap_slots`, a
+pack's `tokenizer` and `text.bin`), the Vietnamese aligner (`cache.timing.ALIGNERS["vi"]`), an
+`en-vi` cache, the English-audio evaluation sets, or the two-way run; the next one is
+[teacher-next](teacher-next.md).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) · [Where a direction lives](#where-a-direction-lives) ·
 [Tokenizer checks](#tokenizer-checks) · [Vietnamese aligner](#vietnamese-aligner) · [Checked](#checked) ·
-[Two-way run](#two-way-run) · [Next](#next)
+[Two-way run](#two-way-run) · [Wrong language](#wrong-language)
 
 ## Design
 
-Decided 2026-11-10, for two-way training:
+One model translates a conversation both ways, its output language following the input's (user,
+2026-11-04): a conversation needs both with no language-ID step, Hibiki-Zero has no conditioning
+input, and two 3B models do not fit a 6 GB phone. Decided 2026-11-10, for two-way training:
 
 - A direction is `<source>-<target>`: `vi-en` (every cache built before 2026-11-10) or `en-vi`.
   The row layout holds in both: text, 16 target codebooks, 16 source codebooks
@@ -30,8 +32,8 @@ Decided 2026-11-10, for two-way training:
 - A stream holds one direction: `plan_streams` plans each direction apart (directions in name
   order, one RNG), so a mixed run's streams never switch language mid-stream. Switching within
   a stream comes later, if at all.
-- Evaluation scores the text in both directions. EN→VI's speech was checked once by Vietnamese ASR
-  against its own text, on the Mac: as clear as real Vietnamese through Mimi ([plan](../vi_en_parity_plan.md#7-two-way-speech)).
+- Evaluation scores the text in both directions. EN→VI's speech, checked once by Vietnamese ASR
+  against its own text, matches real Vietnamese through Mimi ([teacher-next](teacher-next.md#mimi)).
 
 ## Where a direction lives
 
@@ -212,7 +214,7 @@ both directions of every row round 4e trained, and the pilot's test at its first
   - The second epoch began at update 143,779. VI→EN dipped from 180,000 to 204,000 (the three
     Vietnamese-speech sets 1-2 chrF under 168,000) while both teacher-forced validation losses
     kept falling (VI→EN 2.677 → 2.671, EN→VI 2.575 → 2.560), and climbed back as the rate fell,
-    as the learning-rate test's dips did ([plan](../vi_en_parity_plan.md#order), item 4).
+    as the learning-rate test's dips did ([real-vi-tranche](real-vi-tranche.md#sft-results)).
   - The best came at 88% of the updates, the rate at 4% of its peak, and nothing after it scored
     higher (264,000 29.66, 276,000 30.27, the final 30.13): the last 12% gained nothing
     ([sft-training](sft-training.md#trainer)).
@@ -245,16 +247,10 @@ alignment, most "CTC emission is too short" (fast speech).
 `text_vi` is the corpus transcript: GigaSpeech 2's upper case lower-cased
 ([tranche-cache](tranche-cache.md)).
 
-## Next
+## Wrong language
 
-Two-way comes before GRPO (user, 2026-11-10, replacing that morning's "one way first"): round
-4's final model is the VI→EN start (round 4e's test sets, [plan](../vi_en_parity_plan.md#order)),
-then the [two-way run](#two-way-run) (done 2026-11-13), then one GRPO on both directions, from
-the final model (`runs/twoway_sft/model_step287558.safetensors`; the promoted `best_step252000`
-tied it under the input level stage). GRPO is done: its update 1,400 ships
-([grpo](grpo.md#running)).
-
-The open problem the shipping model shows on outside speech: it hears some English as Vietnamese
+The shipping model, GRPO's update 1,400 from the [two-way run](#two-way-run)'s final
+`model_step287558` ([grpo](grpo.md#running)), hears some English as Vietnamese on outside speech
 and writes English, fluent-looking but unrelated to the source ("no that's all I needed help with,
 thank you" → "But Datta Niddedtowwess previously was well related to Heave."). On OneVoice's 100
 EN→VI clips ([mlx-inference](mlx-inference.md#model-directories), 6 bits) 18 came out English; rerun

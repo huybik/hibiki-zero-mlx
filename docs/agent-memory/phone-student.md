@@ -1,27 +1,43 @@
 # Phone student
 
-Read when touching `training/student/`, `streams.model_rows` or a `StreamDataset`'s `codebooks`, or
-when cutting, training, distilling or scoring a smaller model for the phone; the parallel heads
-student is in [student-heads](student-heads.md), the slices student in
-[student-slices](student-slices.md).
-Back to [CONTEXT.md](../../CONTEXT.md) · [Cut](#cut) · [Training a student](#training-a-student) ·
-[Parallel heads](#parallel-heads) · [Distillation](#distillation) · [GRPO](#grpo) · [Checks](#checks) ·
-[Runs](#runs)
+Read when touching `training/student/cut.py`, `training/student/palettize.py`, `streams.model_rows`,
+`train.py --teacher-weight`, `--palettize-bits` or `--park-states`, or when cutting, distilling,
+finishing, exporting or choosing a smaller model for the phone. Back to [CONTEXT.md](../../CONTEXT.md) ·
+[Which student ships](#which-student-ships) · [Cut](#cut) · [Training a student](#training-a-student) ·
+[Distillation](#distillation) · [On-policy stage](#on-policy-stage) · [Palettization](#palettization) ·
+[Parking](#parking) · [To the phone](#to-the-phone) · [Speech Live](#speech-live) · [Checks](#checks) ·
+[Depformer student](#depformer-student) · [Not yet](#not-yet). The heads student is in
+[student-heads](student-heads.md), the slices student in [student-slices](student-slices.md), its
+runs and phone model in [slices-runs](slices-runs.md); the Core ML LM in [lm-npu](lm-npu.md).
 
-The 3B misses real time on the A15, so the phone model is cut from the two-way model and scored in
-both directions ([plan](../vi_en_parity_plan.md#5-the-phone-model), stages 5.3 and 5.4; order steps
-9 and 10). The depformer student (`student_dep10`: 8 codebooks a stream, 10 main layers, a 3-layer
-depformer) came first; the ~14-layer student with parallel codebook heads in a delay pattern,
-trained on the same streams for the same steps, beat it, and the slices student (the heads
-student's trunk with depformer slices) superseded both, so `cut.py` no longer cuts a depformer
-student. Their runs below are records.
+The 3B misses real time on the A15 (148 ms an 80 ms frame, 3.5 GB, [swift-runtime](swift-runtime.md#device-test)),
+so the phone model is a smaller copy of it (the 3B was the user's choice, 2026-11-01: one
+tokenizer, codec and runtime from training to the phone; Hibiki-M 1B shares Mimi and the tokenizer
+but knows only FR→EN): a student cut, after GRPO (user, 2026-11-13), from the two-way model's GRPO
+update 1,400 (the teacher: `weights/grpo_twoway_best1400.safetensors`, the Hub's
+`grpo_twoway/best/best_step001400.safetensors`) and scored both ways (user, 2026-11-10). The
+recipe now: cut → off-policy distillation → on-policy stage → 6-bit finish → snap → Core ML.
+
+## Which student ships
+
+- **The slices student** (`release/student_slices_coreml6/`, [slices-runs](slices-runs.md#release)):
+  the heads student's 14-layer trunk with 9 depformer slices of 512 × 2. Test chrF mean of 11 sets
+  43.32, the best of the three, and it sounds more like the speaker than the heads release; the
+  user hears its voice as hoarse (2026-11-28), so wider slices (1024 × 3) are on trial
+  ([slices-runs](slices-runs.md#wide-slices)).
+- **The heads student** (`release/student_heads_coreml6/`, [student-heads](student-heads.md#release)):
+  42.48, the frame flat at 53 ms for 10 minutes on the A15, but it loses the speaker's voice
+  ([student-heads](student-heads.md#voice)).
+- **The depformer student** (`student_dep10`, GRPO update 2,000, `release/student_grpo2000_mlx_q6/`,
+  MLX): 39.48 in its own test calls; plain SFT left it far behind and it overheats on the phone's
+  GPU ([Depformer student](#depformer-student)). Swift runs only Core ML LMs ([lm-npu](lm-npu.md#export)).
 
 ## Cut
 
 `python -m training.student.cut --weight <parent> --out-dir <dir>` cuts a parallel-heads student
-([student-heads](student-heads.md)): it writes `<dir>/config.json` and `<dir>/model.safetensors`,
-every kept tensor copied whole from the parent and the heads initialized afresh. A slices student
-is made from a heads student by `training.student.slices` ([student-slices](student-slices.md#making-it)).
+([student-heads](student-heads.md)), the only kind it cuts: `<dir>/config.json` and
+`<dir>/model.safetensors`, every kept tensor copied whole from the parent, the heads fresh. A slices
+student is made from a heads student by `training.student.slices` ([student-slices](student-slices.md#making-it)).
 
 ```text
 parent (28 layers, 16+16 codebooks, depformer 6 layers x 9 step slices)
@@ -31,250 +47,253 @@ parent (28 layers, 16+16 codebooks, depformer 6 layers x 9 step slices)
   unchanged        text_emb, text_linear, out_norm
 ```
 
-- `--codebooks` (k, default 8; the heads student 16) keeps the target's and the source's first k:
-  Mimi's codebooks are residual, so they are the cache's first k. The step schedule, which moshi
-  builds a one-layer depformer from before the heads replace it, is cut to the first k steps,
-  whose weight slices must be the parent's 0..m without gaps; it is written only if the parent has
-  one.
+- `--codebooks` (k, default 8; the shipped cut 16, `--num-layers 14`) keeps the target's and the
+  source's first k: Mimi's codebooks are residual, so they are the cache's first k. The step
+  schedule (moshi builds a one-layer depformer from it before the heads replace it) is cut to the
+  first k steps, whose slices must be the parent's 0..m without gaps.
 - The config is the parent's with `num_layers`, `n_q` (2k), `dep_q` (k), `delays` (text, the
-  target's `heads.delays`, then the source's first k), the step schedule cut alike and
-  `"audio_heads": "parallel"`, naming the student's own weight
-  (`moshi_name`) and the tokenizer it is on (`tokenizer_name`). moshi hands every config key to the model, so
-  the cut's record goes only into the weight's metadata (`student`, `student_of`), beside the
-  parent's own (its `text_tokenizer`, which `run_tokenizer` follows).
-- The cut builds the student on the meta device from its config and requires every tensor's name
-  and shape to match its parent's.
+  target's `heads.delays`, then the source's first k), the schedule cut alike, `"audio_heads":
+  "parallel"`, its own weight (`moshi_name`) and tokenizer (`tokenizer_name`). moshi hands every
+  config key to the model, so the cut's record goes into the weight's metadata (`student`,
+  `student_of`) beside the parent's own (its `text_tokenizer`, which `run_tokenizer` follows).
+- The cut builds the student on the meta device and requires every tensor's name and shape to
+  match its parent's; it is deterministic from the parent and the `student` record (the seed among it).
 
 ## Training a student
 
-`training.finetune.train` with `--config-path <dir>/config.json --model-weight
-<dir>/model.safetensors`: `get_mimi` follows the config (k codebooks), and each stream is
-assembled at the cache's layout (`[33, T]`, silence encoded at the cache's 16 codebooks), then cut
-to the model's rows (`streams.model_rows`: text, target 0..k-1, source 0..k-1). `validate.py` and
-GRPO (`grpo.py`, `grpo_profile.py`) do the same.
+`training.finetune.train --config-path <dir>/config.json --model-weight <dir>/model.safetensors`:
+`get_mimi` follows the config (k codebooks), and each stream is assembled at the cache's layout
+(`[33, T]`, silence at 16 codebooks), then cut to the model's rows (`streams.model_rows`: text,
+target 0..k-1, source 0..k-1). `validate.py`, `eval.py` and GRPO do the same. A run reads
+`<dir>/config.json` at every load and its start weight on every resume, and neither syncs to the
+run's Hub prefix: keep the student dir with the run, or recut it on a new box. A distillation
+run's resume also needs its teacher in `weights/`, which is not on the prefix either.
 
-A student run reads `<dir>/config.json` at every load (eval, validate, resume) and its start
-weight on every resume, and neither syncs to the run's Hub prefix: keep the student dir with the
-run, or recut it on a new box (the cut is deterministic from the parent and the weight's `student`
-record, a heads student's seed among it; `cut.py` cuts heads students only, so the depformer
-student `student_dep10` recuts only from git at 491422c).
+Students train at peak 5e-5: a rate probe (2026-11-14, 1,500 updates a rate at 12,288 frames)
+put both students' best validation loss near 1e-4, 3e-5 close, 3e-4 already worse and the
+trainer's scaled default 3.7e-6 far too low; a run 127× longer wants less than the short best.
 
-## Parallel heads
-
-The heads student, its 16 codebooks, speed and runs: [student-heads](student-heads.md).
+Profile a new student's frames/s at 4,608, 8,192 and 12,288 frames an update before its run (user,
+2026-11-13): a smaller model may fit larger batches whole and run them faster.
 
 ## Distillation
 
-The plan distils only if the student falls short of the 3B
-([plan](../vi_en_parity_plan.md#5-the-phone-model), stage 5.3). Trained on the targets alone, the
-depformer student does, by ~14 chrF, and gains slowly: FLEURS dev VI→EN / EN→VI chrF 28.7 / 24.5
-at update 96,000, +1.6 / +0.7 over 64,000 ([Runs](#runs) has its validations), against the
-teacher's 42.7 / 38.8; the end offset 4–8 s against 1.1–1.5 s. Teacher-forced on the VI→EN
-validation cache, its word accuracy is 0.569 at 96,000 (0.544 at 64,000) against the two-way SFT
-model's 0.664.
+Every student distils from the start (user, 2026-11-14: "why we not do distillation from the
+start?"): plain SFT left the depformer student ~14 chrF short after 100,000 updates, and 300
+distilled updates gained more than its last 32,000 ([Depformer student](#depformer-student)).
 
 - `train.py --teacher-weight` ([sft-training](sft-training.md#objective)): each training token's
-  loss is `losses.token_kl`, KL(teacher ‖ student) of its next-token distribution, in place of
-  its CE, with the same weights (text PAD 0.5, codebook 0 100) where both models' masks hold. The student learns
-  the teacher's whole distribution at every position, and with GRPO update 1,400 as the teacher
-  its timing too: where that model would write a word before the SFT target's, its distribution
-  says so.
-- The teacher (`--teacher-config`, default the 3B's) loads frozen in bf16 (`load_lm`, its own
-  EOS row) and runs the compiled training forward without a backward, its depformer cut to the
-  student's k steps (`dep_q`: the depformer is causal over steps, so the first k logits are the
-  same; ~11% of a step saved). It reads the whole stream: the dataset is assembled at the cache's
-  16 codebooks and each batch is cut to the student's rows (`model_rows`) on the GPU. Both must
-  be on the same tokenizer. A token is scored where both models' masks hold: moshi returns each
-  model's logits on the stream's frames, so a heads student (codebook j delayed min(j, 8) frames,
-  the teacher's 2) loses only the last frames one of the two cannot score. Its text and codebook 0
-  (the weight and the chrF) read the same text, codebook-0 and source frames as the teacher's;
-  only how far back the other target codebooks reach differs. For codebooks 1–2 the teacher has
-  read more of the stream; from 3 up the student has read more text, lower codebooks and source,
-  and the KL teaches it to ignore that lookahead (the teacher's distribution averages over it),
-  at weight 1 each. Codebooks 9–15 of a 16-codebook student haven't read 8..j-1 of their frame,
-  which the teacher's depformer has ([student-heads](student-heads.md#codebooks)). If speech decides the heads comparison, CE on those codebooks is the lever.
-- Validation is unchanged (the student's CE against the targets on validation's fixed streams,
-  free-running chrF), so a distilled run's teacher-forced validation compares with
-  `student_dep10`'s exactly; its chrF is sampled at its own `--seed` (48 against 47), within the
-  ~±0.7 a set moves between evaluations. Its train log's losses are KL values, not CE.
-- A resume needs the start model and the teacher in `weights/`, neither on the run's Hub prefix
-  (for `student_dep10_anneal`: the Hub's `student_dep10_distill/checkpoints/model_step032000` and
-  `grpo_twoway/best/best_step001400`), besides the student dir ([Training a student](#training-a-student)).
-- `token_kl` (eager, bf16 logits with masked positions NaN-filled as moshi fills them) equals
+  loss is `losses.token_kl`, KL(teacher ‖ student) of its next-token distribution, in place of its
+  CE, with the same weights (text PAD 0.5, codebook 0 `--first-codebook-weight`), where both models'
+  masks hold. With GRPO update 1,400 as the teacher the student learns its timing too.
+- The teacher (`--teacher-config`, default the 3B's) loads frozen in bf16 (`load_lm`, its own EOS
+  row) and runs the compiled forward without a backward. It reads the whole stream; each batch is
+  cut to the student's rows (`model_rows`) on the GPU. Both must be on the same tokenizer. A
+  student whose delays differ (the heads') is scored only where both masks hold.
+- On a 5090 the slices' distillation runs chunked (`distill.compute_distill_losses_chunked`, no
+  full-vocab logits) with the teacher in FP8 (`--fp8-teacher all`) ([sft-speed-5090](sft-speed-5090.md#slices-distillation-kernels)).
+- Validation is unchanged (CE against the targets, free-running chrF and voice); train losses are KL.
+- The rate: a converged trunk drifts at the usual SFT peaks. The depformer student's KL stalled at
+  3e-5 and fell at 1e-5; the slices' trunk lost text at 5e-5 and at 1e-5, so it stays frozen
+  ([student-slices](student-slices.md#training)).
+- `token_kl` (bf16 logits, masked positions NaN-filled as moshi fills them) equals
   `torch.nn.functional.kl_div` on the valid positions, is 0 elsewhere and gives them no gradient.
-  Tiny models on the CPU (4 of 6 codebooks): a heads student under its depformer parent is
-  scored on exactly the positions both masks hold, its audio loss equals `kl_div`'s weighted
-  mean there, and every parameter gets a finite gradient; a depformer student's positions and
-  loss are as before.
-- **End to end on the H100** (2026-11-14, the launcher's arguments, two FLEURS dev sets, from
-  `student_dep10`'s pair 100,000): 0.381 s a step (plain SFT 0.23), 59.3 GB peak in training,
-  generation 38 GB. In 300 updates the KL fell 0.45 → 0.37, the VI→EN cache's word accuracy rose
-  0.569 → 0.607 (more than `student_dep10` gained from 48,000 to 96,000), FLEURS chrF 28.7 →
-  30.6 VI→EN and 24.5 → 25.9 EN→VI, and the end offset fell from ~6 s to 1.8 / 2.3 s: the
-  teacher's timing comes with its distribution. A resume at 150 matched the uninterrupted run
-  within 1.2e-4 (two fresh runs differ by 8e-4); plain SFT matched the pre-PR trainer within
-  9e-5; the 3B distilled into itself gives a KL of 5e-4 (bf16 against fp32 masters).
-- **The first run** `student_dep10_distill` (2026-11-14, user: "at this rate we never get 40+
-  chrf"): from `student_dep10`'s newest model, seed 48, 12,288-frame batches at peak 3e-5. Its KL
-  fell 0.374 → 0.329 by 4,000 while the warmup's rate was near 1e-5, then stalled at 3e-5 (0.329
-  at 30,000); FLEURS dev chrF peaked at 30.1 / 28.3 at 8,000 and VI→EN ran ever longer (length
-  ratio 1.51 → 1.67). The rate was too high for the KL: stopped at 32,000 (2026-11-15).
-- **The run** `student_dep10_anneal` (`restart.sh student-distill`): from the first run's model
-  32,000, new streams (seed 49), peak 1e-5 after a 2% warmup, 110,000 updates planned. Its KL fell
-  at once (0.293 → 0.269 by 4,000, on other streams than the first run's). FLEURS dev chrF VI→EN /
-  EN→VI, with the mean of the seven sets: 31.0 / 27.8 (32.98) at 8,000, 31.6 / 28.1 (34.02) at
-  32,000, 32.3 / 28.6 (33.69) at 40,000, 31.9 / 28.0 (34.28) at 56,000, 31.7 / 29.3 (34.34) at
-  64,000, 31.9 / 28.8 (34.18) at 72,000, 31.3 / 29.0 (34.32) at 80,000. Stopped at 80,000
-  (2026-11-15) by the user's rule, two validations in a row with no new best on either the
-  selecting mean or the mean of all sets ("let's stop distil when 2 rounds of validation not
-  improving"). Its best, 64,000 (Hub `student_dep10_anneal/best/`), is
-  `weights/student_dep10_distilled.safetensors` on the box, [GRPO](#grpo)'s start. The heads
-  student distils from the start ([Runs](#runs)).
-- **On-policy** (2026-11-21): after this off-policy distillation, the student can distil on its
-  own rollouts, the teacher scoring them, in the GRPO trainer
-  ([on-policy-distillation](on-policy-distillation.md)); the 16-codebook heads student only, since
-  the teacher reads the rollout's codebooks.
 
-## GRPO
+## On-policy stage
 
-The student's GRPO run (`grpo_student`, 2026-11-15), its evaluations, tests and the shipped
-update 2,000 are in [student-grpo](student-grpo.md).
+The method is [on-policy-distillation](on-policy-distillation.md), GRPO [grpo](grpo.md). The
+recipe that won on the heads student, and that the slices student ran: both terms, z-scored, the
+3B teacher, 1e-6 (quality first, user, 2026-11-22: "quality is what we after, latency can be bit
+more relax"). Plain GRPO collapses a student (the heads in 200 updates, the depformer student by
+2,400), so the teacher's term stays ([student-heads](student-heads.md#on-policy-runs)).
+
+```bash
+HF_HUB_DISABLE_XET=1 ./training/tranche/box/grpo_launch.sh RUN weights/START.safetensors \
+  --config-path weights/STUDENT/config.json --save-every 100 --keep-checkpoints 1 \
+  --teacher-weight weights/grpo_twoway_best1400.safetensors --lr 1e-6 \
+  --gen-frames 384000 --micro-batch 2 --park-states
+```
+
+- Stop by TERM to `grpo.pid` alone (the launcher's header); `grpo_launch.sh RUN` resumes.
+- **Stop rule** (user, 2026-11-15: "let's stop distil when 2 rounds of validation not improving"):
+  two validations in a row with no new best on the selecting mean (FLEURS dev both ways) or the
+  mean of all sets. A validation the latency gate blocked while either mean rose is not "not
+  improving" (the agent's reading, put to the user 2026-11-24, not yet answered; gate 3 s, [grpo](grpo.md#design)).
+- Compare probes by their change from their own update 0, and judge on several sets: a set's
+  chrF moves more than its row-resampling interval says (`en-vi-val` cv27 −4.30 in a validation,
+  −0.10 in a test call of the same model).
+- **On a 32 GB RTX 5090**: `h100.sh` sizes a run's checks from the weights (the heads student's
+  GRPO: 24.9 GiB of GPU states, 54 GiB of RAM, 42 GiB of disk, [sft-recovery](sft-recovery.md#launcher)). On a 58.0 GiB
+  cgroup the host's MemAvailable fell to 3.79 GiB: run with `HF_HUB_DISABLE_XET=1` and watch it
+  (pinned memory is charged as `shmem`; `memory.peak` counts the packs' page cache). Profile on the
+  box first (`grpo_profile --teacher-weight`); it has no evaluation stage, so check
+  `--eval-batch-size` (64) by a short run past an evaluation. Without `--park-states` the heads
+  run ran out of memory at update 7; 448 rows ran out; `--micro-batch 4` gained nothing (9.6 s
+  against 9.4). A 350 GB disk holds the packed caches (~172 GB), the run (42), weights (~25), env
+  and evaluation sets (~15). The slices run passed `both_heads_z`'s caches instead of the
+  launcher's ([slices-runs](slices-runs.md#on-policy-run)).
+
+## Palettization
+
+The Core ML export palettizes at 6 bits ([lm-npu](lm-npu.md#export)), which costs Neural Engine
+agreement with bf16 ([lm-npu](lm-npu.md#precision)), so each student's last stage trains against
+the export's own tables (`training/student/palettize.py`).
+
+- **The export**: every weight over 2^16 elements gets one k-means table of 2^N entries per 16
+  output channels (rows of the torch weight; `convert_mlx.py` keeps the rows in order). A weight
+  whose every 16 rows hold at most 2^N values comes back exact.
+- **`fit`**: entries spread as the density's cube root over 1,024 equal-count bins, then 10 Lloyd
+  iterations on each group's sorted values (float64 prefix sums: deterministic on a device). Its
+  error is 0.94–1.07 times the export's k-means at 6 bits and 0.93–0.97 at 4.
+- **Training** (`--palettize-bits N`, `--palettize-refit` 100, which must divide `--save-every`):
+  the forward and backward run on the weights snapped to their tables, the gradients update the
+  full-precision weights (straight-through), restored before AdamW steps. Validation scores the
+  palettized model; checkpoints hold the full-precision weights. Tables are refit at the start,
+  every refit and after the last step, so a resume and the snap get the run's tables. ~6–9% of a
+  step (estimated) and a 4.2 GB full-precision copy on the heads student.
+- **The finish's recipe** (both students; `restart.sh student-slices-pal6-5090` is the slices'):
+  from the on-policy best, distilled from its own bf16 weights (`--teacher-weight` and
+  `--teacher-config` the start's), `--palettize-bits 6 --palettize-refit 100 --park-states
+  --batch-frames 3072 --lr 5e-7 --max-steps 4000` (cosine, 5% warmup), seed 50, validating every
+  1,000. 4,096 frames ran out of memory on 32 GB. The rate is low on purpose: the KL from its own
+  weights is ~0.003 and Adam's step does not shrink with the gradient, so at a 4e-6 peak the KL
+  rose above the start's; constant-rate probes, mean KL over updates 1,001–1,200: 2e-6 0.00257
+  (rising), 1e-6 0.00209 (flat), 5e-7 0.00193 (still falling).
+- **Snap**: `python -m training.student.palettize --weight CKPT --bits 6 --out SNAPPED` (on CUDA, as
+  training fits), then [To the phone](#to-the-phone). A snapped student exports without loss: every
+  palettized weight read back from the compiled models equals the snapped one bit for bit (72 of
+  the heads finish's 73; one group stores −0.0 for +0.0).
+- At 6 bits neither student's test chrF moved past noise, so the Neural Engine's agreement ranks the
+  finish ([student-heads](student-heads.md#neural-engine-agreement)). 4 bits needs QAT ([Not yet](#not-yet)).
+
+## Parking
+
+`--park-states` (`train.py`, `grpo.py`, `grpo_profile`): AdamW's states and the teacher wait in
+pinned host memory (`model.HostOffload`) while validation translates and, in GRPO, while π_old's
+pass and the micro-batches run (`grpo.park_states`): 9.5 + 2.4 GiB on the heads student. Without it
+validation on a 32 GB card ran out of memory at Mimi's encode. It changes no result (12 fused AdamW
+steps bitwise equal) and costs ~0.8 s an update in GRPO (extrapolated). Off by default: it pins 23 GiB more of
+host memory on the 3B, which `h100.sh sizes` adds to a run's RAM check.
+
+## To the phone
+
+On the Mac, `nice -n 19`, from the snap on the Hub's `phone/` (ssh from a box ran ~2 MB/s):
+
+1. `inference/tools/convert_mlx.py` in bf16 (the worktree's `PYTHONPATH`, [mlx-inference](mlx-inference.md);
+   the vi6k tokenizer passed), then `inference/tools/gate.py` on FLEURS dev, seed 42.
+2. `python -m inference.tools.export_lm_coreml MODEL_DIR OUT_DIR --bits 6`, then
+   `export_mimi_coreml.py --decoder-codebooks 16` (or 8, [slices-runs](slices-runs.md#voice)) into it.
+3. The Swift CLI (`xcodebuild` Release in the worktree) on the Neural Engine: `swift_gate.py`
+   (`hibiki translate` a row each, scored by training's `score_sets` and voice scores; in
+   `/Volumes/data/hibiki-zero-evals/mac/slices-gate/`).
+4. The Hub's `release/<name>/` with a card; on the phone HibikiBench (`--model NAME --clip
+   clip-vi.wav --minutes 10`, wired, from cool), which the user runs, and Speech Live.
+
+Five sampled rows check the path and the tables; the box's test call compares models:
+`training/tranche/box/test_sets.sh CONFIG MODEL_WEIGHT OUT_DIR` (13 sets, seed 43, batch 64, LAAL, voice).
+
+## Speech Live
+
+[onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge)'s `apps/ios` copies
+the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads release its
+download) and lists the releases in Settings › Model. It copied `LM.swift` and `NeuralLM.swift` as
+they were before #219, since split into `HibikiConfig.swift`, `NeuralLM.swift` and
+`NeuralLM+Host.swift`: a re-sync copies all three. Its choices, measured on the heads release on the
+iPhone 13 Pro Max:
+
+- **Sampling as `lm_gen_config` says** (0.8 / top 250; the Mac app forces 0.4 / 25): 10 FLEURS dev
+  sentences each way, 2 reps in ABBA order, chrF tied (0.8 − 0.4 per sentence +0.7 ± 8.4, 95% −2.8
+  to +4.4); 0.8 ended 13 of 40 turns on its end of text against 6 and never left an EN→VI turn in
+  English (0.4 did twice), but wrote more junk words. Files:
+  `/Volumes/data/hibiki-zero-evals/mac/npu-agree/phone/speechlive-sampling-2026-11-25/`.
+- **The −20 dBFS level stage stays**: at +14 dB ([the level-stage test](exposure-bias-runs.md#the-level-stage-test))
+  EN→VI fell to 32.8 chrF over three runs against 38.6 (p ≈ 0.03), mostly mistranslation; VI→EN
+  37.4 against 39.0. On 870 s of noise alone the gate opened once and wrote nothing (`level-d27d931/`).
+- **Apple's voice processing** on the mic (`AudioIO`, `setVoiceProcessingEnabled`, gain control
+  off; the depformer student, 2026-11-15): while only the phone spoke, the mic's median was
+  −87 dBFS (the room −48, the clips −19), the gate opened on 2% of those frames and the phone's
+  voice started no turn; a clip played over it came through 7 dB quieter and still opened the
+  gate. Its cost to translation is unmeasured.
 
 ## Checks
 
-- **The heads distillation end to end** (2026-11-15, head 8076090, on the H100):
-  - Setup: `restart.sh student-heads`'s arguments on its own cut, 300 steps, FLEURS dev both
-    ways. Outputs are in `/Volumes/data/hibiki-zero-evals/box-60447659/e2e_heads/`.
-  - Training: the KL fell from 12.35 (steps 1–10) to 5.06 at 300. The gradient norm before
-    clipping went from 520 early to 1.87, finite on every logged step.
-  - Speed and memory: 0.336 s a step and a 47.2 GB peak. The depformer student takes 0.381 s and
-    59.3 GB.
-  - Validation at 300 passes every gate. VI→EN / EN→VI:
+- The cut's mapping: an 8-codebook cut keeping all layers against the parent with codebooks 8–15's
+  input embeddings zeroed gives equal text logits and the first 8 codebooks' within 2.4e-5.
+  (Masking those codes to −1 is no test: moshi still embeds each codebook's initial token.)
+- Tiny CPU models (dim 64, heads and depformer models): no target codebook ≤ j of a frame moves when
+  codebook j of that frame is perturbed, and greedy `LMGen` equals the teacher-forced argmax at every
+  valid position; under a depformer teacher the heads' KL is scored exactly where both masks hold.
+- On the H100 both students saved, validated (`validate.py` equals the trainer's own to 1e-3),
+  resumed exactly (losses equal to the 4th decimal) and were scored by `eval.py`; a recut reproduces
+  every tensor. Two fresh heads runs drift apart from step 30, by up to 0.38 (likely GPU
+  non-determinism amplified by the fresh heads' gradients); the trained depformer student by 8e-4.
+- A CPU check runs the trainer eager (`TORCH_COMPILE_DISABLE=1`: compiled CPU kernels crash in
+  OpenMP on the Mac) and needs Hibiki's (empty) condition tensors.
 
-    | chrF | BLEU | End Offset (s) | LAAL (s) | Length ratio | Empty rows | Teacher-forced loss |
-    |---|---|---|---|---|---|---|
-    | 15.11 / 7.33 | 0.10 / 0.04 | 5.36 / 4.98 | 3.27 / 4.42 | 1.26 / 0.55 | 0 / 1 | 7.50 / 6.76 |
+## Depformer student
 
-  - Resume: from 150 it reran steps 151–170 equal to 4 decimals (6.3428 at step 160).
-  - Two fresh runs drift apart from step 30, by up to 0.38. The likely cause is GPU
-    non-determinism, amplified by the fresh heads' large gradients. The trained depformer
-    student varies by only 8e-4.
-  - Regressions:
-    - The depformer student's distillation (20 steps from `student_dep10_distilled`, 7 sets):
-      KL 0.247 → 0.236, 0.383 s a step, FLEURS dev chrF 30.80 / 28.45.
-    - Plain SFT on the heads cut (20 steps, no teacher): CE 12.52 → 9.38, apart from a spike
-      to 50.5 at step 3, caused by the one-step warmup.
-- End to end on the H100 (2026-11-14, both students cut from GRPO update 1,400, the two-way
-  caches, 4,608-frame batches, 200 steps each): dep10 trains 11.0 → 6.3 at 0.107 s a step (30.9 GB
-  peak), heads14 11.3 → 8.4 at 100 steps, 0.101 s (27.1 GB); both save, validate (`validate.py`
-  equals the trainer's own to 1e-3) and resume exactly (losses equal to the 4th decimal); `eval.py`
-  scores them and decodes their speech at 8 codebooks; a recut reproduces every tensor. The heads
-  student's text at output index i is the token sampled at step i for all 1,852 words, so the
-  end offset's `max_delay − 2` correction holds. On the 3B the branch's teacher-forced losses
-  equal main's bit for bit, and SFT and GRPO run. At 2.25e-6 a student barely learns in 200
-  steps (dep10's text argmax is always PAD), so its rate is probed first ([Runs](#runs)).
-- The cut's mapping (2026-11-11, box CPU, the two-way start weight, a 120-frame validation
-  stream): an 8-codebook student keeping all 28 layers and all 6 depformer layers against the
-  parent with its codebooks 8–15's input embeddings zeroed. Text logits equal exactly, the first 8
-  codebooks' audio logits within 2.4e-5 (946 positions; the depformer's steps batched 8 against
-  16), masks equal. Masking those codes to -1 instead is no test: moshi still embeds each
-  codebook's initial token (2048) at the first step and the delayed positions.
-- The default cut (10 layers, 3 depformer layers, 8 codebooks): 1.393B parameters against the
-  parent's 3.13B; untrained, a validation stream's teacher-forced loss is 11.6 (audio 8.2, text
-  3.4; the parent's ~2.9).
-- Generation on the CPU (`LMGen`, moshi's per-step depformer at k slices): the default student
-  emits text and 8 codebooks a step from the 3rd step on, its Mimi at 8 codebooks; a 16-codebook
-  cut (10 layers, 1.546B parameters) text and 16, its Mimi at 16.
-- The heads student (14 layers [0, 2, …, 27], 8 codebooks; 1.178B parameters, less than the
-  10-layer depformer student): loaded through `load_policy`, logits [1, 8, 120, 2048] with each
-  codebook's valid positions one fewer than the last (its delay), finite untrained losses (11.6);
-  `LMGen` emits from the 8th step on, text and 8 codebooks a step, every token within the card.
-- Tiny models on the CPU (dim 64, 4 codebooks; the review's script, rerun with the text token in
-  the heads): no target codebook ≤ j of a frame moves when codebook j of that frame is perturbed
-  (no leak), head j sees codebook j-1 of the same frame, and greedy `LMGen` output equals the
-  teacher-forced argmax at every valid position, audio and text, for a heads and a depformer model.
-- The trainer's forward compiles: a CPU check runs eager (`TORCH_COMPILE_DISABLE=1`; compiled CPU
-  kernels crash in OpenMP on the Mac), and needs Hibiki's (empty) condition tensors.
+`student_dep10`: 10 layers, a 3-layer depformer (8 slices of 1024 × 3), 8 codebooks, 1.393B
+parameters (the parent's 3.13B); recut only from git at 491422c. Records: every validation and test
+in `/Volumes/data/hibiki-zero-evals/box-60447659/` (`all_metrics.csv`, built by `all_metrics.py FOLDER`).
 
-## Runs
+- **SFT** (12,288-frame batches, peak 5e-5, seed 47): FLEURS dev chrF VI→EN / EN→VI 20.7 / 15.0 at
+  16,000, 28.7 / 24.5 at 96,000 (the teacher 42.7 / 38.8), end offset 4–8 s; stopped at ~100,150
+  (user, 2026-11-14: "at this rate we never get 40+ chrf").
+- **Distilled**: at 3e-5 the KL stalled (0.329 at 4,000 and 30,000) and VI→EN ran longer (length
+  ratio 1.51 → 1.67); from that run's 32,000 at 1e-5 (`student_dep10_anneal`, seed 49) the best,
+  64,000, scored 31.7 / 29.3 (seven-set mean 34.34; Hub `student_dep10_anneal/best/`,
+  `weights/student_dep10_distilled.safetensors` on the box), stopped at 80,000 by the stop rule.
+- **GRPO** (`grpo_student`, commit 01a0d13): `grpo_launch.sh grpo_student
+  weights/student_dep10_distilled.safetensors --config-path weights/student_dep10/config.json
+  --text-weight 50 --gen-frames 1228800 --micro-batch 4 --lr 1e-6 --updates 4000`, rooms on. 1e-6,
+  5× the 3B's, clips 0.03–0.08% of tokens to update 2,200 (2e-7 clipped ~0.01%). Selecting 30.63 at
+  0 → 35.50 at 2,000 (of 8 sets 34.69 → 38.12; FLEURS end offset 2.34 / 1.90 → 0.93 / 1.20 s, VI→EN
+  length ratio 1.50 → 1.26), then 34.70 at 2,200 and 23.35 at 2,400 (length ratio 3.00 VI→EN: a
+  collapse by over-generation, clip fraction 0.06% → 2.56%). The EOS rate fell 0.80 → 0.72: no reward
+  pays for an EOS. Update 2,000 ships (user, 2026-11-15: "ok shall we stop now?").
+- **Update 2,000** is `runs/grpo_student/best_step002000.safetensors` (`weights/student_grpo2000.safetensors`
+  on the box); on the Mac `weights/student_dep10/g2000_bf16` and `g2000_q6` (6 bits, 1.24 GB, with an
+  8-codebook `mimi-decoder.mlmodelc`); `g2000_q6` with a card is `release/student_grpo2000_mlx_q6/`
+  (1.72 GB; user, 2026-11-15: "yep go ahead"). On the gate (every FLEURS dev row, seed 42) 6 bits
+  lost nothing: minus bf16, chrF VI→EN +0.76 (+0.12 to +1.50, sampling), EN→VI +0.04 (−0.68 to +0.73).
+- **On the phone** (MLX, GPU): `vi2.wav` at 61 ms a frame (p90 63–64), 1.8 GB. In sustained use it
+  overheats: 25 OneVoice clips a direction back to back, thermal serious at 60 s, the GPU's part of
+  a frame 22 → 75–90 ms; VI→EN kept up (66 / 93 ms p50 / p90, chrF 40.6), EN→VI started hot
+  (110 / 142 ms, up to 128 s behind, chrF 27.7).
+- **Room noise**: 30 s of quiet in 5 forms, twice each way: update 2,000 wrote no words in 20 runs,
+  the distilled start in 7 (the rooms in GRPO's streams taught it; `/Volumes/data/hibiki-zero-evals/mac/noise/`).
+- **Tests** (seed 43, batch 64, text only; the teacher's from `test_twoway.sh`, LAAL from
+  `laal_grpo1400`). Student chrF / BLEU / median End Offset (s) / mean LAAL (s) / length ratio /
+  empty, and the teacher's chrF / BLEU / EO; every set healthy. The student is 3.7–9.4 chrF below
+  its teacher with about the same lag.
 
-- **Training** (2026-11-14, by `restart.sh`'s `student` and `student-heads` jobs, both removed; in git
-  at 491422c), each cut from GRPO update 1,400:
-  2 epochs of the two-way run's rows both ways (190,126 updates; ~12 h plain, ~21 h distilled, the heads student ~18 h), the same streams
-  (seed 47) for the same steps, whole 12,288-frame batches at peak 5e-5, validation every 16,000
-  updates on the two-way run's 7 sets (FLEURS dev both ways selects). The depformer student first:
-  it starts from the 3B's own depformer, both runtimes already run it, and the heads are the
-  experiment, adopted only if they win. `student_dep10` (plain SFT, commit 09ef157) stopped at
-  ~100,150 for [distillation](#distillation), which starts from its pair 100,000 (Hub
-  `student_dep10/checkpoints/`). FLEURS dev chrF VI→EN / EN→VI went from 20.7 / 15.0 at 16,000 to
-  28.7 / 24.5 at 96,000, end offset 4–8 s throughout; every validation is in the box copy's
-  `all_metrics.csv` ([student-grpo](student-grpo.md#raw-outputs)).
-- **The heads student distils from the start** (user, 2026-11-14: "why we not do distillation
-  from the start?"): plain SFT left the depformer student ~14 chrF short after 100,000 updates,
-  and 300 distilled updates gained more than its last 32,000. `student_heads14_cb16` (16
-  codebooks) runs on the RTX PRO 6000 box since 2026-11-20 with the bf16 teacher
-  ([student-heads](student-heads.md#runs)). The comparison
-  is of finished students, not of the heads alone: the depformer student had 100,000 plain
-  updates, 32,000 distilled at 3e-5, 64,000 at 1e-5, then GRPO to 2,000 ([student-grpo](student-grpo.md)).
-- **Profiled** (2026-11-14, the 700 W H100 SXM, the depformer student, the two-way caches, 300
-  steps each, steps 151–300 by their real stream frames), each size one whole batch:
-
-  | Frames an update | s a step | Frames/s |
+  | Set | Update 2,000 | Teacher (GRPO 1,400) |
   |---|---|---|
-  | 4,608 | 0.106 | 38,700 |
-  | 8,192 | 0.160 | 47,800 (+23%) |
-  | 12,288 | 0.230 | 51,000 (+32%) |
+  | fleurs-vi/test | 35.65 / 7.66 / 0.88 / 2.32 / 1.25 / 0 of 857 | 41.07 / 11.33 / 0.91 (LAAL 2.18) |
+  | fleurs-en/test | 34.53 / 13.77 / 1.18 / 2.12 / 1.07 / 0 of 641 | 38.23 / 17.56 / 1.42 (LAAL 2.52) |
+  | multimed-vi/select | 34.91 / 9.43 / 2.22 / 2.40 / 1.25 / 0 of 1718 | 40.23 / 12.90 / 2.38 |
+  | multimed-vi/final | 35.18 / 9.79 / 2.24 / 2.43 / 1.25 / 1 of 1719 | 40.46 / 13.41 / 2.38 |
+  | giga-heldout/test | 62.45 / 36.45 / 1.91 / 1.84 / 1.09 / 1 of 1000 | 68.49 / 43.62 / 2.19 |
+  | en-vi-val/cv27 | 38.72 / 13.66 / 1.75 / 2.26 / 1.18 / 0 of 180 | 48.13 / 19.18 / 2.00 |
+  | en-vi-val/libriheavy | 42.91 / 17.03 / 1.91 / 2.59 / 1.04 / 0 of 180 | 48.39 / 22.48 / 2.08 |
+  | en-vi-val-noisy/cv27 | 36.21 / 10.72 / 1.98 / 2.42 / 1.20 / 0 of 180 | 45.64 / 16.70 / 2.16 |
+  | en-vi-val-noisy/libriheavy | 39.92 / 14.51 / 1.83 / 2.56 / 1.06 / 0 of 180 | 44.87 / 18.10 / 2.11 |
+  | en-vi-val-en/cv27 | 32.28 / 14.32 / 0.64 / 1.80 / 1.15 / 0 of 180 | 39.09 / 19.65 / 0.86 |
+  | en-vi-val-en/libriheavy | 41.50 / 19.69 / 1.61 / 2.20 / 1.06 / 0 of 180 | 45.64 / 24.16 / 1.68 |
+  | onevoice-vi/test | 33.99 / 11.76 / 2.16 / 2.58 / 1.28 / 0 of 100 | |
+  | onevoice-en/test | 28.65 / 8.06 / 2.12 / 2.54 / 1.12 / 0 of 100 | |
 
-  The 3B ran 15,300 at 4,608. The heads student steps ~5% faster at 4,608 (0.101 s).
-- **Peak rate** (2026-11-14, 1,500 updates a rate at 12,288 frames, 5% warmup then cosine,
-  validation on both directions' caches; `/workspace/students/lr/` on the box). Teacher-forced
-  validation loss, VI→EN / EN→VI:
+## Not yet
 
-  | Peak | Depformer student | Heads student |
-  |---|---|---|
-  | 3.7e-6 (the trainer's default scaled to the batch) | 4.65 / 4.45 | |
-  | 1e-5 | 4.30 / 4.09 | |
-  | 3e-5 | 4.06 / 3.84 | 4.55 / 4.23 |
-  | 1e-4 | 4.03 / 3.76 | 4.48 / 4.20 |
-  | 3e-4 | 4.50 / 4.11 | 5.10 / 4.65 |
-
-  Both peak near 1e-4 at this length, with 3e-5 close and 3e-4 already worse. A run 127x longer
-  wants less than the short run's best and sits 3x from where it breaks down, so both train at
-  5e-5, the same for the comparison. Free-running chrF at 1,500 updates (10–17, most sets failing
-  the empty-row gate) is too early to rank them; the heads student leaves fewer rows empty.
-- Speech evaluation in both directions: each target language's ASR transcript against the
-  reference. Speaker similarity to the source and clarity are scored
-  ([voice-scores](voice-scores.md)).
-- Architecture changes wait for the trained student's scores (2026-11-13). The untrained cut
-  already holds real time on the A15 (41 → 44.5 ms a frame, GPU-bound,
-  [swift-runtime](swift-runtime.md#device-test)), so the budget has room; what costs quality is
-  8 codebooks (Qwen3-ASR's Vietnamese WER through Mimi 15.7% at 8 against 8.9% at 16) and the 10
-  layers. In order, each only if the scores call for it:
-  1. Vietnamese speech poor at 8 codebooks: a 16-codebook student with the same 3-layer
-     depformer (`--codebooks 16`). Its steps 8–15 share one weight slice, so a frame reads ~4%
-     more weights, but runs 24 more sequential passes (estimated +12 ms on the A15): time it on
-     the phone first.
-  2. The parallel heads ([student-heads](student-heads.md)): no depformer passes, ~4 more main
-     layers for the same time, +400 ms of heard speech lag; adopted only if they win.
-     - 16 codebooks, 8–15 at one delay: taken 2026-11-20 ([student-heads](student-heads.md#codebooks)).
-  3. A grouped depformer (2 codebooks a step) if 16 codebooks are too slow and the heads lose.
-  Two levers that change no layer:
-  - Trim the text vocabulary to the pieces English and Vietnamese use: the text head reads all
-    48,000 rows every frame (~0.1 GB at 8 bits, ~12% of a student frame's reads, estimated), and
-    the three text tables are ~245M of the student's 1.39B parameters. Needs an id map through
-    training, evaluation and both runtimes; count the pieces the two languages use first.
-  - 1-frame steps again: 2-frame steps came in when the CPU also decoded Mimi; with decoding on
-    the Neural Engine the CPU's encode (20–28 ms a frame) is under the GPU's step, so 1-frame
-    steps may hold real time with up to 160 ms less latency. One phone run decides.
-- Both runtimes run the depformer student's config as it is (2026-11-14, the untrained cut at 6
-  bits, 1.24 GB): MLX file mode, and the Swift CLI with an 8-codebook `mimi-decoder.mlmodelc`
-  (`export_mimi_coreml.py --decoder-codebooks 8`), 107 frames in 2.0 s on the M4 Pro (Mimi's
-  encode 12.8 ms a frame, the LM 2.9, the decode 3.3). The MLX runtime runs the heads
-  (2026-11-20, [student-heads](student-heads.md#inference)); the Swift runtime runs them as Core
-  ML on the Neural Engine ([lm-npu](lm-npu.md)).
-- **6 bits holds on the student** (2026-11-14, `student_dep10` update 48,000 staged by
-  `convert_mlx.py`, the gate on every FLEURS dev row, `--seed 42`; bf16 minus 6 bits, paired
-  bootstrap 95%): VI→EN 24.81 / 24.43 (+0.38, −0.41 to +1.24), EN→VI 19.34 / 19.39 (−0.05, −0.82
-  to +0.72), as on the 3B. The MLX bf16 scores match the trainer's own validation at that update
-  (24.46 / 18.62, 48 empty EN→VI rows against MLX's 50), so the runtime reads the student
-  faithfully. 1.24 GB at 6 bits, 2.79 in bf16.
+- **4-bit QAT** (`--palettize-bits 4`): not run. Plain 4-bit PTQ fails ([student-heads](student-heads.md#release));
+  the 14-layer trunk would go 738 → 491 MB ([lm-npu](lm-npu.md#export)), ~14 ms a frame less on the
+  A15 by the Neural Engine's ~17.5 GB/s (estimated).
+- **Trim the text vocabulary** to the pieces English and Vietnamese use: `text_linear` (48,000 ×
+  2048, 98.3M parameters, 74 MB at 6 bits; ~4.3 ms a frame on the A15, estimated) is read every
+  frame, and the three text tables are ~245M of the depformer student's 1.39B parameters. Needs an id map through training, evaluation and both runtimes; count
+  the pieces the two languages use first.
+- **Speech intelligibility**: no evaluation runs ASR on a student's output speech (planned: Qwen3-ASR
+  WER of EN→VI output on a FLEURS-en slice); speaker similarity and HNR are what is scored.
+- **A current phone** (A17 Pro / A18, 8 GB): every phone measurement is the A15's (6 GB); measure
+  one before settling the target.
+- Architecture alternatives to the slices: [student-slices](student-slices.md#not-yet).

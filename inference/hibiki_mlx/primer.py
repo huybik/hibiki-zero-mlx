@@ -13,7 +13,7 @@ from hibiki_mlx.model import ASSETS, Model
 # One short sentence in each source language (FLEURS dev, CC BY 4.0), fed first and unheard when
 # the user says which language they speak: the two-way model guesses the direction from the voice
 # and gets some voices wrong, but a training stream never switches direction, so it keeps the one
-# the primer sets (docs/agent-memory/two-way.md#next). A stopgap until the direction is a trained
+# the primer sets (docs/agent-memory/two-way.md#wrong-language). A stopgap until the direction is a trained
 # input. main.py seeds the sampler before every run, so priming comes out the same each time: each
 # primer was chosen to settle at that seed with its translation complete. One that does not, or
 # ends in "he said", runs into every clip's translation.

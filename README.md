@@ -33,7 +33,7 @@ training/             CUDA · PyTorch
   tranche/            the real-Vietnamese tranche: ingest, ASR check, translation, TTS, caches
   vi_tokenizer/       the Vietnamese tokenizer swap for two-way text
   student/            the phone students cut from the two-way model, their Core ML palettization
-docs/                 plans, analyses and the technical report
+docs/                 the pod guide, the technical report, the vision, agent notes
 weights → …           upstream and staged models (gitignored, shared by both paths)
 data/  runs/          caches and training runs (gitignored)
 translations/         inference outputs (gitignored)

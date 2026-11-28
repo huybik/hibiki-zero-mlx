@@ -112,7 +112,7 @@ public final class Translator {
             url: file(config.mimiName ?? "mimi-pytorch-e351c8d8@125.safetensors"),
             numCodebooks: config.nQ - config.depQ)
         // The decoder may read only the first of the LM's codebooks: the slices student's 8–15,
-        // emitted together by its last slice, add noise to its voice (slices-phone.md#voice).
+        // emitted together by its last slice, add noise to its voice (slices-runs.md#voice).
         decoder = try NeuralDecoder(url: file("mimi-decoder.mlmodelc"))
         if decoder.codebooks > config.depQ {
             throw HibikiError.unsupported(

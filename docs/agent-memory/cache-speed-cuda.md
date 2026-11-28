@@ -4,7 +4,24 @@ Read when running, tuning or bringing up a grounded cache build (`CUDAModels` in
 `training/cache/cuda.py`, on `mimi_cuda` and `wav2vec2_cuda`) or a noisy copy (`cache.noisy encode --device cuda`) on a GPU,
 above all on a new GPU or a box with little RAM: what each lever measured, and on which GPU. How
 the build works is in [cache-build](cache-build.md#cuda). Back to [CONTEXT.md](../../CONTEXT.md) ·
-[Memory](#memory) · [RTX 5090](#rtx-5090) · [H100 and H200](#h100-and-h200)
+[Judging a lever](#judging-a-lever) · [Memory](#memory) · [RTX 5090](#rtx-5090) ·
+[Blackwell kernels and pipeline](#blackwell-kernels-and-pipeline) · [H100 and H200](#h100-and-h200)
+
+## Judging a lever
+
+Every speed lever passes these on the same shards (`libriheavy-large-00012-00103` `en-vi` and a YODAS shard
+both ways) before it is kept:
+
+| Part | Against | Bar |
+|---|---|---|
+| Mimi | fp32: codebook 0 equal, all 16, fp32 decode SNR on 256 clips | codebook 0 ≥ 99.8%; SNR within ±0.02 dB of fp32's or better |
+| wav2vec2 CTC | fp32: argmax equal overall and on the worst clip, English and Vietnamese; accept/reject; token frames | every clip ≥ 99.0%; < 0.1% of token frames moved by 1; no systematic rejection drift |
+| Viterbi | the NumPy one it replaced (`text_timing._ctc_token_frames`, in git at 6123809) | spans bit-identical, scores within 1e-6 |
+| batched augment (`Bank.apply_batch`) | `Bank.apply` | waveform max abs diff < 1e-5, codebook 0 ≥ 99.9% equal |
+| a whole shard | the old build | the same rows, ids, delays and fields; `streams.py` packs and loads it |
+
+FP16 has TF32's 10 mantissa bits (bf16 7), so FP16 storage with FP32 accumulation meets these where bf16
+rewrote half the residual codes ([H100 and H200](#h100-and-h200)).
 
 ## Memory
 
@@ -44,9 +61,10 @@ the build works is in [cache-build](cache-build.md#cuda). Back to [CONTEXT.md](.
 
 ## RTX 5090
 
-Vast 61906288 (2026-11-22): 32 GB, driver 580 (CUDA 13.0), a 15.4-CPU quota, 31 GB of RAM, 15 GB of
-`/dev/shm`; the cache env (`/workspace/envs/cache`, free-threaded 3.14) alone. Measured on the
-`en-vi` build, wav2vec2-base-vietnamese-250h timing the text:
+The stock path (moshi's Mimi and transformers' wav2vec2 in TF32, before the
+[fast paths](#blackwell-kernels-and-pipeline)) on Vast 61906288: 32 GB, driver 580 (CUDA 13.0), a 15.4-CPU quota,
+31 GB of RAM, 15 GB of `/dev/shm`; the cache env alone. Measured on the `en-vi` build,
+wav2vec2-base-vietnamese-250h timing the text:
 
 - One shard (`libriheavy-large-00012-00103`, 3,218 rows): 1,676× with the start (~14 s of loading and
   the first window's decodes, the GPU idle), ~2,200× after it, the GPU 99% busy, the CPU 6–15%.
@@ -64,21 +82,17 @@ Vast 61906288 (2026-11-22): 32 GB, driver 580 (CUDA 13.0), a 15.4-CPU quota, 31 
   apart, scores within 0.0105, audio codes 94.9% equal (first codebooks 99.8%): TF32's near-ties,
   as in [cache-build](cache-build.md#across-devices). The Vietnamese aligner's CUDA path, the
   English aligner's code, had been checked on the CPU only.
-- `cache.noisy encode` on moshi's Mimi, before `FastMimiEncoder`: ~2,100× (7.08 h of re-encoded
-  English in 12 s) in fp32. TF32 (`CUDA_TF32`,
-  as the build), interleaved with fp32 on the GPU alone (two shards of batch 11, 3,135 rows, 10.8 h
-  re-encoded): 14 s against 17 s every run (+20%; 2,645 → 3,182× on the 7.45 h shard), 21–22 against
-  24–25 s with the start. Codebook 0 99.85% equal to fp32, all 16 95.3%, the build's TF32 near-ties;
-  each precision repeats its own codes exactly. Importing `sphn` turns the
-  free-threaded interpreter's GIL back on; `cache.noisy` once did through `eval_sets`' constants, and
-  with the GIL forced off it ran 2,202–2,209× against 2,118–2,135×. The constants are in `paths` now.
+- `cache.noisy encode` on moshi's Mimi: ~2,100× (7.08 h of re-encoded English in 12 s) in fp32; TF32,
+  interleaved with fp32 on the GPU alone (two shards of batch 11, 3,135 rows, 10.8 h re-encoded), 14 s
+  against 17 s every run (+20%; 2,645 → 3,182× on the 7.45 h shard), codebook 0 99.85% equal to fp32, all
+  16 95.3%, the build's TF32 near-ties; each precision repeats its own codes exactly.
 - The noisy fetch reads a local shard's sources in ~1 s (2 s on a 25 h shard). Between batches the
   GPU idles ~40 s: each step's start and the fetch.
 
-### Blackwell kernels and pipeline (2026-11-28)
+## Blackwell kernels and pipeline
 
-Measured on Vast `62513802` (RTX 5090 32 GB, sm_120, torch 2.15 + triton 3.9, 19 CPUs) against stock
-`main` (TF32 moshi + transformers, `NO_TORCH_COMPILE=1`) on 4 shards × 1,080 real Opus bilingual rows
+Measured on Vast `62513802` (RTX 5090 32 GB, sm_120, torch 2.15 + triton 3.9, 19 CPUs) against the stock
+path (TF32 moshi + transformers, `NO_TORCH_COMPILE=1`) on 4 shards × 1,080 real Opus bilingual rows
 (4,320 rows, ~25 h Mimi audio per direction, 15 workers):
 
 - **Model microbenchmarks (320 s batch, 16 × 20 s):**
@@ -95,6 +109,8 @@ Measured on Vast `62513802` (RTX 5090 32 GB, sm_120, torch 2.15 + triton 3.9, 19
       — **2.79× faster**; argmax vs single-clip exact FP32 `mean = 99.889%`, `min = 99.387%`.
     - Vietnamese (`en-vi`): **`43.41 ms` (`7,371× RT`, `5.07 GiB`)** vs `121.81 ms` (`2,627× RT`, `21.51 GiB`)
       — **2.81× faster**; argmax vs single-clip exact FP32 `mean = 99.945%`, `min = 99.552%`.
+    - Its attention on an additive float16 key mask (cuDNN attention) and `c1..c6` as NHWC `conv2d` took SDPA
+      `12.30 → 4.52 ms` and `c1..c6` `18.18 → 11.45 ms`, the 320 s CTC `59.1 → 43.0 ms`, without `flash_attn`.
 - **End-to-end 4-shard builds (plus C99 Viterbi `_ctc_viterbi.c`, 32-row `/dev/shm` slabs, zero-copy
   delay staging, double-buffered pinned output pools, async shard writer, `DualBuilder`):**
   - `vi-en` (`24.61 h`): stock `46 s` (`1,939× RT`; shards 1–3 `27 s` = `2,461× RT`) → **`23 s`
@@ -124,6 +140,23 @@ Measured on Vast `62513802` (RTX 5090 32 GB, sm_120, torch 2.15 + triton 3.9, 19
 - `/workspace/envs/cache` keeps `triton` (`box/envs.sh`): `mimi_cuda` and `wav2vec2_cuda` need it
   and fail to import without it, and `torch.compile` always runs (nothing sets `NO_TORCH_COMPILE`).
   `restart.sh cache` uses `--direction both --drop-inputs`.
+- CPU: before the slabs and the C Viterbi, a build cost 233 CPU-s (196.32 s user, 37.02 s sys) on
+  `libriheavy-large-00012-00103` (24.93 h of Mimi audio, 3,147 rows; `/usr/bin/time -v`,
+  `box-61906288/envi_box/prof/build_w14.log`): ~74 CPU-ms a row, ~385× real time a CPU, a ceiling of
+  ~5,900× on 15.4 CPUs and ~7,400× on 19.2. The sys time and 7,760,576 minor page faults were a `/dev/shm`
+  file a row, which the 32-row slabs replaced. The fast build's steady 6,797–7,384× on 19 CPUs reaches that
+  old ceiling, and its own CPU per row is unmeasured: measure it before a box with fewer CPUs.
+- YODAS's ~20k h both ways with its noisy `en-vi` copy is ~84k h of Mimi audio to build and ~12k h to
+  re-encode.
+- Open, from the plan these kernels came from (494ccda):
+  - two builds on the card under MPS (or the CTC on its own stream beside Mimi), each on its own shards or
+    direction (~6–8 GiB each on the fast path): one's compute-bound wav2vec2 would overlap the other's
+    memory-bound SEANet and staging and hide the shard-boundary and start-up gaps. Projected, with FP8 and a
+    multi-shard prefetch, ~9,500–12,000× both ways, against the measured ~5,400× steady;
+  - the GPU runner in its own process, off the GIL that Triton turns back on: free-threading gave 3,409 →
+    3,471× on the H100 ([H100 and H200](#h100-and-h200)).
+  Not worth doing: TensorRT for Mimi (its projected 18–24 ms per 320 s is what `FastMimiEncoder` runs) and
+  varlen FlashAttention-2 for the CTC (no env installs `flash_attn`; cuDNN attention took the SDPA to 4.52 ms).
 
 ## H100 and H200
 
@@ -170,9 +203,9 @@ on the same rows (bench: a 4,094-row window for the models, whole shards for the
   codes byte for byte; PyAV 19 decodes as 15.1 to subnormals), near-ties as TF32's. Rejected: CTC batches of 1,280 s (3,344×); Triton under `PYTHON_GIL=0` (died
   without a traceback in its first window). The env now keeps Triton for the Blackwell kernels, which
   turns the GIL back on; the decode and Viterbi run in worker processes, so that costs little against
-  their gain ([RTX 5090](#blackwell-kernels-and-pipeline-2026-11-28)). safetensors is built from source.
+  their gain ([Blackwell kernels](#blackwell-kernels-and-pipeline)). safetensors is built from source.
 - These H100 and H200 numbers predate `FastMimiEncoder` and `FastWav2Vec2CTC` (FP16, Triton,
-  compiled), measured on the RTX 5090 only ([above](#blackwell-kernels-and-pipeline-2026-11-28)):
+  compiled), measured on the RTX 5090 only ([above](#blackwell-kernels-and-pipeline)):
   profile them on an H100 or H200 before a full run there. Unmeasured: one worker less, as the main
   process used ~1.8 CPUs and 20% of the cgroup's periods throttled. `FastWav2Vec2CTC` rebuilds
   transformers 5.22.1's `Wav2Vec2ForCTC` forward from its modules: check it again on an upgrade.

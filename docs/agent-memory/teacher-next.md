@@ -1,10 +1,11 @@
 # The teacher's next round
 
 Read when planning, launching or judging the 3B teacher's next round: the full two-way SFT on the
-new EN→VI data, the experiments that gate it, its decay branches and the GRPO after it.
+new EN→VI data, the experiments that gate it, its decay branches and the GRPO after it, or what
+it leaves out, Mimi's replacement included.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Order](#order) · [Data](#data) ·
 [Recipe](#recipe) · [Judging](#judging) · [Time, disk and box](#time-disk-and-box) ·
-[Left out](#left-out)
+[Left out](#left-out) · [Mimi](#mimi)
 
 The experiments are in [exposure-bias](exposure-bias.md#experiments), the data in
 [envi-data](envi-data.md), GRPO in [grpo](grpo.md#running), the schedules in
@@ -24,11 +25,11 @@ Planned 2026-11-23; its gates are run ([Order](#order)), the full SFT is not sta
   end of grpo one? because we training from it"). SFT undoes GRPO: trained from 1,400 with the direction
   conditioner (peak 1e-6, 4,608 frames), the model had lost GRPO's gains by update 4,000 (FLEURS
   dev VI→EN 42.7 → 38.8, EN→VI 38.8 → 32.3, VI→EN end offset 1.1 → 4.5 s;
-  [two-way](two-way.md#next)). So any SFT needs GRPO again, and from GRPO's own start both stages
+  [two-way](two-way.md#wrong-language)). So any SFT needs GRPO again, and from GRPO's own start both stages
   compare with the shipped run (selecting 37.45 at update 0, 40.76 at 1,400).
 - What it is for: EN→VI on real and noisy English. In the first two-way run ~80% of EN→VI rows
   heard voice-cloned English, and the shipped model writes English for 18 of OneVoice's 100
-  outside English clips, mostly quiet and conversational ([two-way](two-way.md#next)). VI→EN's
+  outside English clips, mostly quiet and conversational ([two-way](two-way.md#wrong-language)). VI→EN's
   next real gain needs more real Vietnamese (the tranche's scale-up), not this mix.
 
 ## Order
@@ -168,12 +169,45 @@ Weighed 2026-11-23 and not run:
 
 - A quick SFT (~40,000 updates, ~2,700 h, ~3.3 h): experiment 1's control arm does its job.
 - Experiment 3, centered advantages on the 3B: z-scored won on the student
-  ([heads-on-policy-runs](heads-on-policy-runs.md#probe-results)).
+  ([student-heads](student-heads.md#on-policy-runs)).
 - A peak-rate probe: constant-rate checkpoints compare fairly only after a decay, so each arm
   costs one. A rate too high shows at the first validations as the learning-rate test's knock-back
-  did (FLEURS dev −2 chrF at 3e-6 and −3.4 at 1e-5 by 2,500 updates; [plan](../vi_en_parity_plan.md#order)
-  item 4).
-- The direction conditioner and "repeat" rows: dropped 2026-11-14 ([two-way](two-way.md#next)).
+  did (FLEURS dev −2 chrF at 3e-6 and −3.4 at 1e-5 by 2,500 updates;
+  [real-vi-tranche](real-vi-tranche.md#sft-results)).
+- The direction conditioner and "repeat" rows: dropped 2026-11-14 ([two-way](two-way.md#wrong-language)).
 - Scheduled sampling of the audio: not built ([exposure-bias](exposure-bias.md#scheduled-sampling)).
 - 8,192-frame updates ([Recipe](#recipe)); a restart from upstream's 3B
   ([exposure-bias](exposure-bias.md#scratch-or-fine-tune)).
+- The PhoMT cache (190,911 of its 361,968 rows voice-matched,
+  [sft-data-caches](sft-data-caches.md#phomt-cache)): out of every stream run; it comes back only
+  as an ablation, once its `en-vi` pair exists.
+- Replacing or retraining Mimi ([below](#mimi)).
+
+## Mimi
+
+Kept, neither replaced nor retrained (2026-11-17; user, 2026-11-15: "should we use some other
+encoder that better than mimi, or train mimi it self on vietnames?"): Vietnamese ASR is the fragile
+part, not Mimi. Measured on the Mac: the same 80 FLEURS dev sentences in both languages and 80
+`giga-heldout` clips, through the input level stage, then a rustymimi round trip or Opus (FFmpeg's
+libopus, `voip`), transcribed by Qwen3-ASR-1.7B (MLX, 8 bits) told the language; WER over words
+(Vietnamese syllables), lower-cased, without punctuation:
+
+| Audio | FLEURS vi | giga-heldout | FLEURS en |
+|---|---:|---:|---:|
+| Original | 4.6% | 2.9% | 3.5% |
+| Mimi, 32 / 16 / 8 codebooks | 7.4 / 8.9 / 15.7% | 4.0 / 5.9 / 9.1% | 4.4 / 4.9 / 6.1% |
+| Opus 12 / 6 kbps | 6.7 / 10.6% | 3.0 / 5.0% | 3.8 / 5.4% |
+
+- Vietnamese loses about three times English's WER points under every codec, Opus included (16
+  codebooks +4.4 against +1.5, Opus 6 kbps +6.0 against +1.9): Vietnamese ASR is the more fragile,
+  not Mimi worse at Vietnamese. 16 codebooks sit between Opus 12 and 6 kbps in both languages, and
+  tones survive (8.7% without the tone marks). Whisper large-v3-turbo: FLEURS vi 8.0% → 13.8% (16)
+  → 23.7% (8), English 5.1% → 6.8%.
+- The shipping 6-bit model's EN→VI speech on the 80 FLEURS English clips (seed 42 + row): all in
+  Vietnamese, 59 ended, 14.0% WER against its own text (95% CI 10.4–18.0), mostly the text's form
+  (numbers written out, invented transliterations of foreign names): 4.0% on the 16 sentences with
+  neither, against 6.8% for real Vietnamese through 16 codebooks.
+- A different codec, or a retrained Mimi encoder or quantizer, changes the codes: every cache
+  re-encoded and the 3B, pretrained on Mimi's codes, relearning its audio, for a loss no larger than
+  a general codec's. Fine-tuning the decoder alone keeps the codes but can only make EN→VI's speech
+  clearer, which on plain sentences it already is.

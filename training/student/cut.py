@@ -1,5 +1,5 @@
 """Cut a parallel-heads phone student from a Hibiki-Zero checkpoint
-([phone-student](../../docs/agent-memory/phone-student.md), plan stage 5.3): fewer main transformer
+([phone-student](../../docs/agent-memory/phone-student.md#cut)): fewer main transformer
 layers and fewer codebooks a stream, every kept tensor copied from the parent, so the student starts
 from what the 3B learned and trains on the streams directly (`training.finetune.train --config-path
 <out>/config.json --model-weight <out>/model.safetensors`); `training.student.slices` then gives such a

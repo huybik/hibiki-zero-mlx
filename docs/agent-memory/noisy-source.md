@@ -12,14 +12,14 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) · [Conditions](#condition
 Every Vietnamese source clip in the training caches is VieNeu TTS: full 24 kHz band, no room, no
 noise. The phone hears real rooms, and FLEURS dev (real 16 kHz recordings) scores far below the
 held-out TTS rows: step 63k of the first run had chrF 23.5 on FLEURS against 39.4 on Common
-Voice and 42.2 on Libriheavy `en-vi-val`. Stage 1.2 of the
-[plan](../vi_en_parity_plan.md#1-data) re-encodes the source under simulated recording
+Voice and 42.2 on Libriheavy `en-vi-val`. The noisy copy
+re-encodes the source under simulated recording
 conditions; `en-vi-val-noisy` measures what the channel alone costs.
 
 English to Vietnamese had no noisy source (2026-11-21): the tranche's English is voice-cloned TTS
 (~6,000 h, studio-clean), `en_speech`'s is Common Voice's home recordings and Libriheavy's
 audiobooks, and the shipped model wrote English for 18 of OneVoice's 100 outside English clips,
-the quieter and conversational ones ([two-way](two-way.md#next)). The same re-encode and conditions
+the quieter and conversational ones ([two-way](two-way.md#wrong-language)). The same re-encode and conditions
 now take an `en-vi` cache's English source, and `en-vi-val-en-noisy` measures it (user, 2026-11-21:
 "also how about noisy input?"). The `en-vi` copies take `--seed 1`: the selection and the draw key
 on the seed and the row id, which both directions share, so the same seed would put the same
@@ -172,49 +172,30 @@ encode (--device cuda or mlx)                .sources + clean shard ─► shard
 
 ## Speed
 
-Measured on the pod (H100, 2026-11-04) on six `libriheavy-medium` shards of 5–6 h re-encoded
-each, every variant run from the same sources. At the default batch size every variant's shards
-came out identical to the first encode's.
+The speed per GPU is in [cache-speed-cuda](cache-speed-cuda.md#blackwell-kernels-and-pipeline)
+(on the 5090, 4,965–11,911× real time steady-state; clean rows byte-identical). How `encode` runs:
 
-- The container may use 7.68 CPUs (`/sys/fs/cgroup/cpu.max`), though `nproc` shows 32. Decode
-  workers past that budget exhaust the quota, and the throttle stalls the process that feeds the
-  GPU with them; lowering the workers' priority (nice 19) changed nothing.
-- Per shard: decode (PyAV and soxr in the workers, and the PCM back to the main process)
-  ~48 CPU-s, ~450x real time per CPU; augment and Mimi on the GPU ~7 s (Mimi ~6 s); loading the
-  shard and its source ~0.5 s; the save ~0.4 s.
-- `encode` overlaps shards: it loads the next shard and queues its clips, shortest first, before
-  the GPU encodes the current one, so the workers decode them meanwhile. Each clip's PCM is
-  freed once encoded; on an error the queued clips are cancelled. A loader thread reads the next
-  shard and queues its clips, and a saver thread writes the finished one, so neither the load
-  (~0.5 s) nor the save sits on the GPU's path; an error cancels both. An encode that overtakes a running fetch still waits for the next source before encoding the
-  current shard, so a failure there shows only once the fetch has written it.
-- Seconds per shard after the first (which adds ~10 s of start-up): serial with 24 workers ~14
-  (~1,450x); pipelined ~10 with 24 workers, ~8 with 5–7 (~2,400x at the default 6; moshi's Mimi
-  then, and no loader thread).
-
-  `--workers` defaults to the CPU budget less one (6 here): the CPUs the process may run on,
-  capped by the cgroup v2 or v1 quota. It keeps the throttle off (2 s summed over all threads in
-  a run of six shards, against 21 s with 7 workers). Lower it when another CPU-bound job shares
-  the container (two encodes split the budget: 3 workers each here); a fetch from the Hub is
-  network-bound and needs no share, but one from `--dataset-dir` reads and slims `--jobs`
-  parquets at a time (4 by default: at 16, 37 s for an `en_speech` shard on the box and ~18 GB of
-  RAM, [cache-speed-cuda](cache-speed-cuda.md#rtx-5090)). It reads the quota at the cgroup namespace's root, which a container has
-  as its own; under `--cgroupns=host` or a parent cgroup's quota it misses the limit, so check
-  the printed worker count.
+- It overlaps shards: a loader thread reads the next shard and queues its clips, shortest first,
+  so the decode workers (PyAV and soxr into 32-clip `/dev/shm` slabs) work while the GPU encodes
+  the current one (`mimi_cuda.FastMimiEncoder`, the conditions batched by `Bank.apply_batch`, which
+  caches the band filters' gains; pinned, double-buffered copies), and a saver thread writes the
+  finished shard. Each clip's PCM is freed once encoded; an error cancels the queue. An encode
+  that overtakes a running fetch waits for the next source, so a failure there shows once the
+  fetch has written it.
+- `--workers` defaults to the CPU budget less one: the CPUs the process may run on, capped by the
+  cgroup v2 or v1 quota (a container may use 7.68 CPUs while `nproc` shows 32). Past the budget
+  the throttle stalls the process that feeds the GPU (2 s throttled over six shards at 6 workers,
+  21 s at 7; nice 19 changed nothing). Lower it when another CPU-bound job shares the container
+  (two encodes split the budget). It reads the quota at the cgroup namespace's root, so under
+  `--cgroupns=host` or a parent cgroup's quota check the printed worker count.
+- A fetch from the Hub is network-bound (16 at a time) and needs no CPU share; one from
+  `--dataset-dir` reads and slims `--jobs` parquets at a time, 4 by default (at 16, 37 s for an
+  `en_speech` shard on the box and ~18 GB of RAM, [cache-speed-cuda](cache-speed-cuda.md#rtx-5090)).
 - `--batch-seconds` stays 640: 1280 was no faster and changed some codes (the kernels depend on
   the batch's shape), and 2560 ran out of memory beside another encode's 32 GB.
-- Decode and the GPU now take about the same time per shard, so the next gain needs more CPU (a
-  pod with a larger quota) as well as a faster GPU step.
-- **RTX 5090 pipeline & kernel pass (2026-11-28, box `62513802`)**: `augment.Bank` caches raised-cosine
-  band-filter gains and provides batched GPU `apply_batch()` (0.00 max abs diff vs `apply()`), while
-  `cache.noisy encode` uses `mimi_cuda.FastMimiEncoder` (via `cuda_mimi`), 32-clip `/dev/shm` decode
-  slabs (`decode_batch`), preallocated double-buffered pinned H2D/D2H, and background loader/saver
-  threads (`fetch --dataset-dir` defaults to `--jobs 4`, the Hub's to 16, to cap peak RAM). On 4 shards
-  (6.11 h re-encoded, 15 workers): `18.22 s → 11.76 s` total wall (`2,009–2,990×` → `4,965–11,911× RT`
-  steady-state, ~3.3× faster steady-state); clean rows 100% byte-identical, conditions 100% identical,
-  re-encoded `cb0 = 99.74%`, `all16 = 95.41%`. `rooms.room_codes` also batches room encoding
-  (`ROOM_BATCH_CUDA = 8`) on CUDA through `lm_training.install()`'s fast Mimi (`2.577 s → 0.477 s`
-  for 32 × 40 s rooms, **5.40× faster**, `cb0 = 99.93%`).
+- `rooms.room_codes` encodes rooms in batches of 8 on CUDA (`ROOM_BATCH_CUDA`) through
+  `lm_training.install()`'s fast Mimi: 32 rooms of 40 s in 0.477 s against 2.577 s one by one,
+  codebook 0 99.93% equal.
 
 ## Checks
 
@@ -307,4 +288,4 @@ Its commit still gates EOS at 91% (removed from the gates on 2026-11-04), so it 
   and up −2.9); phone band −8.9, 8 kHz −7.8, 16 kHz −4.7.
 - The channel so costs ~5 of the ~18 points between clean TTS and FLEURS. The rest is real
   speech and FLEURS's content (encyclopaedic sentences, names, numbers), which noise cannot
-  teach: the real-Vietnamese tranche (plan stage 1.3) is the larger lever.
+  teach: the real-Vietnamese tranche is the larger lever ([real-vi-tranche](real-vi-tranche.md#sft-results)).

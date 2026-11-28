@@ -7,8 +7,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) · [Design](#design) · [R
 [Experiments](#experiments) · [Checks](#checks)
 
 GRPO itself is in [grpo](grpo.md); the student's off-policy distillation in
-[phone-student](phone-student.md#distillation); the plan in
-[vi_en_parity_plan](../vi_en_parity_plan.md#5-the-phone-model), stage 5.5.
+[phone-student](phone-student.md#distillation).
 
 ## Why
 
@@ -21,7 +20,7 @@ teacher-forced. Two of that recipe's known weaknesses show in their logs (user, 
 - Forward KL covers the teacher's whole distribution, so a small student spreads its mass and
   sampling adds words: `student_dep10_distill`'s VI→EN length ratio rose 1.51 → 1.67, and the heads
   student at 96,000 writes 1.42–1.62 times the reference's length on the VI→EN sets against
-  1.08–1.27 on EN→VI ([student-heads](student-heads.md#runs)), where its gap to the teacher is
+  1.08–1.27 on EN→VI ([student-heads](student-heads.md#sft-run)), where its gap to the teacher is
   widest (FLEURS dev chrF 30.3 against 42.7).
 
 On-policy distillation (Agarwal et al. 2024, arXiv 2306.13649; Thinking Machines, "On-Policy
@@ -81,7 +80,7 @@ update micro-batch: teacher forward (no grad) ─┐
   statistics appear only with the GRPO term.
 - Advantages are z-scored (`rewards.normalize`). Centered ones (Dr. GRPO, arXiv 2503.20783:
   r − mean in BLEU points, without the division by the std) gained less in the probes
-  ([heads-on-policy-runs](heads-on-policy-runs.md#probe-results)) and were removed. The loss
+  ([student-heads](student-heads.md#on-policy-runs)) and were removed. The loss
   already sums tokens without a per-rollout length normalization, Dr. GRPO's other change.
 
 ## Running
@@ -144,27 +143,27 @@ run `student_heads14_cb16` holds the GPU until it stops). Every validation is re
      best). When both terms and distillation alone are close at 200, both terms run, since they
      also climb the reward evaluation measures. A collapse (the depformer student's plain GRPO
      reached length ratio 3.0 between updates 2,200 and 2,400,
-     [student-grpo](student-grpo.md#evaluations)) or an end offset past the gate disqualifies a
+     [phone-student](phone-student.md#depformer-student)) or an end offset past the gate disqualifies a
      checkpoint.
    - **Then the phone's finish**: the run's best trained against the 6-bit palettization
-     (`train.py --palettize-bits 6`, plan stage 6.4). Done 2026-11-25 from `both_heads_z`'s 1,200:
+     (`train.py --palettize-bits 6`, [phone-student](phone-student.md#palettization)). Done 2026-11-25 from `both_heads_z`'s 1,200:
      its test chrF equals the start's and the start's snapped without training, within noise, and
      on the Neural Engine it agrees with bf16 on 0.9 points more tokens than the plain 6-bit export
-     ([student-palettize](student-palettize.md#neural-engine-agreement)).
+     ([student-heads](student-heads.md#neural-engine-agreement)).
    - **Where it stands** (2026-11-25): the probes are done and `both_heads_z` (both terms,
-     z-scored) won ([heads-on-policy-runs](heads-on-policy-runs.md#probe-results)); `both_heads_z2`, its
+     z-scored) won ([student-heads](student-heads.md#on-policy-runs)); `both_heads_z2`, its
      recipe on the new data, went on to 1,200 with a 3 s latency limit (best 800, test mean of 11
      sets 41.18, below `both_heads_z`'s 200 at 41.56; its VI→EN drifts into Vietnamese;
-     [results](heads-on-policy-runs.md#both_heads_z2)); `both_heads_z` continued to 1,800 (best
+     [results](student-heads.md#on-policy-runs)); `both_heads_z` continued to 1,800 (best
      1,200, test mean of 11 sets 42.53 against the start's 39.57;
-     [continued](heads-on-policy-runs.md#both_heads_z-continued)), the best heads student so far.
+     [continued](student-heads.md#on-policy-runs)), the best heads student so far.
 
 Warmup-stable-decay and checkpoint averaging for SFT runs are in
 [sft-training](sft-training.md#schedules-and-averaging); training against the phone's
-palettization is stage 6 of the plan.
+palettization is in [phone-student](phone-student.md#palettization).
 
 The probes' results and the runs, `both_heads_z` and `both_heads_z2`, are in
-[heads-on-policy-runs](heads-on-policy-runs.md).
+[student-heads](student-heads.md#on-policy-runs).
 
 ## Checks
 

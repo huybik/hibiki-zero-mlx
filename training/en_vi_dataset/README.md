@@ -55,7 +55,5 @@ python -m training.en_vi_dataset.tts --texts /Volumes/data/datasets/en_speech_vi
 Every `en_speech` transcript is translated: the Common Voice text by Claude Sonnet 5.5, Libriheavy
 by Gemini 3.8 Flash and Muse Spark 1.3 Contributor. The lines are the dataset's `text_vi`; the
 working files stay in `/Volumes/data/datasets/en_speech_vi_text`
-([en-vi-translation](../../docs/agent-memory/en-vi-translation.md),
-[en-vi-gemini](../../docs/agent-memory/en-vi-gemini.md),
-[en-vi-muse](../../docs/agent-memory/en-vi-muse.md)). The code, `translate_en_speech.py`, is in git
-at commit `364091a`.
+([en-vi-translation](../../docs/agent-memory/en-vi-translation.md)). The code, `translate_en_speech.py`, is in git
+at commit `491422c`.

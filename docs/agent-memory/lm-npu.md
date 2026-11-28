@@ -50,7 +50,7 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
   of the 6-bit models: all trunk ops (2,754 with chunked attention), all 18 head ops, and all
   fused depformer ops (757 for 9 slices of 512 × 2; 952 for 8 slices of 1024 × 3) run on the Neural
   Engine with 0 CPU ops. A student trained against these tables is snapped onto them first
-  ([student-palettize](student-palettize.md)).
+  ([phone-student](phone-student.md#palettization)).
 
 ## Runtime
 
@@ -80,7 +80,7 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
 Teacher-forced on the MLX runtime's own steps: 695 frames of 4 FLEURS dev clips (2 each way,
 `student_heads14_cb16` update 16,000, 2026-11-20; rebuilt 2026-11-25 as
 `/Volumes/data/hibiki-zero-evals/mac/npu-agree/npu_agree.py`, with a model trained against the
-6-bit tables: [student-palettize](student-palettize.md#neural-engine-agreement)). The script predates the
+6-bit tables: [student-heads](student-heads.md#neural-engine-agreement)). The script predates the
 slimmed vendored LM, now `hibiki_mlx.lm` (it patches `Lm._sample`, now `Lm.sample`, and expects samplers to return
 logprobs, and warmup now samples with the stream's own samplers): port it before rerunning.
 Each column is the share of argmaxes equal to the MLX bf16 run's, given the same inputs and sampled text:
@@ -114,7 +114,7 @@ Each column is the share of argmaxes equal to the MLX bf16 run's, given the same
   scratch script; the CLI reports no end offset). chrF / BLEU / length ratio / EOS, health pass on
   both:
 
-  | Set | Core ML 6 bits, Swift | MLX 6 bits, `gate.py` ([student-heads](student-heads.md#inference)) |
+  | Set | Core ML 6 bits, Swift | MLX 6 bits, `gate.py` ([student-heads](student-heads.md#speed)) |
   |---|---|---|
   | fleurs-vi/dev (20) | 28.09 / 1.97 / 1.44 / 20 of 20 | 30.40 / 2.04 / 1.72 / 15 of 20 |
   | fleurs-en/dev (20) | 25.30 / 7.64 / 1.02 / 16 of 20 | 25.79 / 6.95 / 1.02 / 17 of 20 |
@@ -138,7 +138,7 @@ LM's own time per frame (trunk / heads / host) and the whole frame, medians:
   from 324 s, footprint 541 MB. The LM held 50.6–52.2 ms a frame, with no throttle step; on the GPU in
   MLX, a 14-layer depformer cut of the 3B (4 bits, 8 codebooks) had run 64 ms a frame in minute 1
   and 94–98 from minute 3, GPU-bound ([swift-runtime](swift-runtime.md#device-test)). The trained
-  6-bit release ran the same ([student-palettize](student-palettize.md#release-and-phone)).
+  6-bit release ran the same ([student-heads](student-heads.md#release)).
 - **On the GPU the encode is off the frame's critical path**: the driving thread builds and submits
   it compiled (9.5–10.6 ms; 11.8 uncompiled), waits on the decoder while the GPU encodes
   (42.7–45.6 ms: the LM, then the decode, on the Neural Engine) and finds the codes ready (encode
@@ -185,7 +185,7 @@ LM's own time per frame (trunk / heads / host) and the whole frame, medians:
   slice each, whose 9th slice reads codebook 7 and emits 8–15 at once (`parallel_codebooks: 8`;
   moshi's step schedule, codebook j → slice min(j, 8)), so the delays go back to the teacher's
   (max 2). Trained as the slices student ([student-slices](student-slices.md)), shipped as
-  `release/student_slices_coreml6` ([slices-phone](slices-phone.md)).
+  `release/student_slices_coreml6` ([slices-runs](slices-runs.md#release)).
 - **One Core ML model holds every slice** (`DepformerStep`, `lm-depformer.mlmodelc`): top-k
   Gumbel-max sampling and the embedding of each sampled token for the next slice run inside the
   graph. `ios18.topk`, `greater_equal`, `select` and `reduce_max` stay on the Neural Engine,
@@ -222,10 +222,10 @@ LM's own time per frame (trunk / heads / host) and the whole frame, medians:
 
 - Time `lm-depformer.mlmodelc` (`d512x2_fused`, staged in `Documents/d512x2_fused/`) on the A15
   in `HibikiBench`; the slices release's LM took 58–60 ms a frame in Speech Live
-  ([slices-phone](slices-phone.md#speech-live)).
+  ([slices-runs](slices-runs.md#speech-live)).
 - A full-set gate of the Core ML LM against MLX 6 bits, in one runtime.
 - Not a lever: Mimi GPU encode in fp16 or mixed fp16 failed the 20×2 FLEURS dev gate
   ([swift-runtime](swift-runtime.md#mimis-encoder)); the LM's host part beside the GPU encode
   (5–6 ms; CPU clock bound, 2026-11-26).
 - 4-bit trunk (~491 MB) needs QAT (`--palettize-bits 4`): plain 4-bit PTQ lost −4.1 chrF and
-  −9.6% All-16 NPU agreement ([student-palettize](student-palettize.md#neural-engine-agreement)).
+  −9.6% All-16 NPU agreement ([student-heads](student-heads.md#neural-engine-agreement)).

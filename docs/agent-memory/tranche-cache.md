@@ -129,7 +129,7 @@ draws use split `train`. It skips the shards held out for evaluation
 
 ## Scale-up
 
-Before building a larger tranche (the plan's ~10k h: more GigaSpeech 2 and YODAS), optimize the
+Before building a larger tranche (~10k h: more GigaSpeech 2 and YODAS), optimize the
 build first (user, 2026-11-06): at the first tranche's speed, ~1,100–1,600× on the Mimi audio
 (both clips, ~2.1× the Vietnamese hours), 10k h of source takes ~13–19 h of GPU. Not done yet:
 GigaSpeech 2's first 76 archives built at 830× on average (222 s an archive of ~50 h of Mimi audio;
