@@ -223,7 +223,7 @@ def curate(table: pa.Table, measures: Path | None) -> tuple[pa.Table, np.ndarray
 
     nan = np.full(len(ids), np.nan)
     audio = audio_measures(measures, table["id"]) if measures is not None else {
-        "measured": np.ones(len(ids), dtype=bool), **dict.fromkeys(
+        "measured": np.zeros(len(ids), dtype=bool), **dict.fromkeys(
             ["real_bw_hz", "tts_bw_hz", "speaker_sim", "real_hnr_db", "tts_hnr_db", "halves_sim"], nan)}
     with np.errstate(invalid="ignore"):  # NaN (not measured, or under a second) meets no gate
         drop("two speakers", np.isin(corpus, list(HALVES)) & (audio["halves_sim"] < MIN_HALVES_SIM))

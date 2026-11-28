@@ -18,7 +18,8 @@ English), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id with bo
 
 NaN where a clip (or a half) has under a second of speech; null where a measure has no use, so
 was not taken: a GigaSpeech 2 recording's bandwidth and HNR (it is never a target), and the halves
-of a corpus with one reader a recording (`curate.HALVES`). A rerun measures only the rows the
+of a corpus with one reader a recording (`curate.HALVES`); every measure of a row whose clip does
+not decode (`measure`). A rerun measures only the rows the
 root lacks, so it resumes, and after a gate's change measures the rows it newly keeps: a shard
 already written gets its missing rows in `<shard>.<n>.parquet` (`shard_ids`). Shards download (`hub.read_columns`) a few ahead; each row's clips are decoded
 and measured in a worker process, and their embeddings taken in batches on the GPU while the
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 import multiprocessing
 import os
+import re
 import time
 from collections import defaultdict, deque
 from collections.abc import Iterator
@@ -74,11 +76,13 @@ def shard_ids(corpus: str, name: str) -> list[str]:
     return read_columns(repo.REPO, f"{corpus}/segments/{name}", ["id"], token=repo.an_token())["id"].to_pylist()
 
 
-def written(root: Path, corpus: str, name: str) -> list[Path]:
-    """The measures `run` wrote of a shard: `<stem>.parquet`, then `<stem>.<n>.parquet`."""
+def written(root: Path, corpus: str, name: str) -> dict[int, Path]:
+    """The measures `run` wrote of a shard, by number: `<stem>.parquet` 0, `<stem>.<n>.parquet` n
+    (whole names: GigaSpeech 2's `1` must not take `10`'s)."""
     stem = Path(name).stem
-    return sorted(path for path in (root / corpus).glob(f"{stem}*.parquet")
-                  if path.name == f"{stem}.parquet" or path.name.removeprefix(f"{stem}.").split(".")[0].isdigit())
+    pattern = re.compile(rf"{re.escape(stem)}(?:\.(\d+))?\.parquet")
+    return {int(match.group(1) or 0): path for path in (root / corpus).glob(f"{stem}*.parquet")
+            if (match := pattern.fullmatch(path.name))}
 
 
 def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> list[tuple[str, bytes, bytes]]:
@@ -100,17 +104,20 @@ def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> 
 
 
 def measure(row: tuple[str, bytes, bytes]
-            ) -> tuple[str, int | None, int, float | None, float, np.ndarray, np.ndarray] | None:
+            ) -> tuple[str, int | None, int | None, float | None, float | None, np.ndarray, np.ndarray]:
     """Worker: a row's bandwidths, each clip's HNR (NaN under a second of speech; None for a
     recording NEVER_TARGET), and the speech of the recording and of the TTS clip, at 16 kHz, to
-    embed. None for a clip the cache builds reject (`decode.Rejected`): no cache holds its row."""
+    embed. A clip the cache builds reject (`decode.Rejected`) gives its row no measure and no
+    speech: written so, it is not tried again, and its target meets `curate`'s clarity gate (no
+    cache holds it)."""
     row_id, real_bytes, tts_bytes = row
     try:
         real, real_rate = decode(real_bytes)
         tts, tts_rate = decode(tts_bytes)
     except Rejected as exc:
-        log(f"{row_id}: {exc}; not measured")
-        return None
+        log(f"{row_id}: {exc}; its measures left null")
+        nothing = np.zeros(0, dtype=np.float32)
+        return row_id, None, None, None, None, nothing, nothing
     real16 = soxr.resample(real, real_rate, RATE).astype(np.float32)
     tts16 = soxr.resample(tts, tts_rate, RATE).astype(np.float32)
     real_speech, tts_speech = voice_scores.speech(real16), voice_scores.speech(tts16)
@@ -149,10 +156,10 @@ def embed(measured: list[tuple], device: str) -> pa.Table:
     return pa.table({
         "id": [m[0] for m in measured],
         "real_bw_hz": pa.array([m[1] for m in measured], pa.int32()),
-        "tts_bw_hz": np.array([m[2] for m in measured], dtype=np.int32),
+        "tts_bw_hz": pa.array([m[2] for m in measured], pa.int32()),
         "speaker_sim": cosine(vectors, index[:, 0], index[:, 1]),
         "real_hnr_db": pa.array([m[3] for m in measured], pa.float32()),
-        "tts_hnr_db": np.array([m[4] for m in measured], dtype=np.float32),
+        "tts_hnr_db": pa.array([m[4] for m in measured], pa.float32()),
         "halves_sim": cosine(vectors, index[:, 2], index[:, 3]),
     }, SCHEMA)
 
@@ -188,10 +195,10 @@ class Stream:
                 queued.append((item, start + CHUNK >= len(rows), self.pool.map(measure, chunk, chunksize=8)))
                 if len(queued) > 2:
                     shard, last, measured = queued.popleft()
-                    yield shard, last, [row for row in measured if row is not None]
+                    yield shard, last, list(measured)
         while queued:
             shard, last, measured = queued.popleft()
-            yield shard, last, [row for row in measured if row is not None]
+            yield shard, last, list(measured)
 
 
 def worker() -> None:
@@ -220,7 +227,7 @@ def main() -> None:
         for corpus in args.corpora:
             names = shards(corpus)
             done = [frozenset(pc.unique(pa.concat_arrays([pq.read_table(path, columns=["id"])["id"].combine_chunks()
-                                                          for path in paths])).to_pylist()) if paths else None
+                                                          for path in paths.values()])).to_pylist()) if paths else None
                     for paths in (written(args.root, corpus, name) for name in names)]
             ids = checks.map(lambda item: shard_ids(corpus, item[0]) if item[1] is not None else [], zip(names, done))
             todo = [(corpus, name, shard_done or frozenset()) for name, shard_done, shard in zip(names, done, ids)
@@ -228,8 +235,9 @@ def main() -> None:
             plan += todo[: args.shards]
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
         f"{args.workers} workers, {len(skip):,} rows a text gate leaves out")
-    # The workers fork before the downloads' threads start and before CUDA does: a fork copies
-    # neither's state half made. A forking pool starts every worker at its first task.
+    # The workers fork before the shards' downloads start and before CUDA does: a fork copies
+    # neither's state half made (planning's id reads leave fsspec's IO thread, which no worker
+    # uses). A forking pool starts every worker at its first task.
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"), initializer=worker) as pool:
         pool.submit(int).result()
         with ThreadPoolExecutor(AHEAD) as readers:
@@ -249,7 +257,7 @@ def run(plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: Proce
         shard = parts.pop((corpus, name))
         table = pa.concat_tables(shard)
         before = written(root, corpus, name)
-        out = root / corpus / f"{Path(name).stem}.{len(before)}.parquet" if before else \
+        out = root / corpus / f"{Path(name).stem}.{max(before) + 1}.parquet" if before else \
             root / corpus / f"{Path(name).stem}.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(table, out.with_suffix(".tmp"))

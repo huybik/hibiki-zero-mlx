@@ -111,6 +111,7 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
 - The audio pass measures the rows the text gates keep (`TEXT_GATES`) that its root lacks: a rerun
   resumes, and after a gate changes it measures the rows newly kept, a shard's into
   `<shard>.<n>.parquet` (planning reads each measured shard's id column: ~7 min for ~500 on the
-  box). A clip the cache builds would reject (`decode.Rejected`) leaves its row unmeasured.
+  box). A clip the cache builds would reject (`decode.Rejected`) gives its row null measures, so
+  it is not tried again and its target fails clarity: no cache holds it.
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (text and lengths, 490 MB),
   `curation.parquet` (54 MB), `measures/<corpus>/<shard>.parquet` and the logs.
