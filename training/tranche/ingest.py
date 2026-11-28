@@ -30,7 +30,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, default=ROOT)
     steps = parser.add_subparsers(dest="step", required=True)
     p = steps.add_parser("segments")
-    p.add_argument("source", choices=["yodas", "yodas_en"])
+    p.add_argument("source", choices=["yodas", "yodas_en", "yodas2"])
     p.add_argument("--shards", type=lambda s: slice(*(int(n) if n else None for n in s.split(":"))),
                    default=slice(None), help="a slice of the source's tars, e.g. 0:23")
     p.add_argument("--workers", type=int, default=None,

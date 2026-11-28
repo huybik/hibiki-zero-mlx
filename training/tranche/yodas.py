@@ -32,9 +32,11 @@ import subprocess
 import tarfile
 import time
 from collections import Counter
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from multiprocessing import get_context
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -266,13 +268,16 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
 
 
 def download(url: str, dst: Path) -> Path:
-    """aria2c over 8 connections, resuming: the 5090 box's Hub link gave one curl stream ~40 MB/s and aria2c a whole
-    8.5 GB tar in under 30 s (2026-11-28), against cutting's ~1.5-3 min a tar."""
+    """aria2c over 8 connections: the 5090 box's Hub link gave one curl stream ~40 MB/s and aria2c a whole 8.5 GB tar
+    in under 30 s (2026-11-28), against cutting's ~1.5-3 min a tar. Never resumed: a partial file of 8 connections has
+    holes, which a resume without aria2c's control file (lost to a hard kill) would take as downloaded."""
     if dst.exists():  # left by a run that stopped before cutting it: only a whole download is renamed to dst
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
-    subprocess.run(["aria2c", "-q", "-x8", "-s8", "-c", "--file-allocation=none", "--max-tries=20", "--retry-wait=5",
+    for stale in (part, part.with_name(part.name + ".aria2")):
+        stale.unlink(missing_ok=True)
+    subprocess.run(["aria2c", "-q", "-x8", "-s8", "--file-allocation=none", "--max-tries=20", "--retry-wait=5",
                     "-d", str(part.parent), "-o", part.name, url], check=True)
     part.replace(dst)
     return dst
@@ -283,12 +288,46 @@ def hear_rows(rows: list[dict], hearer, pool: ThreadPoolExecutor) -> list[Future
     return [pool.submit(hearer.hear, row.pop("wav")) for row in rows]
 
 
-def tar_shard(source: str, tar: Path, cutters: ProcessPoolExecutor, workers: int, hearer, asr_pool: ThreadPoolExecutor,
-              finisher: ThreadPoolExecutor, root: Path, row_s: tuple[float, float]) -> Future[str]:
-    """Cut one downloaded tar and send its rows to the ASR. Returns once it is cut, with the future
-    (in `finisher`) that gates the heard rows, writes the tar's segments and asr parquets and
-    gives its stats line: the next tar is cut while the ASR hears this one's last rows."""
-    name = tar.stem
+def tar_videos(source: str, tar: Path, row_s: tuple[float, float]) -> Iterator[tuple]:
+    """The cutting jobs of a downloaded YODAS3 tar: (video_rows, its arguments) per video, in the tar's order."""
+    with tarfile.open(tar, "r|") as members:
+        meta, index = None, 0
+        for member in members:
+            data = members.extractfile(member).read()
+            if member.name.endswith(".json"):
+                meta = json.loads(data)
+                continue
+            if meta is None or Path(member.name).stem != meta["id"]:
+                raise ValueError(f"{tar.name}: {member.name} has no metadata before it")
+            yield video_rows, source, tar.stem, index, meta, data, row_s
+            meta, index = None, index + 1
+
+
+class Corpus(NamedTuple):
+    """How a source's corpus is read: a shard file's name, its fetch, a fetched shard's cutting jobs and the CER of a
+    row's transcript against its caption."""
+    name: Callable[[str], str]
+    fetch: Callable[[Callable[[str], str], str, Path], Path]
+    jobs: Callable[[str, Path, tuple[float, float]], Iterator[tuple]]
+    cer: Callable[[str, str, str], float]
+
+
+def corpus(source: str) -> Corpus:
+    """YODAS3's tars, whose word-timed captions are a row's own words; or YODAS2's shards, whose cue-timed captions
+    reach past a row (yodas2.py)."""
+    from training.tranche import asr, yodas2
+
+    if source == "yodas2":
+        return Corpus(yodas2.shard_name, yodas2.fetch, yodas2.shard_videos, asr.cer_within)
+    return Corpus(lambda f: Path(f).stem, lambda url_of, f, scratch: download(url_of(f), scratch / Path(f).name),
+                  tar_videos, asr.cer)
+
+
+def tar_shard(source: str, name: str, jobs: Iterator[tuple], cutters: ProcessPoolExecutor, workers: int, hearer,
+              asr_pool: ThreadPoolExecutor, finisher: ThreadPoolExecutor, root: Path) -> Future[str]:
+    """Cut one fetched shard (its cutting jobs, `Corpus.jobs`) and send its rows to the ASR. Returns once it is cut,
+    with the future (in `finisher`) that gates the heard rows, writes the shard's segments and asr parquets and gives
+    its stats line: the next shard is cut while the ASR hears this one's last rows."""
     began = time.monotonic()
     videos, why = 0, Counter()
     pending: set[Future] = set()
@@ -300,21 +339,13 @@ def tar_shard(source: str, tar: Path, cutters: ProcessPoolExecutor, workers: int
             why[reason or "rows"] += 1
             heard.extend(zip(rows, hear_rows(rows, hearer, asr_pool), strict=True))
 
-    with tarfile.open(tar, "r|") as members:
-        meta = None
-        for member in members:
-            data = members.extractfile(member).read()
-            if member.name.endswith(".json"):
-                meta = json.loads(data)
-                continue
-            if meta is None or Path(member.name).stem != meta["id"]:
-                raise ValueError(f"{tar.name}: {member.name} has no metadata before it")
-            pending.add(cutters.submit(video_rows, source, name, videos, meta, data, row_s))
-            videos, meta = videos + 1, None
-            # Whichever video is done first: an hours-long one ahead would idle the other cutters.
-            while len(pending) >= IN_FLIGHT * workers:
-                finished, pending = wait(pending, return_when=FIRST_COMPLETED)
-                settle(finished)
+    for job in jobs:
+        pending.add(cutters.submit(*job))
+        videos += 1
+        # Whichever video is done first: an hours-long one ahead would idle the other cutters.
+        while len(pending) >= IN_FLIGHT * workers:
+            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+            settle(finished)
     settle(wait(pending).done)
     cut_s = time.monotonic() - began
     return finisher.submit(finish_tar, source, name, root, heard, videos, why, began, cut_s)
@@ -325,18 +356,18 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    from training.tranche import asr
     from training.tranche.filters import GATES
     from training.tranche.repo import SCHEMA, SOURCES
 
     src = SOURCES[source]
+    score = corpus(source).cer
     heard_col = f"asr_{src.lang}"
     kept, asr_rows, reasons, cers = [], [], Counter(), []
     for row, future in heard:
         language, text = future.result()
         words = row.pop("caption")
         quality = {"bandwidth_hz": row.pop("bandwidth_hz"), "spread_db": row.pop("spread_db")}
-        cer = asr.cer(words, text, src.lang)
+        cer = score(words, text, src.lang)
         cers.append(cer)
         gate = {"language": language, "cer": cer, heard_col: text, "text": words}
         if reason := GATES[src.lang](gate, src.max_cer):
@@ -384,17 +415,19 @@ def segments(args: argparse.Namespace) -> None:
 
     source = args.source
     src = SOURCES[source]
+    reader = corpus(source)
     hub = set(HfApi(token=an_token()).list_repo_files(REPO, repo_type="dataset"))
     heard = f"asr_{src.lang}"
     parts = (heard, "segments")
     has = lambda part, stem: (f"{source}/{part}/{stem}.parquet" in hub  # noqa: E731
                               or (args.root / source / part / f"{stem}.parquet").exists())
     files = shard_files(source)
-    picked = [files[i] for i in range(len(files))[args.shards]]
-    if half := [Path(f).stem for f in picked if has("segments", Path(f).stem) and not has(heard, Path(f).stem)]:
+    picked = [reader.name(files[i]) for i in range(len(files))[args.shards]]
+    file_of = {reader.name(f): f for f in files}
+    if half := [stem for stem in picked if has("segments", stem) and not has(heard, stem)]:
         raise SystemExit(f"{source}: tars {half} have segments but no {heard}, here or on the Hub; "
                          "delete their segments (and anything made from them) to cut them again")
-    todo = [f for f in picked if not has("segments", Path(f).stem)]
+    todo = [stem for stem in picked if not has("segments", stem)]
     log(f"{source}: {len(todo)} of {len(picked)} picked tars to cut, of {len(files)}")
     if args.push:
         for part in parts:
@@ -419,13 +452,15 @@ def segments(args: argparse.Namespace) -> None:
             pushes.push(source)
 
     try:
-        nxt = fetch.submit(download, url(todo[0]), scratch / Path(todo[0]).name) if todo else None
+        nxt = fetch.submit(reader.fetch, url, file_of[todo[0]], scratch) if todo else None
         last = None  # the tar before, heard and written while this one is cut
-        for k, f in enumerate(todo):
-            tar = nxt.result()
-            nxt = fetch.submit(download, url(todo[k + 1]), scratch / Path(todo[k + 1]).name) if k + 1 < len(todo) else None
-            cut = tar_shard(source, tar, cutters, workers, hearer, asr_pool, finisher, args.root, ROW_S)
-            tar.unlink()
+        for k, name in enumerate(todo):
+            shard = nxt.result()
+            nxt = fetch.submit(reader.fetch, url, file_of[todo[k + 1]], scratch) if k + 1 < len(todo) else None
+            cut = tar_shard(source, name, reader.jobs(source, shard, ROW_S), cutters, workers, hearer, asr_pool,
+                            finisher, args.root)
+            for got in scratch.glob(f"{name}.*"):  # the shard and anything fetched beside it
+                got.unlink()
             if last:
                 written(last)
             last = cut

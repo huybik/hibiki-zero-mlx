@@ -129,9 +129,9 @@ def gate(row: dict[str, Any], real: str, max_cer: float, grams) -> str | None:
     return None
 
 
-def eval_grams_both():
-    """The evaluation sentences' runs a row's transcript must not hold, by its language."""
-    return {lang: eval_grams(lang=lang) for lang in ("vi", "en")}
+def eval_grams_of(sources: list[str]):
+    """The evaluation sentences' runs a row's transcript must not hold, for each language the sources speak."""
+    return {lang: eval_grams(lang=lang) for lang in {SOURCES[s].lang for s in sources}}
 
 
 def fetch_shard_parts(root: Path, key: tuple[str, str]) -> dict[str, Path]:
@@ -320,7 +320,7 @@ def _make_prefetched_reader(
 def build_shards(args: argparse.Namespace, todo: list[tuple[str, str]], pushes: Pushes) -> tuple[float, float]:
     """Builds `todo`, handing each source's folder to `pushes` as due; returns the hours of Mimi
     audio built and the build's wall time."""
-    grams = eval_grams_both()
+    grams = eval_grams_of(args.sources)
     builder = Builder(
         args.device,
         Settings(args.max_frames, direction=args.direction),
@@ -343,7 +343,7 @@ def build_shards(args: argparse.Namespace, todo: list[tuple[str, str]], pushes: 
             for k, shard in enumerate(builder.run(todo, read, workers)):
                 source, name = shard.key
                 payload = builder.payload(shard, {"file": shard.file, "rows": shard.size},
-                                          max_cer=args.max_cer or SOURCES[source].max_cer)
+                                          max_cer=SOURCES[source].max_cer if args.max_cer is None else args.max_cer)
                 if written is not None:
                     written.result()
                 key = cache_key(args.direction, source)
@@ -368,7 +368,7 @@ def build_shards_dual(args: argparse.Namespace, todo: list[tuple[str, str]], pus
     """Single-pass dual-direction CUDA build (`vi-en` and `en-vi` simultaneously)."""
     if args.device != "cuda":
         raise ValueError("--direction both is supported on --device cuda only")
-    grams = eval_grams_both()
+    grams = eval_grams_of(args.sources)
     builder = DualBuilder(
         Settings(args.max_frames, direction="vi-en"),
         Settings(args.max_frames, direction="en-vi"),
@@ -398,7 +398,7 @@ def build_shards_dual(args: argparse.Namespace, todo: list[tuple[str, str]], pus
                     dst = cache_dir(args.root, key) / shard_file(name)
                     if not dst.exists():
                         pl = builder.payload(d, sh, {"file": sh.file, "rows": sh.size},
-                                             max_cer=args.max_cer or SOURCES[source].max_cer)
+                                             max_cer=SOURCES[source].max_cer if args.max_cer is None else args.max_cer)
                         written.append(writes.submit(write, pl, dst))
                 hours += mimi_hours(sh_ve.samples) + mimi_hours(sh_ev.samples)
                 now = time.monotonic()

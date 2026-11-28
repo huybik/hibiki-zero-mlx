@@ -21,7 +21,7 @@ in `vi-en`). A row failing every try keeps its translation null, and a rerun tri
 From the repo root, in `/workspace/envs/mt` (`box/envs.sh mt`):
 
   python -m training.tranche.translate yodas --shards 23:
-  python -m training.tranche.translate giga --direction en-vi --shards 0:1
+  python -m training.tranche.translate yodas_en --direction en-vi --shards 0:1
 """
 from __future__ import annotations
 
@@ -686,6 +686,9 @@ def main() -> None:
     parser.add_argument("--no-async-scheduling", action="store_true",
                         help="disable vLLM V1 async CPU-GPU scheduling overlap")
     args = parser.parse_args()
+    if (spoken := SOURCES[args.source].lang) != args.direction.split("-")[0]:
+        raise SystemExit(f"{args.source} speaks {spoken}: translate it with --direction {spoken}-"
+                         f"{'vi' if spoken == 'en' else 'en'}")
 
     from huggingface_hub import HfApi, HfFileSystem
 

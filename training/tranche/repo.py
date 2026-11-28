@@ -78,6 +78,10 @@ SOURCES = {
     # vi-en ones), cut and heard as the Vietnamese tars are.
     "yodas_en": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/en/audio/\d+\.tar",
                        lang="en"),
+    # YODAS2's Vietnamese (1,437 shards of ~10 h of whole videos; vi000 uploaders' captions, then vi100 and vi101
+    # YouTube's ASR, in `--shards` order: 0-464, 465-964, 965-1436), cut at the pauses of its audio (yodas2.py).
+    "yodas2": Source("espnet/yodas2", "631fc446cb1a41ee93a1d390a167c6e08c2597a3", r"data/vi\d{3}/audio/\d+\.tar\.gz",
+                     max_cer=0.25),
 }
 SCHEMA = pa.schema([
     ("id", pa.string()), ("source", pa.string()), ("doc", pa.string()), ("seq", pa.int64()),

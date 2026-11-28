@@ -81,3 +81,23 @@ def cer(text: str, asr: str, lang: str = "vi") -> float:
 
     ref, hyp = " ".join(spoken(text, lang)), " ".join(spoken(asr, lang))
     return jiwer.cer(ref, hyp) if ref else float(bool(hyp))
+
+
+def cer_within(text: str, asr: str, lang: str = "vi") -> float:
+    """A transcript's character errors against the stretch of its text it matches best (starting and ending anywhere
+    in it, what lies outside free), over the transcript's length, both as `filters.spoken` writes them: a caption
+    reaching past its clip (YODAS2's, timed by cue) is not charged for the words beyond. 1 for no transcript."""
+    from training.tranche.filters import spoken
+
+    ref, hyp = " ".join(spoken(text, lang)), " ".join(spoken(asr, lang))
+    if not hyp:
+        return 1.0
+    r = np.frombuffer(ref.encode("utf-32-le"), dtype=np.uint32)
+    j = np.arange(len(r) + 1)
+    d = np.zeros(len(r) + 1)  # the distance of the transcript so far to the text ending at each place
+    for i, c in enumerate(np.frombuffer(hyp.encode("utf-32-le"), dtype=np.uint32), 1):
+        t = np.empty_like(d)
+        t[0] = i
+        t[1:] = np.minimum(d[1:] + 1, d[:-1] + (r != c))  # an extra transcript letter, or one matched or substituted
+        d = j + np.minimum.accumulate(t - j)  # then letters of the text skipped, one each
+    return float(d.min()) / len(hyp)
