@@ -25,21 +25,23 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Gates](#gate
 ## Gates
 
 `curate.py gate` gives each row, per direction, the first gate that leaves it out, in this order
-(each on the rows the gates before it kept; "earlier" is id order):
+(each on the rows the gates before it kept; "earlier" is id order). The duplicate key keeps letters
+of every script: Arrow's `\w` is ASCII's, and had read "mẹ ơi" and "mè ơi" as one sentence.
 
 | Gate | Leaves out | Why |
 |---|---|---|
+| no clip | a GigaSpeech 2 row whose English was never voiced (168,773 rows, 256 h) | in no cache |
 | markup | a Libriheavy row whose English holds `[193]` page numbers, `_italic_` marks or asterisks | read aloud as nothing, written as text |
 | transcript | a GigaSpeech 2 row whose ASR CER against its transcript is over 0.10 | 0.10-0.15 held a wrong number in 5 of 20 ([tranche-cache](tranche-cache.md#gates)) |
 | long | a row whose longer clip is over 17 s | the plan's 15-17 s ceiling, at its top |
-| overlap | a Libriheavy row sharing a 6-word run with an earlier row of its recording | segments of one recording overlap ([en-speech-corpus](en-speech-corpus.md#quality-filters)) |
-| duplicate | a transcript its speaker already said (GigaSpeech 2, which has no speaker: any row) | repeats and re-uploads; one Common Voice prompt read by many speakers stays |
+| overlap | a Libriheavy row sharing a 6-word run with an earlier kept row of its recording | segments of one recording overlap ([en-speech-corpus](en-speech-corpus.md#quality-filters)) |
 | two speakers | a viVoice or GigaSpeech 2 row whose recording's halves score under 0.40 | the TTS clones one voice for both ([Audio](#audio)) |
 | voice | a row whose clone scores under 0.25 against its recording | a stranger's voice ([Audio](#audio)) |
 | noisy target | en-vi: GigaSpeech 2 | YouTube and podcasts as recorded |
 | narrow band | en-vi: PhoAudiobook | 16 kHz files: nothing above ~7.7 kHz |
 | target band | the target clip under 10.5 kHz | Mimi codes to 12 kHz; a dull target teaches dull speech |
-| target clarity | the target clip's HNR under 2.0 dB | noise, roughness, buzz ([Audio](#audio)) |
+| target clarity | the target clip's HNR under 2.0 dB, or under a second of speech in it | noise, roughness, buzz ([Audio](#audio)); a click over silence |
+| duplicate | a transcript its speaker already said in an earlier row every gate above keeps (GigaSpeech 2, which has no speaker: any row) | repeats and re-uploads; the copy kept is a trainable one; one Common Voice prompt read by many speakers stays |
 | speaker | a reader's or channel's rows past its first 15 h, of those every gate above keeps | one voice should not dominate |
 
 The target is the English recording or the tranche's VoxCPM2 English into English, the tranche's
@@ -47,7 +49,7 @@ Vietnamese recording or the EN-VI dataset's VieNeu Vietnamese into Vietnamese.
 
 ## Audio
 
-`curate_audio.py` measures every row the text gates keep (7.2M of 8.78M), each clip decoded as
+`curate_audio.py` measures every row the text gates keep (7.7M of 8.78M), each clip decoded as
 the cache build decodes it (`audio/decode.py`, Opus throughout):
 
 - Bandwidth (`audio/bandwidth.py`, `bandwidth_hz`): HiFiTTS-2's estimate (highest frequency within
@@ -106,5 +108,9 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
   shard, where `HfFileSystem` read ~18 MB and fsspec's planner fetched the whole file).
 - `gate` without `--measures` applies the text gates and the corpus rules only; a row the audio
   pass has not measured meets no audio gate, and the report's last line counts those hours.
+- The audio pass measures the rows the text gates keep (`TEXT_GATES`) that its root lacks: a rerun
+  resumes, and after a gate changes it measures the rows newly kept, a shard's into
+  `<shard>.<n>.parquet` (planning reads each measured shard's id column: ~7 min for ~500 on the
+  box). A clip the cache builds would reject (`decode.Rejected`) leaves its row unmeasured.
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (text and lengths, 490 MB),
   `curation.parquet` (54 MB), `measures/<corpus>/<shard>.parquet` and the logs.
