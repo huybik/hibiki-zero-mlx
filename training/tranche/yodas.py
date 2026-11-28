@@ -8,7 +8,8 @@ each) is downloaded while the one before it is cut. A video's captions are YouTu
 and often wrong, but timed word by word. So they only place the rows: runs of words no more than
 RUN_GAP_S apart and with no tag ("[âm nhạc]", "[Music]") between them, the longest first up to the source's CAP_S a
 video (a longer run cut at a pause), are decoded alone and cut into rows of ROW_S at the quietest point of the widest
-pause between two words; a run too short for one, a turn of SHORT_S or more, is a row whole. Every row is heard by
+pause between two words, a SHORT_SHARE of the cuts to SHORT_S-ROW_S[0] instead; a run too short for one, a turn of
+SHORT_S or more, is a row whole. Every row is heard by
 the ASR server (`asr.Client`, its language detected), whose transcript becomes the row's `text`; its CER against the
 caption (`asr.cer`, in the source's language) is the row's check. Written per tar, both pushed as they come:
   <root>/<source>/segments/<tar>.parquet   the segments' schema (repo.SCHEMA); doc the video, speaker none
@@ -25,6 +26,7 @@ import argparse
 import io
 import json
 import math
+import random
 import re
 import subprocess
 import tarfile
@@ -44,6 +46,9 @@ RATE = 24_000  # Mimi's rate: the rows are stored at it
 # (data_50k_quality_plan, 3).
 ROW_S = (5.0, 16.0)
 SHORT_S = 2.0  # a run shorter than a row, a turn on its own between pauses or tags, is kept whole from this long (plan, 2)
+# Whole short runs are ~1% of a tar's hours (YODAS3 en 0000: 0.42 of 40.4 h), so this share of the cuts in a longer run
+# ends a row of SHORT_S to ROW_S[0] at its widest pause, ~30% of rows for the plan's 10-15% of hours of short rows.
+SHORT_SHARE = 0.3
 # A video's rows at most: many voices and topics rather than a few long videos. Vietnamese is scarce (YODAS3's tars
 # 0023-0079 hold ~2,860 h of caption runs under 20 min a video, ~4,400 h under 60), English plentiful.
 CAP_S = {"yodas": 3600.0, "yodas_en": 1200.0}
@@ -119,29 +124,38 @@ def quietest(pcm: np.ndarray, off: float, a: float, b: float) -> float:
 
 
 def cut_run(pcm: np.ndarray, off: float, run: list[tuple[float, str]], lo: float, hi: float,
-            row_s: tuple[float, float]) -> list[tuple[float, float, str]]:
+            row_s: tuple[float, float], rng: random.Random) -> list[tuple[float, float, str]]:
     """One run's rows (start, end, caption words) within [lo, hi], from its audio pcm (from `off`
-    seconds): each ends at the widest pause that leaves it row_s long, preferring cuts that strand
+    seconds): each ends at the widest pause that leaves it row_s long (a SHORT_SHARE of them, drawn
+    from rng, SHORT_S to row_s[0] long where such a pause is in reach), preferring cuts that strand
     no tail shorter than a row."""
     start = max(0.0, off, quietest(pcm, off, max(lo, run[0][0] - LEAD_S[0]), run[0][0] - LEAD_S[1]))
     end = quietest(pcm, off, run[-1][0] + TAIL_S[0], min(hi, run[-1][0] + TAIL_S[1]))
     t = [w[0] for w in run]
+
+    def widest(s: float, i0: int, a: float, b: float) -> int | None:
+        """The word a row from s, a to b seconds long, ends before: the widest pause in reach."""
+        best, best_score = None, -1.0
+        for j in range(i0 + 1, len(run)):  # a cut before word j falls in [t[j - 1] + WORD_S, t[j]]
+            if t[j - 1] + WORD_S - s > b:
+                break
+            pause = t[j] - t[j - 1]
+            if pause < MIN_PAUSE_S or t[j - 1] + WORD_S - s < a or t[j] - s > b:
+                continue
+            score = pause - (1.0 if 0 < end - t[j] < row_s[0] else 0.0)
+            if score > best_score:
+                best, best_score = j, score
+        return best
+
     rows, s, i0 = [], start, 0
     while True:
         if end - s <= row_s[1]:
             if end - s >= row_s[0]:
                 rows.append((s, end, " ".join(w for _, w in run[i0:])))
             return rows
-        best, best_score = None, -1.0
-        for j in range(i0 + 1, len(run)):  # a cut before word j falls in [t[j - 1] + WORD_S, t[j]]
-            if t[j - 1] + WORD_S - s > row_s[1]:
-                break
-            pause = t[j] - t[j - 1]
-            if pause < MIN_PAUSE_S or t[j - 1] + WORD_S - s < row_s[0] or t[j] - s > row_s[1]:
-                continue
-            score = pause - (1.0 if 0 < end - t[j] < row_s[0] else 0.0)
-            if score > best_score:
-                best, best_score = j, score
+        best = widest(s, i0, SHORT_S, row_s[0]) if row_s[0] > SHORT_S and rng.random() < SHORT_SHARE else None
+        if best is None:
+            best = widest(s, i0, *row_s)
         if best is None:  # no pause in reach: skip to the next one and start a row there
             nxt = next((j for j in range(i0 + 1, len(run)) if t[j] - s > row_s[1] and t[j] - t[j - 1] >= MIN_PAUSE_S), None)
             if nxt is None:
@@ -216,6 +230,7 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
         chosen[k] = run, bound
         total += run[-1][0] - run[0][0]
     cuts = []  # in time order: the runs' and each run's rows
+    rng = random.Random(meta["id"])  # the short cuts' draws, the same on a rerun
     with av.open(io.BytesIO(webm)) as container:
         stream = container.streams.audio[0]
         stream.codec_context.thread_count = 1  # ffmpeg's default is a thread per host CPU
@@ -229,7 +244,7 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
             pcm, off = decode(container, stream, max(lo, run[0][0] - LEAD_S[0]), min(hi, run[-1][0] + TAIL_S[1]))
             hi = min(hi, off + len(pcm) / RATE)  # a video shorter than its captions
             lengths = row_s if span(run) >= row_s[0] else (SHORT_S, row_s[1])  # a short run: one row, whole
-            cuts += [(a, b, text, pcm, off) for a, b, text in cut_run(pcm, off, run, lo, hi, lengths)]
+            cuts += [(a, b, text, pcm, off) for a, b, text in cut_run(pcm, off, run, lo, hi, lengths, rng)]
     rows, kept = [], 0.0
     bandwidth = meta.get("estimated_bandwidth_hz")
     for a, b, text, pcm, off in cuts:
@@ -250,21 +265,16 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
 
 
 def download(url: str, dst: Path) -> Path:
-    """curl that drops a connection crawling under 1 MB/s for 30 s and resumes on a new one: some of
-    the box's Hub connections crawl at ~50 KB/s and never time out (real-vi-tranche.md)."""
+    """aria2c over 8 connections, resuming: the 5090 box's Hub link gave one curl stream ~40 MB/s and aria2c a whole
+    8.5 GB tar in under 30 s (2026-11-28), against cutting's ~1.5-3 min a tar."""
     if dst.exists():  # left by a run that stopped before cutting it: only a whole download is renamed to dst
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
-    for attempt in range(20):
-        done = subprocess.run(["curl", "-sSfL", "--speed-limit", "1000000", "--speed-time", "30", "-C", "-",
-                               "-o", str(part), url]).returncode == 0
-        if done:
-            part.replace(dst)
-            return dst
-        log(f"{dst.name}: download attempt {attempt + 1} failed; again")
-        time.sleep(5)
-    raise RuntimeError(f"{url}: 20 download attempts failed")
+    subprocess.run(["aria2c", "-q", "-x8", "-s8", "-c", "--file-allocation=none", "--max-tries=20", "--retry-wait=5",
+                    "-d", str(part.parent), "-o", part.name, url], check=True)
+    part.replace(dst)
+    return dst
 
 
 def hear_rows(rows: list[dict], hearer, pool: ThreadPoolExecutor) -> list[Future]:
