@@ -148,11 +148,13 @@ class Stream:
 
     def __iter__(self) -> Iterator[tuple[tuple[str, str], bool, list[tuple]]]:
         """(the shard, whether this is its last chunk, the chunk's measured rows)."""
-        reads = [self.readers.submit(read_shard, *item, self.skip) for item in self.plan[:AHEAD]]
+        # A download leaves the queue as its rows are taken, so each shard's audio (~240 MB an
+        # English shard) is freed once its chunks are measured.
+        reads = deque(self.readers.submit(read_shard, *item, self.skip) for item in self.plan[:AHEAD])
         queued: deque = deque()
         for number, item in enumerate(self.plan):
             began = time.time()
-            rows = reads[number].result()
+            rows = reads.popleft().result()
             self.hub_s += time.time() - began
             if number + AHEAD < len(self.plan):
                 reads.append(self.readers.submit(read_shard, *self.plan[number + AHEAD], self.skip))
