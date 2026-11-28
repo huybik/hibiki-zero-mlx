@@ -1,5 +1,5 @@
 """The curation: the rows of the current training data that each direction leaves out, by the gates
-of the 50k data-quality plan that need no audio, and the measures they read
+of the 50k data-quality plan on their text, lengths and audio measures
 ([curation](../../docs/agent-memory/curation.md)).
 
     python -m training.finetune.curate read [--dir data/curation]
@@ -14,17 +14,28 @@ and per direction (`vi_en`, `en_vi`) the first gate that leaves it out, null whe
 prints the hours each gate takes. A run leaves those rows out with `--curation`
 (`rows.load_rows`). The gates, each on the rows the gates before it kept:
 
-    markup      a Libriheavy row whose English holds a book's markup: [193] page numbers,
-                _italic_ marks, asterisks
-    transcript  a GigaSpeech 2 row whose transcript the ASR contradicts (CER over 0.10)
-    long        a row whose longer clip runs over 17 s
-    overlap     a Libriheavy row sharing a 6-word run with an earlier row of its recording
-    duplicate   a transcript its speaker (GigaSpeech 2: any recording) already said in an earlier
-                row: a repeat or re-upload; one sentence read by many Common Voice speakers stays
-    speaker     a reader's or channel's rows past its first 15 h
-    and in en-vi only, where the Vietnamese clip is the target:
+    no clip         a GigaSpeech 2 row whose English was never voiced: in no cache
+    markup          a Libriheavy row whose English holds a book's markup: [193] page numbers,
+                    _italic_ marks, asterisks
+    transcript      a GigaSpeech 2 row whose transcript the ASR contradicts (CER over 0.10)
+    long            a row whose longer clip runs over 17 s
+    overlap         a Libriheavy row sharing a 6-word run with an earlier row of its recording
+                    that no gate before left out
+    two speakers    a viVoice or GigaSpeech 2 recording whose halves sound like two people
+    voice           a TTS clip that sounds no more like its speaker than a stranger does
+    in en-vi only, where the Vietnamese clip is the target:
     noisy target    GigaSpeech 2 (YouTube and podcasts as recorded)
     narrow band     PhoAudiobook (16 kHz: nothing above 8 kHz of Mimi's 12)
+    then per direction, on the target clip:
+    target band     under MIN_TARGET_BW_HZ
+    target clarity  HNR under MIN_TARGET_HNR_DB, or under a second of speech
+    duplicate       a transcript its speaker (GigaSpeech 2: any recording) already said in an
+                    earlier row every gate above kept: a repeat or re-upload; one sentence read
+                    by many Common Voice speakers stays
+    speaker         a reader's or channel's rows past its first 15 h
+
+The audio gates read the measures of the audio pass (`curate_audio.py`, `gate --measures`), which
+measures the rows the gates before them keep (TEXT_GATES).
 """
 from __future__ import annotations
 
@@ -68,11 +79,12 @@ MIN_TARGET_BW_HZ = 10_500
 # Libriheavy's recordings, clean read speech, scored 2.1 dB at the 1st percentile; Common Voice's
 # 8% under 2.0 (the models' own speech scores 4-7).
 MIN_TARGET_HNR_DB = 2.0
-# The gates read from a row's text and lengths, which come before any gate on its audio: the audio
-# pass (curate_audio.py) measures only the rows they keep. The speaker cap comes last, so a reader's
-# 15 h fill from the rows every quality gate keeps.
-TEXT_GATES = ["markup", "transcript", "long", "overlap", "duplicate"]
-GATES = [*TEXT_GATES, "two speakers", "voice", *NOT_TARGETS.values(), "target band", "target clarity", "speaker"]
+# The gates on a row alone come before any gate on its audio: the audio pass (curate_audio.py)
+# measures only the rows they keep. The duplicate gate and the speaker cap come last, so the copy
+# kept and a reader's 15 h are rows every quality gate keeps.
+TEXT_GATES = ["no clip", "markup", "transcript", "long", "overlap"]
+GATES = [*TEXT_GATES, "two speakers", "voice", *NOT_TARGETS.values(), "target band", "target clarity", "duplicate",
+         "speaker"]
 READERS = 16  # files read at once: ~2 a second on the Mac, as at 8 or 48
 SCHEMA = pa.schema([("id", pa.string()), ("corpus", pa.string()), ("speaker", pa.string()), ("text", pa.string()),
                     ("en_s", pa.float64()), ("vi_s", pa.float64()), ("cer", pa.float64())])
@@ -151,12 +163,14 @@ def tranche(pool: ThreadPoolExecutor) -> pa.Table:
 
 
 def shared_runs(text: str, seen: set[str]) -> bool:
-    """Whether `text` shares an OVERLAP_WORDS-word run with `seen`, which then takes its runs."""
+    """Whether `text` shares an OVERLAP_WORDS-word run with `seen`, which takes its runs if not: a
+    row left out passes on none, so a chain A-B-C keeps C when B overlapped A."""
     words = re.findall(r"[a-z']+", text.lower())
     runs = {" ".join(words[i : i + OVERLAP_WORDS]) for i in range(len(words) - OVERLAP_WORDS + 1)}
-    hit = not runs.isdisjoint(seen)
-    seen |= runs
-    return hit
+    if runs.isdisjoint(seen):
+        seen |= runs
+        return False
+    return True
 
 
 def audio_measures(directory: Path, ids: pa.Array) -> dict[str, np.ndarray]:
@@ -188,8 +202,10 @@ def curate(table: pa.Table, measures: Path | None) -> tuple[pa.Table, np.ndarray
         gate[rows & (gate == 0)] = GATES.index(name) + 1
 
     libri = corpus == "libriheavy"
+    drop("no clip", np.isnan(en_s) | np.isnan(vi_s))
     drop("markup", libri & np.array([MARKUP.search(t) is not None for t in text]))
-    drop("transcript", (corpus == "giga") & (cer > MAX_GIGA_CER))
+    # float32: 0.1 is stored as 0.10000000149 (filters.vi_gate rounds alike)
+    drop("transcript", (corpus == "giga") & (np.round(cer, 6) > MAX_GIGA_CER))
     drop("long", np.maximum(en_s, vi_s) > MAX_SECONDS)
 
     overlap = np.zeros(len(ids), dtype=bool)
@@ -201,15 +217,9 @@ def curate(table: pa.Table, measures: Path | None) -> tuple[pa.Table, np.ndarray
         overlap[row] = shared_runs(text[row], seen)
     drop("overlap", overlap)
 
-    normal = pc.utf8_trim_whitespace(pc.replace_substring_regex(
-        pc.replace_substring_regex(pc.utf8_lower(table["text"]), r"[^\w\s]", ""), r"\s+", " ")).to_pylist()
-    first: set[tuple[str | None, str]] = set()
-    duplicate = np.zeros(len(ids), dtype=bool)
-    for row in np.nonzero(gate == 0)[0]:
-        key = (speaker[row], normal[row])
-        duplicate[row] = key in first
-        first.add(key)
-    drop("duplicate", duplicate)
+    # Letters of any script: Arrow's \w is ASCII's, which read "mẹ ơi" and "mè ơi" as one "m i".
+    normal = pc.utf8_trim_whitespace(pc.replace_substring_regex(pc.replace_substring_regex(
+        pc.utf8_lower(table["text"]), r"[^\p{L}\p{M}\p{N}\s]", ""), r"\s+", " ")).to_pylist()
 
     nan = np.full(len(ids), np.nan)
     audio = audio_measures(measures, table["id"]) if measures is not None else {
@@ -230,8 +240,17 @@ def curate(table: pa.Table, measures: Path | None) -> tuple[pa.Table, np.ndarray
         with np.errstate(invalid="ignore"):
             drop("target band", np.where(real_target, audio["real_bw_hz"], audio["tts_bw_hz"]) < MIN_TARGET_BW_HZ,
                  kept)
-            drop("target clarity",
-                 np.where(real_target, audio["real_hnr_db"], audio["tts_hnr_db"]) < MIN_TARGET_HNR_DB, kept)
+            # A measured target under a second of speech (NaN) is no clearer: a click over silence.
+            hnr = np.where(real_target, audio["real_hnr_db"], audio["tts_hnr_db"])
+            drop("target clarity", audio["measured"] & ~(hnr >= MIN_TARGET_HNR_DB), kept)
+        # The first copy every gate above keeps stays, so a repeat stands in for a copy they left out.
+        first: set[tuple[str | None, str]] = set()
+        duplicate = np.zeros(len(ids), dtype=bool)
+        for row in np.nonzero(kept == 0)[0]:
+            key = (speaker[row], normal[row])
+            duplicate[row] = key in first
+            first.add(key)
+        drop("duplicate", duplicate, kept)
         hours: dict[str, float] = defaultdict(float)
         capped = np.zeros(len(ids), dtype=bool)
         for row in np.nonzero(kept == 0)[0]:
