@@ -86,8 +86,8 @@ What each stage changed for the plan (its section in brackets):
 
 - Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)). Shared with the
   cleanup session's audio pass (2026-11-29, user): it runs `nice -n 19` in tmux `curate` under `/workspace/curate`,
-  but its workers still take ~40% of the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese
-  tar beside it against ~6 alone; its GPU part ends ~18:00 UTC+7, 2026-11-29); the ASR server runs at 0.6 of the
+  but its workers still spend the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese tar
+  beside its 17, ~7 beside 8, ~6 alone; it ends around early 2026-11-30 UTC+7); the ASR server runs at 0.6 of the
   GPU without MPS so its WeSpeaker pass fits beside it and a crash of one process cannot take down the other (the
   MPS fault in tranche-box).
 - Ingest from `/workspace/wt-gen40k` (this branch, detached) into `/workspace/tranche/repo`, log
