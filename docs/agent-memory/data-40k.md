@@ -26,12 +26,15 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   - Emilia-YODAS EN (`amphion/Emilia-Dataset`, ~1,362 tars, already cut, diarized and DNSMOS-filtered) is gated:
     neither huybik nor anquachdev has access (2026-11-28); the user would accept its terms on the Hub.
 - **Vietnamese: YODAS3's tars 0023–0079**, at 60 min a video: 4,401 h of caption runs (2,859 under 20 min, 6,290
-  uncapped), kept at CER ≤ 0.25 against the caption (`Source.max_cer`): ~82 h a tar, ~4.7k h. Then **YODAS2's**
+  uncapped), kept at CER ≤ 0.25 against the caption (`Source.max_cer`): 3,568 h kept (1,506,965 rows, 401 h
+  under 5 s), not the ~4.7k projected from 0023–0024: 77 h a tar over 0023–0042, 52 over 0055–0075 (more music,
+  more over the CER), and the last tars nearly captionless (0076 a third of a tar; 0077 and 0078, 1,199 videos,
+  no caption words; 0079 one captioned video of 21), so nothing to check a transcript against. Then **YODAS2's**
   `vi` (`yodas2`, [below](#yodas2)): ~4.8 h kept of a vi100/vi101 shard's ~10 h, so ~4.7k h of its 972, and less
   from vi000's 465 (uploaders' captions, 2.15 GB a kept hour in owsmv4 against 0.33). GigaSpeech 2, PhoAudiobook
   and viVoice are in the tranche whole; open Vietnamese beyond YODAS2 is small or of unclear terms
   ([vi-corpora](vi-corpora.md)).
-- So real Vietnamese reaches ~15k h (~5k of the tranche's surviving the cleanup, ~4.7k YODAS3, ~5k YODAS2), short
+- So real Vietnamese reaches ~13.3k h (~5k of the tranche's surviving the cleanup, 3.6k YODAS3, ~4.7k YODAS2), short
   of the 20k: what more there is, YODAS3's videos past 60 min (~1.9k h of 23–79, mostly livestreams), YODAS2 at a
   looser CER, or the user's choice of more English instead.
 
@@ -85,16 +88,18 @@ What each stage changed for the plan (its section in brackets):
 ## State
 
 - Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)). Shared with the
-  cleanup session's audio pass (2026-11-29, user): it runs `nice -n 19` in tmux `curate` under `/workspace/curate`,
-  but its workers still spend the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese tar
-  beside its 17, ~7 beside 8, ~6 alone; it ends around early 2026-11-30 UTC+7); the ASR server runs at 0.6 of the
-  GPU without MPS so its WeSpeaker pass fits beside it and a crash of one process cannot take down the other (the
-  MPS fault in tranche-box).
+  cleanup session's audio pass (2026-11-29, user), paused at 07:54 UTC+7 at its user's request (its files stay in
+  `/workspace/curate`; it tells this session before it starts again). Beside it, at `nice -n 19`, its workers
+  still spent the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese tar beside its 17,
+  ~7 beside 8, ~6 alone), and its WeSpeaker pass on the GPU (14% of the SMs against the ASR server's 42%) left
+  the ASR ~80 rows/s against ~140 alone. The ASR server runs at 0.6 of the GPU without MPS so that pass fits
+  beside it and a crash of one process cannot take down the other (the MPS fault in tranche-box).
 - Ingest from `/workspace/wt-gen40k` (this branch, detached) into `/workspace/tranche/repo`, log
-  `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079 (~5 min a tar), then `yodas_en` 0000–0334 (~40.5 h
-  kept a tar, so ~13.5k h), then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000) once its bandwidth
+  `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079 (done 2026-11-29 07:41 UTC+7), then `yodas_en`
+  0000–0334 (from 07:51, ~3 min a tar alone; ~40.5 h kept a tar, so ~13.5k h), then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000) once its bandwidth
   is measured. Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in
   [tranche-yodas](tranche-yodas.md#gate)), YODAS2 [above](#yodas2).
 - Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
-  and the cache build, each over all of the ingest's shards in turn: ~50 h of translation for ~9.4M rows at ~51
+  and the cache build, each over all of the ingest's shards in turn: ~49 h of translation for ~8.9M rows at ~51
   rows/s, the whole GPU (the ASR server stopped).
+- The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
