@@ -269,4 +269,9 @@ even when its leader is gone (36 of voice's, ~16 GB, were left so).
   an earlier run wrote but did not push.
 - Threads and pools follow the container's CPU quota (`/sys/fs/cgroup/cpu.max`, 26.88 CPUs on the
   Japan box, `nproc` 224), as `restart.sh` and `training.paths.cpu_budget()` read it.
+- A job beside another spends the same quota: nice 19 and SCHED_IDLE only order threads on a
+  hardware thread both want, and with more hardware threads than quota (20 on 19.2) idle-class
+  workers run on the spare ones and the whole container is throttled. The curation pass's 17
+  SCHED_IDLE workers took ~40% of the quota beside gen-40k's ingest and slowed its cutting from ~6
+  to ~10.5 min a tar ([curation](curation.md#audio)): size a side job's pool to its share.
 - Logs hold binary bytes: `grep -a`.

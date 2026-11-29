@@ -100,21 +100,20 @@ def matches(text: str, grams: Grams) -> set[tuple[str, ...]]:
 def training_texts(revision: str) -> Iterator[tuple[str, list[tuple[str, str, str]]]]:
     """(source, its (id, doc, text) rows in their order) for each segments shard of REPO at
     `revision` but the held-out ones (`Source.heldout`), sixteen shards read at a time; only those
-    columns' chunks are read, not the audio. A doc's rows are consecutive (ingest)."""
-    import pyarrow.parquet as pq
-    from huggingface_hub import HfFileSystem
+    columns' chunks are read, not the audio (`hub.read_columns`). A doc's rows are consecutive (ingest)."""
+    from huggingface_hub import HfApi
 
-    fs = HfFileSystem()
+    from training.hub import read_columns
 
     def read(path: str) -> list[tuple[str, str, str]]:
-        with fs.open(path, "rb", cache_type="none") as fh:
-            t = pq.ParquetFile(fh).read(columns=["id", "doc", "text"])
+        t = read_columns(REPO, path, ["id", "doc", "text"], revision)
         return list(zip(*t.to_pydict().values()))
 
+    files = HfApi().list_repo_files(REPO, repo_type="dataset", revision=revision)
     with ThreadPoolExecutor(16) as pool:
         for source, src in SOURCES.items():
-            shards = [p for p in sorted(fs.glob(f"datasets/{REPO}@{revision}/{source}/segments/*.parquet"))
-                      if p.rsplit("/", 1)[1] not in src.heldout]
+            shards = [p for p in sorted(files) if re.fullmatch(rf"{source}/segments/[^/]+\.parquet", p)
+                      and p.rsplit("/", 1)[1] not in src.heldout]
             for i in range(0, len(shards), 16):
                 for rows in pool.map(read, shards[i:i + 16]):
                     yield source, rows

@@ -25,5 +25,8 @@ commands against `training/h100.sh` and the modules' `--help` when either change
 - [docs/vision/vision.md](../vision/vision.md) is the product vision (Track A: add Vietnamese;
   Track B: make it phone-fast). `docs/vision/build_pdf.sh` (Pandoc plus headless Chrome) builds
   the gitignored `docs/vision/vision.pdf`.
+- [docs/data_50k_quality_cut.md](../data_50k_quality_cut.md) writes up, for the user, the cut of
+  the current data by their 50k data-quality plan (`docs/data_50k_quality_plan.md`, theirs, not
+  tracked); its hours are as of its date, the current ones in [curation](curation.md#results).
 - Both are written for readers outside the project; their numbers are as of their writing, so
   take current results from the agent memory. No built PDFs or other binaries are tracked.

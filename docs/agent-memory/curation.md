@@ -1,0 +1,101 @@
+# Curation
+
+Read when touching `training/finetune/curate.py`, `curate_audio.py`, `training/audio/bandwidth.py`,
+a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: which rows of the
+current training data each direction leaves out, by the 40k data-quality plan, and the measures
+behind it.
+Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Gates](#gates) · [Audio](#audio) ·
+[Results](#results) · [Running](#running)
+
+## Decision
+
+- The user asked for a smaller, cleaner training set following the plan (2026-11-28), toned down to
+  40k h total and audited on 2026-11-29.
+- A curation leaves rows out at training time, per direction (`--curation` on `train.py`,
+  `grpo.py`, `grpo_profile.py`; `rows.curated_out`): caches are never rewritten
+  ([sft-data-caches](sft-data-caches.md)), the noisy copies keep the clean caches' ids
+  ([noisy-source](noisy-source.md)), and a gate's threshold changes with one `gate` run (~1 min).
+  Validation rows are not curated.
+- Asymmetric, as the plan says: noisy, 16 kHz or reverberant recordings stay as sources; a
+  target must be full band (10.5–12 kHz for real recordings), clear (high HNR) and its speaker's
+  voice. GigaSpeech 2 (noisy) and PhoAudiobook (16 kHz) are VI→EN only.
+
+## Gates
+
+`curate.py gate` gives each row, per direction, the first gate that leaves it out, in this order
+(each on the rows the gates before it kept; "earlier" is id order). The duplicate key keeps letters
+of every script: Arrow's `\w` is ASCII's, and had read "mẹ ơi" and "mè ơi" as one sentence.
+
+| Gate | Leaves out | Why |
+|---|---|---|
+| no clip | a tranche row whose English was never voiced (256 h) | in no cache |
+| broken | a tranche row whose English TTS failed the ASR check (`en_broken`, 830 h: 816 h GigaSpeech 2) | in no cache; must leave before duplicate/speaker |
+| ocr | a Libriheavy row matching `packs.OCR_MARK` (172 h) | dropped by loader; must leave before overlap/speaker |
+| markup | Libriheavy `[193]` page numbers and OCR `*` glitches (both ways, 105 h), plus `_italic_` marks (`vi-en` only, +219 h) | reader speaks `_italic_` words and `text_vi` has no `_` |
+| transcript | a GigaSpeech 2 row whose ASR CER against its transcript is over 0.10 | 0.10–0.15 held a wrong number in 5 of 20 ([tranche-cache](tranche-cache.md#gates)) |
+| long (both) | both clips over 19.5 s (before overlap) | leaves both ways, never blocks shorter overlapping rows |
+| overlap | a Libriheavy row sharing a 6-word run with an earlier kept row of its recording | segments of one recording overlap ([en-speech-corpus](en-speech-corpus.md#quality-filters)) |
+| noisy target | en-vi: GigaSpeech 2 | YouTube and podcasts as recorded |
+| narrow band | en-vi: PhoAudiobook | 16 kHz files: nothing above ~7.7 kHz |
+| long | per direction: target clip over 19.5 s | leaves ≥2.82 s delay room under `max_frames=280` (22.32 s) |
+| two speakers | a viVoice or GigaSpeech 2 row whose recording's halves score under 0.40 | the TTS clones one voice for both ([Audio](#audio)) |
+| voice | a row whose clone scores under 0.25 against its recording | catastrophic cloning failure ([Audio](#audio)) |
+| target band | a real-recording target (`real_target`) under 10.5 kHz | catches narrow-band 8/16 kHz real recordings; never applied to 48 kHz TTS outputs |
+| target clarity | the target clip's HNR under 2.0 dB, or under a second of speech in it | noise, roughness, buzz ([Audio](#audio)); a click over silence |
+| duplicate | a transcript its speaker already said in an earlier row every gate above kept (GigaSpeech 2: any row) | repeats and re-uploads (411 h in GigaSpeech 2); Common Voice prompts read by many speakers stay |
+| speaker | a reader's or channel's rows past its first 15 h, of those every gate above keeps | one voice should not dominate |
+
+## Audio
+
+`curate_audio.py` measures every row not dropped in both directions by `PRE_AUDIO_GATES`, decoded
+as the cache build decodes it (`audio/decode.py`):
+
+- Bandwidth (`audio/bandwidth.py`, `bandwidth_hz`): HiFiTTS-2's estimate (highest frequency within
+  50 dB of the Welch peak) at Mimi's 24 kHz, vectorized with `scipy.fft.rfft` (3–4× faster than
+  `scipy.signal.welch`, 0 Hz max diff on 24/48 kHz real speech). Measured only for real recordings
+  that can be targets (`en_speech` and `vivoice`); skipped on `giga`, `pho` (`NEVER_TARGET = set(NOT_TARGETS)`)
+  and all TTS clips (`tts_bw_hz` is null).
+  - Why TTS is not gated on 10.5 kHz: VieNeu's natural energy above 10 kHz is ~4e-5
+    ([vi-tts](vi-tts.md)). On 1.54M measured `en_speech` rows, VieNeu clips under 10.5 kHz had
+    higher HNR (6.30 vs 5.89 dB), 3× fewer `<2 dB` clips (0.40% vs 1.23%), identical `speaker_sim`
+    (0.551 vs 0.549), and dropped 1% (p10) to 65% (p90) per Libriheavy speaker (103 speakers >70%
+    dropped) — purging clean deep/male voices.
+- `speaker_sim` and `halves_sim`: WeSpeaker ResNet34-LM cosines (`voice_scores.embeddings`),
+  right-padded to 2.0 s buckets with masked frame-mean and float32 masked TSTP on a native float16
+  conv/BN trunk (`_encoder_fast`) with cached `kaldi.fbank` mel banks/windows (~6–8 buckets per
+  chunk instead of ~350–400; min cosine 0.994, median 0.9992 vs unbatched float32; ~5× faster on
+  MPS). Halves only for `vivoice` and `giga`.
+- HNR (`voice_scores.hnr_db` / `hnr_db_batch`): exact power-of-two 1024-point FFT (`640 + 266 = 906
+  <= 1024`, max diff 8e-6 dB vs 1280). Offloaded to GPU (`hnr_db_batch`) on CUDA so CPU workers on
+  box 62513802 only decode/resample/speech-cut; run in CPU workers on MPS so Mac GPU stays
+  dedicated to ResNet34. Skipped for `giga` and `pho` real recordings (`NEVER_TARGET`).
+- IPC: workers send `int16` PCM slices to the main process (half the pickle/pipe size of float32).
+- Speed:
+  - Mac MPS (3 PhoAudiobook shards, 2026-11-29): **~56 rows/s steady-state (~22–23 s/shard)**
+    against **29 rows/s (~45 s/shard)** before (**1.93× faster**, 86% of bare M4 Pro FP16 peak);
+    `tts_hnr_db` max diff `0.00001 dB`, `speaker_sim` median diff `0.0018`.
+  - Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows
+    pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3–4×), offloads HNR to GPU,
+    and halves IPC traffic.
+
+## Results
+
+Partial-measure gate run (2026-11-29, after audit fixes; see `docs/data_50k_quality_cut.md`):
+- VI→EN: **12,512 h** kept (8,394 h unmeasured) → expected **~11,500–12,000 h** final.
+- EN→VI: **7,858 h** kept (4,065 h unmeasured) → expected **~7,800 h** final (up from ~5,500 h).
+
+## Running
+
+```bash
+python -m training.finetune.curate read --dir /Volumes/data/datasets/curation          # ~40 min, Mac
+python -m training.finetune.curate patch-broken --dir /Volumes/data/datasets/curation  # ~30-90 s
+python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation.parquet
+python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
+  --measures /Volumes/data/datasets/curation/measures                                  # ~1-2 min
+```
+
+- `read` needs `HF_TOKEN_AN` (the tranche repo is gated); `patch-broken` adds/refreshes `broken`
+  (`en_broken`) onto an existing `rows.parquet` without re-reading the rest.
+- `gate` without `--measures` (or with an empty measures directory) applies pre-audio gates only.
+- Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `curation.parquet`
+  (54 MB), `measures/<corpus>/<shard>.parquet` and logs.
