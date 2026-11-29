@@ -148,9 +148,9 @@ is the old start + 0.5 s rule's. Raw outputs: `/Volumes/data/hibiki-zero-evals/b
   quality ([phone-student](phone-student.md#on-policy-stage)); `grpo.py` z-scores only.
 
 **`both_heads_z`, the run** (RTX 5090 box 62366622): the probe continued from its pair at 200 to
-1,800 on its own data (user, 2026-11-24), on branch `run/both_heads_z` (`c058985`; `c4c061f` from
-update 500, the 3 s gate), whose `grpo.py` differs from main by #174's `--pair-cache-dir` and two
-evaluation sets; `--gen-frames 384000 --micro-batch 2 --park-states` (neither size a resume key).
+1,800 on its own data (user, 2026-11-24), with main's `grpo.py` less the two noisy English
+evaluation sets (`en-vi-val-en-noisy`) and with the fixed 3 s gate from update 500;
+`--gen-frames 384000 --micro-batch 2 --park-states` (neither size a resume key).
 Selecting / of 8: 200 38.92 / 39.44, **1,200 40.17 / 40.03** (best; end offsets 1.79 / 1.97 s),
 1,800 39.68 / 39.80; stopped there by the rule. ~25 s an update wall (9.8 of it the update);
 200 → 1,800 took 11.3 h at $0.671/h. The best is the Hub's `both_heads_z/best/best_step001200.safetensors`
