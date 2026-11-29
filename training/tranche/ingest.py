@@ -35,7 +35,7 @@ def main() -> None:
     p.add_argument("--shards", type=lambda s: slice(*(int(n) if n else None for n in s.split(":"))),
                    default=slice(None), help="a slice of the source's tars, e.g. 0:23")
     p.add_argument("--workers", type=int, default=None,
-                   help="the cutting processes, the CPU quota less 3 by default")
+                   help="the cutting processes, the CPU quota less 5 by default")
     p.add_argument("--push", action=argparse.BooleanOptionalAction, default=True,
                    help="push each tar's segments and asr part as it is written")
     p = steps.add_parser("push")

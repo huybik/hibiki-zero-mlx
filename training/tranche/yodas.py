@@ -487,7 +487,9 @@ def segments(args: argparse.Namespace) -> None:
                 f"{source}: earlier tars")
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[var] = "1"
-    workers = args.workers or max(1, int(cpu_budget()) - 3)  # the main process, the ASR client and the pushes
+    # Room beside the cutters for the main process (the ASR client, ~1 core) and the ASR server's EngineCore (1) and API
+    # processes (~1.3): past the quota the whole container is throttled, the EngineCore with it, and the GPU waits.
+    workers = args.workers or max(1, int(cpu_budget()) - 5)
     cutters = ProcessPoolExecutor(workers, mp_context=get_context("spawn"))
     asr_pool = ThreadPoolExecutor(ASR_IN_FLIGHT)
     hearer = asr.Client(asr.URL, ASR_IN_FLIGHT, tries=ASR_TRIES, pause_s=0)

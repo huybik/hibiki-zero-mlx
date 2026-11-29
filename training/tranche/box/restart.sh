@@ -35,10 +35,12 @@ case $job in
   # One thread each: uncapped, its 8 API processes held 508 threads each, most of the container's 6,656;
   # at 4 the server spent 2.4× the CPU of 1 for the same rows/s (170 against 71 CPU-s per 3,000 YODAS rows, 5090).
   # asr-ingest: the same server with the GPU to itself, for a box that only ingests YODAS (tranche-yodas.md#speed):
-  # 0.85 of the GPU holds 512 sequences of ~400 tokens, which 0.25's KV cache cannot.
+  # 0.85 of the GPU holds 512 sequences, which 0.25's KV cache cannot; async scheduling and 8k tokens a step heard
+  # 8% more rows/s beside 16 busy cutters (130 -> 140 on 3,000 rows, 2026-11-29).
   asr|asr-ingest) export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
        share=0.25 seqs=256
-       [[ $job == asr-ingest ]] && share=0.85 seqs=512
+       extra=()
+       [[ $job == asr-ingest ]] && share=0.85 seqs=512 extra=(--async-scheduling --max-num-batched-tokens 8192)
        if [[ $job == asr ]]; then stop asr-ingest; else stop asr; fi  # both serve :8100
        # A check is under ~1.2k tokens (a clip of at most 22.4 s, 512 tokens out). At 0.2 of the 5090's 32 GB the KV
        # cache (0.91 GiB) held less than one sequence of the model's own maximum length, and the server did not start.
@@ -47,7 +49,7 @@ case $job in
        # bf16's but for sung Vietnamese it tags Chinese (tranche-tts.md#the-check, 2026-11-28).
        cmd=(/workspace/envs/asr/bin/qwen-asr-serve $ASR_SNAP --served-model-name asr --gpu-memory-utilization $share
             --max-model-len 4096 --mm-processor-cache-gb 0 --port 8100 --max-num-seqs $seqs --quantization fp8
-            --api-server-count $(( N / 3 > 0 ? N / 3 : 1 ))) ;;
+            --api-server-count $(( N / 3 > 0 ? N / 3 : 1 )) "${extra[@]}") ;;
   # The scale-up: each reruns 30 s after a run that succeeds, as the ingest and translation bring
   # shards (a run takes the shards ready at its start); the first error stops the loop.
   # Voice reruns after a failure too (an ASR request timing out at 60 s ends a run about once a
