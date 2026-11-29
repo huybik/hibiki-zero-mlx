@@ -1,29 +1,35 @@
-"""Audio measures of the rows the curation's text gates keep (`curate.py`), for its gates that need
-the audio ([curation](../../docs/agent-memory/curation.md#audio)), on a CUDA box:
+"""Audio measures of the rows the curation's pre-audio gates keep (`curate.py`), for its gates that
+need the audio ([curation](../../docs/agent-memory/curation.md#audio)), on CUDA or MPS:
 
     python -m training.finetune.curate_audio --root /workspace/curate --curation curation.parquet
-        [--corpora en_speech vivoice pho giga] [--shards N] [--workers N]
+        [--corpora en_speech vivoice pho giga] [--shards N] [--workers N] [--device cuda|mps]
 
 For each shard (the EN-VI dataset's at `EN_VI_REVISION`, its English recording and its VieNeu
 Vietnamese; a tranche shard's segments and en_audio parts, its Vietnamese recording and its VoxCPM2
 English), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id with both clips:
 
-    real_bw_hz, tts_bw_hz  each clip's bandwidth as Mimi hears it (`audio.bandwidth`)
+    real_bw_hz, tts_bw_hz  real recording's bandwidth as Mimi hears it (`audio.bandwidth`);
+                           `tts_bw_hz` is null (48 kHz TTS is not gated on bandwidth)
     speaker_sim            cosine of WeSpeaker embeddings of the two clips' speech (`voice_scores`)
     real_hnr_db, tts_hnr_db
-                           each clip's harmonics-to-noise ratio (`voice_scores.hnr_db`): either
-                           is a target one way
+                           each clip's harmonics-to-noise ratio (`voice_scores.hnr_db`); `real_hnr_db`
+                           and `real_bw_hz` are null for `NEVER_TARGET` corpora (GigaSpeech 2, PhoAudiobook)
     halves_sim             cosine of the recording's first and second half of speech: a second
-                           voice in it lowers it
+                           voice in it lowers it (`curate.HALVES`: viVoice, GigaSpeech 2)
 
-NaN where a clip (or a half) has under a second of speech; null where a measure has no use, so
-was not taken: a GigaSpeech 2 recording's bandwidth and HNR (it is never a target), and the halves
-of a corpus with one reader a recording (`curate.HALVES`); every measure of a row whose clip does
-not decode (`measure`). A rerun measures only the rows the
-root lacks, so it resumes, and after a gate's change measures the rows it newly keeps: a shard
-already written gets its missing rows in `<shard>.<n>.parquet` (`shard_ids`). Shards download (`hub.read_columns`) a few ahead; each row's clips are decoded
-and measured in a worker process, and their embeddings taken in batches on the GPU while the
-workers measure the next rows.
+Speed optimizations:
+- Skips rows dropped by `PRE_AUDIO_GATES` in BOTH directions (`en_broken`, `ocr`, `transcript`,
+  `no clip`, `long`, etc.).
+- Skips `tts_bw_hz` everywhere and skips `real_bw_hz` + `real_hnr_db` on both `giga` and `pho`
+  (`NEVER_TARGET = set(NOT_TARGETS)`).
+- Workers ship `int16` PCM over IPC pipes (2x smaller serialization than float32).
+- On CUDA (where CPU workers are the bottleneck), HNR is offloaded to GPU (`voice_scores.hnr_db_batch`);
+  on MPS/CPU (where GPU is the bottleneck), workers run exact 1024-FFT CPU `hnr_db`.
+- `voice_scores.embeddings` uses coarse 2.0 s masked-TSTP buckets and native fp16 ResNet34 (~5x
+  faster on MPS, far fewer kernel launches on CUDA).
+
+A rerun measures only the rows the root lacks, so it resumes, and after a gate's change measures
+the rows it newly keeps: a shard already written gets its missing rows in `<shard>.<n>.parquet`.
 `HF_TOKEN_AN` in the environment (the tranche repo is gated).
 """
 from __future__ import annotations
@@ -47,21 +53,29 @@ import soxr
 from training.audio.bandwidth import bandwidth_hz
 from training.audio.decode import Rejected, decode
 from training.finetune import voice_scores
-from training.finetune.curate import (HALVES, NOT_TARGETS, TEXT_GATES, TRANCHE, en_speech_shards, hub_files,
+from training.finetune.curate import (HALVES, NOT_TARGETS, PRE_AUDIO_GATES, TRANCHE, en_speech_shards, hub_files,
                                       tranche_shards)
 from training.hub import read_columns
 from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.tranche import repo
 
 CORPORA = ("en_speech", *TRANCHE)
-NEVER_TARGET = {corpus for corpus, why in NOT_TARGETS.items() if why == "noisy target"}
+# Corpora whose real recording is never a target (both GigaSpeech 2 and PhoAudiobook): skip real
+# bandwidth and real HNR completely.
+NEVER_TARGET = set(NOT_TARGETS)
 RATE = voice_scores.RATE
 MIN_SPEECH = int(voice_scores.MIN_SPEECH_S * RATE)
-CHUNK = 2048  # rows embedded together (~8,000 clips, ~2 GB)
+CHUNK = 2048  # rows embedded together
 AHEAD = 4  # shards downloading at once, a stream each (a GigaSpeech 2 shard is ~3 GB)
 MEASURES = ["real_bw_hz", "tts_bw_hz", "speaker_sim", "real_hnr_db", "tts_hnr_db", "halves_sim"]
 SCHEMA = pa.schema([("id", pa.string()), ("real_bw_hz", pa.int32()), ("tts_bw_hz", pa.int32()),
                     *((key, pa.float32()) for key in MEASURES[2:])])
+
+_GPU_HNR = False  # set in worker initializer: True on CUDA so workers skip CPU HNR
+
+
+def _to_i16(x: np.ndarray) -> np.ndarray:
+    return np.clip(x * 32767.0, -32768.0, 32767.0).astype(np.int16)
 
 
 def shards(corpus: str) -> list[str]:
@@ -103,34 +117,36 @@ def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> 
     return [row for row in rows if row[1] and row[2] and row[0] not in skip and row[0] not in done]
 
 
-def measure(row: tuple[str, bytes, bytes]
-            ) -> tuple[str, int | None, int | None, float | None, float | None, np.ndarray, np.ndarray]:
-    """Worker: a row's bandwidths, each clip's HNR (NaN under a second of speech; None for a
-    recording NEVER_TARGET), and the speech of the recording and of the TTS clip, at 16 kHz, to
-    embed. A clip the cache builds reject (`decode.Rejected`) gives its row no measure and no
-    speech: written so, it is not tried again, and its target meets `curate`'s clarity gate (no
-    cache holds it)."""
+def measure(row: tuple[str, bytes, bytes]):
+    """Worker: decode both clips, compute real bandwidth (when needed) and CPU HNR (when `_GPU_HNR`
+    is False), and return int16 speech slices for GPU embedding (plus raw 16 kHz int16 slices for
+    GPU HNR when `_GPU_HNR` is True)."""
     row_id, real_bytes, tts_bytes = row
+    empty = np.zeros(0, dtype=np.int16)
     try:
         real, real_rate = decode(real_bytes)
         tts, tts_rate = decode(tts_bytes)
     except Rejected as exc:
         log(f"{row_id}: {exc}; its measures left null")
-        nothing = np.zeros(0, dtype=np.float32)
-        return row_id, None, None, None, None, nothing, nothing
-    real16 = soxr.resample(real, real_rate, RATE).astype(np.float32)
-    tts16 = soxr.resample(tts, tts_rate, RATE).astype(np.float32)
+        return row_id, None, None, None, empty, empty, empty, empty
+    real16 = soxr.resample(real, real_rate, RATE).astype(np.float32) if real_rate != RATE else np.asarray(real, np.float32)
+    tts16 = soxr.resample(tts, tts_rate, RATE).astype(np.float32) if tts_rate != RATE else np.asarray(tts, np.float32)
     real_speech, tts_speech = voice_scores.speech(real16), voice_scores.speech(tts16)
-    tts_hnr = voice_scores.hnr_db(tts16) if len(tts_speech) >= MIN_SPEECH else np.nan
-    if row_id.split("/")[0] in NEVER_TARGET:
-        real_bw = real_hnr = None
+    never_target = row_id.split("/")[0] in NEVER_TARGET
+    real_bw = None if never_target else bandwidth_hz(real, real_rate)
+    if _GPU_HNR:
+        real_hnr = None if never_target else np.nan
+        tts_hnr = np.nan
+        real_raw = empty if (never_target or len(real_speech) < MIN_SPEECH) else _to_i16(real16)
+        tts_raw = empty if len(tts_speech) < MIN_SPEECH else _to_i16(tts16)
     else:
-        real_bw = bandwidth_hz(real, real_rate)
-        real_hnr = voice_scores.hnr_db(real16) if len(real_speech) >= MIN_SPEECH else np.nan
-    return row_id, real_bw, bandwidth_hz(tts, tts_rate), real_hnr, tts_hnr, real_speech, tts_speech
+        tts_hnr = voice_scores.hnr_db(tts16) if len(tts_speech) >= MIN_SPEECH else np.nan
+        real_hnr = None if never_target else (voice_scores.hnr_db(real16) if len(real_speech) >= MIN_SPEECH else np.nan)
+        real_raw = tts_raw = empty
+    return row_id, real_bw, real_hnr, tts_hnr, _to_i16(real_speech), _to_i16(tts_speech), real_raw, tts_raw
 
 
-def cosine(embeddings: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+def cosine(embeddings: np.ndarray, a: np.ndarray, b: np.ndarray) -> pa.Array:
     """Row-wise cosine of the embeddings at indices a and b: NaN where either is -1 (under a
     second), null where either is -2 (not taken)."""
     out = np.full(len(a), np.nan, dtype=np.float32)
@@ -139,12 +155,12 @@ def cosine(embeddings: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return pa.array(out, mask=(a == -2) | (b == -2))
 
 
-def embed(measured: list[tuple], device: str) -> pa.Table:
-    """The chunk's measures, the embeddings of each row's recording, TTS clip and (in HALVES) the
-    recording's two halves taken in one call (`voice_scores.embeddings`), those under a second
-    left out."""
-    clips, index = [], np.full((len(measured), 4), -1, dtype=np.int64)
-    for row, (row_id, *_, real, tts) in enumerate(measured):
+def embed(measured: list[tuple], device: str, gpu_hnr: bool) -> pa.Table:
+    """The chunk's measures: embeddings of each row's recording, TTS clip and (in HALVES) the
+    recording's two halves in one call (`voice_scores.embeddings`), plus GPU HNR when `gpu_hnr`."""
+    n = len(measured)
+    clips, index = [], np.full((n, 4), -1, dtype=np.int64)
+    for row, (row_id, _, _, _, real, tts, _, _) in enumerate(measured):
         half = len(real) // 2
         kinds = (real, tts, real[:half], real[half:]) if row_id.split("/")[0] in HALVES else (real, tts)
         index[row, len(kinds):] = -2
@@ -153,13 +169,36 @@ def embed(measured: list[tuple], device: str) -> pa.Table:
                 index[row, kind] = len(clips)
                 clips.append(clip)
     vectors = voice_scores.embeddings(clips, device) if clips else np.zeros((0, 256), np.float32)
+
+    if gpu_hnr:
+        hnr_clips, hnr_slots = [], []
+        real_hnr_vals: list[float | None] = [m[2] for m in measured]
+        tts_hnr_vals: list[float | None] = [m[3] for m in measured]
+        for row, (_, _, r_hnr, _, _, _, r_raw, t_raw) in enumerate(measured):
+            if r_hnr is not None and len(r_raw) >= MIN_SPEECH:
+                hnr_slots.append((0, row))
+                hnr_clips.append(r_raw)
+            if len(t_raw) >= MIN_SPEECH:
+                hnr_slots.append((1, row))
+                hnr_clips.append(t_raw)
+        if hnr_clips:
+            vals = voice_scores.hnr_db_batch(hnr_clips, device)
+            for (kind, row), val in zip(hnr_slots, vals, strict=True):
+                if kind == 0:
+                    real_hnr_vals[row] = float(val)
+                else:
+                    tts_hnr_vals[row] = float(val)
+    else:
+        real_hnr_vals = [m[2] for m in measured]
+        tts_hnr_vals = [m[3] for m in measured]
+
     return pa.table({
         "id": [m[0] for m in measured],
         "real_bw_hz": pa.array([m[1] for m in measured], pa.int32()),
-        "tts_bw_hz": pa.array([m[2] for m in measured], pa.int32()),
+        "tts_bw_hz": pa.nulls(n, pa.int32()),
         "speaker_sim": cosine(vectors, index[:, 0], index[:, 1]),
-        "real_hnr_db": pa.array([m[3] for m in measured], pa.float32()),
-        "tts_hnr_db": pa.array([m[4] for m in measured], pa.float32()),
+        "real_hnr_db": pa.array(real_hnr_vals, pa.float32()),
+        "tts_hnr_db": pa.array(tts_hnr_vals, pa.float32()),
         "halves_sim": cosine(vectors, index[:, 2], index[:, 3]),
     }, SCHEMA)
 
@@ -167,7 +206,7 @@ def embed(measured: list[tuple], device: str) -> pa.Table:
 class Stream:
     """Every shard's rows measured, a chunk of CHUNK rows at a time, in order: two chunks stay queued
     on the workers across shards' ends, so they measure on while a chunk is embedded, and no more
-    than two chunks' clips (~1 MB a row) wait in memory. Shards download AHEAD at a time."""
+    than two chunks' clips wait in memory. Shards download AHEAD at a time."""
 
     def __init__(self, plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor,
                  readers: ThreadPoolExecutor):
@@ -180,8 +219,6 @@ class Stream:
 
     def __iter__(self) -> Iterator[tuple[tuple[str, str, frozenset[str]], bool, list[tuple]]]:
         """(the shard, whether this is its last chunk, the chunk's measured rows)."""
-        # A download leaves the queue as its rows are taken, so each shard's audio (~240 MB an
-        # English shard) is freed once its chunks are measured.
         reads = deque(self.read(item) for item in self.plan[:AHEAD])
         queued: deque = deque()
         for number, item in enumerate(self.plan):
@@ -201,10 +238,11 @@ class Stream:
             yield shard, last, list(measured)
 
 
-def worker() -> None:
+def worker(gpu_hnr: bool) -> None:
     """A worker's start: it exits with the pass, and on Linux takes only CPU time no other process
-    wants (SCHED_IDLE). The process feeding the GPU then never waits on its own workers: at an equal
-    nice beside 17 of them it launched a batch in ~28 ms against ~20 alone, and embedded 3.5x slower."""
+    wants (SCHED_IDLE). The process feeding the GPU then never waits on its own workers."""
+    global _GPU_HNR
+    _GPU_HNR = gpu_hnr
     exit_with_parent()
     if hasattr(os, "SCHED_IDLE"):
         os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
@@ -214,14 +252,20 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--curation", type=Path, required=True,
-                        help="curate.py's table: the rows a text gate leaves out are not measured")
+                        help="curate.py's table: rows dropped by pre-audio gates in BOTH directions are skipped")
     parser.add_argument("--corpora", nargs="+", choices=CORPORA, default=list(CORPORA))
     parser.add_argument("--shards", type=int, help="at most this many shards a corpus (a profile)")
     parser.add_argument("--workers", type=int, default=max(1, int(cpu_budget()) - 2))
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
-    gates = pq.read_table(args.curation, columns=["id", "vi_en"])
-    skip = set(gates["id"].filter(pc.is_in(gates["vi_en"].cast(pa.string()), pa.array(TEXT_GATES))).to_pylist())
+    gpu_hnr = torch_device_type(args.device) == "cuda"
+    gates = pq.read_table(args.curation, columns=["id", "vi_en", "en_vi"])
+    pre = pa.array(sorted(PRE_AUDIO_GATES))
+    both_dropped = pc.and_(
+        pc.is_in(gates["vi_en"].cast(pa.string()), pre),
+        pc.is_in(gates["en_vi"].cast(pa.string()), pre),
+    )
+    skip = set(gates["id"].filter(both_dropped).to_pylist())
     plan = []
     with ThreadPoolExecutor(16) as checks:
         for corpus in args.corpora:
@@ -234,23 +278,27 @@ def main() -> None:
                     if shard_done is None or any(row not in skip and row not in shard_done for row in shard)]
             plan += todo[: args.shards]
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
-        f"{args.workers} workers, {len(skip):,} rows a text gate leaves out")
-    # The workers fork before the shards' downloads start and before CUDA does: a fork copies
-    # neither's state half made (planning's id reads leave fsspec's IO thread, which no worker
-    # uses). A forking pool starts every worker at its first task.
-    with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"), initializer=worker) as pool:
+        f"{args.workers} workers, {len(skip):,} rows dropped pre-audio, gpu_hnr={gpu_hnr}")
+    with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"),
+                             initializer=worker, initargs=(gpu_hnr,)) as pool:
         pool.submit(int).result()
         with ThreadPoolExecutor(AHEAD) as readers:
-            run(plan, skip, pool, readers, args.root, args.device)
+            run(plan, skip, pool, readers, args.root, args.device, gpu_hnr)
+
+
+def torch_device_type(device: str) -> str:
+    import torch
+
+    return torch.device(device).type
 
 
 def run(plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor, readers: ThreadPoolExecutor,
-        root: Path, device: str) -> None:
+        root: Path, device: str, gpu_hnr: bool) -> None:
     stream, parts = Stream(plan, skip, pool, readers), defaultdict(list)
     began, rows, embed_s = time.time(), 0, 0.0
     for (corpus, name, _), last, measured in stream:
         start = time.time()
-        parts[corpus, name].append(embed(measured, device))
+        parts[corpus, name].append(embed(measured, device, gpu_hnr))
         embed_s += time.time() - start
         if not last:
             continue
