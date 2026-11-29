@@ -95,8 +95,8 @@ What each stage changed for the plan (its section in brackets):
   from 2026-11-29 (user: "we have the full box for ingest only"); the cleanup session's audio pass is stopped.
 - Ingest from `/workspace/wt-ingest` (detached at PR #226's head) into `/workspace/tranche/repo`, log
   `/workspace/logs/gen40k-ingest.log`, beside `restart.sh asr-ingest` (from that worktree): `yodas` tars 0023–0079
-  (done 2026-11-29 07:41 UTC+7), then `yodas_en` 0000–0334 (0000–0021 at ~2.8 min a tar, 44 h each; from 0022,
-  09:17 UTC+7, ~124 s a tar, so ~11 h for the rest; [tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)).
+  (done 2026-11-29 07:41 UTC+7), then `yodas_en` 0000–0334 (0000–0021 at ~2.8 min a tar, 44 h each; from 0022, tuned
+  by 09:47 UTC+7, ~124 s a tar, so ~11 h for the rest; [tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)).
   Resume with `setsid -f bash -c "echo \$\$ > /workspace/logs/gen40k-ingest.pid; exec /workspace/gen40k/ingest.sh"
   >> /workspace/logs/gen40k-ingest.log 2>&1 < /dev/null` (it skips the tars written, and pushes first what was
   written but not pushed). Then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000). Checks at
