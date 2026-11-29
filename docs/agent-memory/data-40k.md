@@ -93,8 +93,9 @@ What each stage changed for the plan (its section in brackets):
 
 - Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)). Shared with the
   cleanup session's audio pass (hibiki-zero-5d; 2026-11-29, user), in tmux `curate` and `/workspace/curate`, at
-  12 workers with HNR on the GPU beside its speaker encoder (PR #225's code). It may run while the ingest is
-  stopped: message it to stop by PID before an ASR sweep, and tell it the tuned server's GPU memory after. Beside it, at `nice -n 19`, its workers
+  16 workers while the ingest is stopped (from 08:54 UTC+7; 12 agreed beside the ingest), HNR on the GPU beside its
+  speaker encoder (PR #225's code). Message it to stop by PID before an ASR sweep, and to drop to 12 before the
+  ingest resumes; tell it the tuned server's GPU memory. Beside it, at `nice -n 19`, its workers
   still spent the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese tar beside its 17,
   ~7 beside 8, ~6 alone), and its WeSpeaker pass on the GPU (14% of the SMs against the ASR server's 42%) left
   the ASR ~80 rows/s against ~140 alone. The ASR server runs at 0.6 of the GPU without MPS so that pass fits
