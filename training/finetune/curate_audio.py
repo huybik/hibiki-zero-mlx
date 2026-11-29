@@ -195,7 +195,8 @@ def embed(measured: list[tuple], device: str, gpu_hnr: bool, ane=None) -> pa.Tab
         h1, h2 = at[derived, 2], at[derived, 3]
         steps = voice_scores.steps(lengths)
         real_stats[derived] = voice_scores.combine(stats[h1], steps[h1], stats[h2], steps[h2])
-    unit = voice_scores.head(stats)
+    # A row with no clip of a kind points at row 0, masked out below; one zero row when no clip at all.
+    unit = voice_scores.head(stats) if len(stats) else np.zeros((1, 256), dtype=np.float32)
     pick = lambda kind: unit[np.maximum(at[:, kind], 0)]  # noqa: E731
     real_ok, tts_ok = direct | derived, at[:, 1] >= 0
     real_emb = voice_scores.head(real_stats)
