@@ -1,6 +1,6 @@
 # Curation
 
-Read when touching `training/finetune/curate.py`, `curate_audio.py`, `training/audio/bandwidth.py`,
+Read when touching `training/finetune/curate.py`, `curate_audio.py`, `speaker_ane.py`, `training/audio/bandwidth.py`,
 a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: which rows of the
 current training data each direction leaves out, by the 40k data-quality plan, and the measures
 behind it.
@@ -60,23 +60,39 @@ as the cache build decodes it (`audio/decode.py`):
     higher HNR (6.30 vs 5.89 dB), 3× fewer `<2 dB` clips (0.40% vs 1.23%), identical `speaker_sim`
     (0.551 vs 0.549), and dropped 1% (p10) to 65% (p90) per Libriheavy speaker (103 speakers >70%
     dropped) — purging clean deep/male voices.
-- `speaker_sim` and `halves_sim`: WeSpeaker ResNet34-LM cosines (`voice_scores.embeddings`),
-  right-padded to 2.0 s buckets with masked frame-mean and float32 masked TSTP on a native float16
-  conv/BN trunk (`_encoder_fast`) with cached `kaldi.fbank` mel banks/windows (~6–8 buckets per
-  chunk instead of ~350–400; min cosine 0.994, median 0.9992 vs unbatched float32; ~5× faster on
-  MPS). Halves only for `vivoice` and `giga`.
+- `speaker_sim` and `halves_sim`: WeSpeaker ResNet34-LM cosines (`voice_scores.pooled_stats`, then
+  `head`): clips right-padded to length buckets (`EMBED_BUCKETS_S`: 1 s steps to 6 s, then 2 s), masked
+  frame-mean and float32 masked TSTP; on MPS a float16 trunk with every BatchNorm folded into its
+  convolution (+14%, max diff 4e-7). Min cosine 0.994, median 0.9992 against each clip alone in
+  float32. Halves only for `vivoice` and `giga`.
+  - Mac (`--ane`): ~72% of each chunk's audio runs on the Neural Engine (`speaker_ane.py`) beside MPS,
+    in fixed-shape float16 Core ML programs, one per bucket (with enumerated shapes Core ML left the
+    ResNet off the Neural Engine: ~520 s of audio/s, slower than the CPU alone; fixed shapes ~2,850),
+    batches of 8 submitted 8 at a time, in a process of its own. Each program keeps its last inputs
+    alive until its next call: Core ML reads an input's memory after predict returns, and freed
+    inputs segfaulted at a later predict. Cosine to MPS >= 0.99997.
+  - A HALVES row whose halves both have a second of speech gets its whole recording's statistics
+    combined from its halves' (`voice_scores.combine`: exact over the output steps; each half keeps
+    its own filterbank mean), not a third pass over the same audio. Against a pass over the whole
+    recording (2026-11-29): `speaker_sim` |diff| median 0.0075, p99 0.047 on 4,000 GigaSpeech 2
+    rows, 1 voice-gate flip (of 10 under 0.25); viVoice median 0.0063, none. 1.34-1.42x on those
+    corpora.
 - HNR (`voice_scores.hnr_db` / `hnr_db_batch`): exact power-of-two 1024-point FFT (`640 + 266 = 906
   <= 1024`, max diff 8e-6 dB vs 1280). Offloaded to GPU (`hnr_db_batch`) on CUDA so CPU workers on
   box 62513802 only decode/resample/speech-cut; run in CPU workers on MPS so Mac GPU stays
   dedicated to ResNet34. Skipped for `giga` and `pho` real recordings (`NEVER_TARGET`).
 - IPC: workers send `int16` PCM slices to the main process (half the pickle/pipe size of float32).
-- Speed:
-  - Mac MPS (3 PhoAudiobook shards, 2026-11-29): **~56 rows/s steady-state (~22–23 s/shard)**
-    against **29 rows/s (~45 s/shard)** before (**1.93× faster**, 86% of bare M4 Pro FP16 peak);
-    `tts_hnr_db` max diff `0.00001 dB`, `speaker_sim` median diff `0.0018`.
-  - Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows
-    pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3–4×), offloads HNR to GPU,
-    and halves IPC traffic.
+- Speed on the Mac (2026-11-29, end to end, `nice -n 10`, 10 workers, `--ane`): PhoAudiobook 8.3 s a
+  shard (~155 rows/s; 45 s on the code before `928aa5e`, 22.5 s after it at `nice -n 19` on MPS),
+  Libriheavy ~100-115 rows/s, GigaSpeech 2 ~67 s a shard (~210 rows/s), the embedding the bound on
+  each; peak RSS 7-10 GB. `nice -n 19` (and ~15 up) puts the job on the efficiency cores: 10 workers
+  measured 108 rows/s there against 402 at `nice -n 10` (379 at 5, 109 at 15), so `nice -n 10`, which
+  still yields to the foreground. Parity with the measures taken before (13,000 PhoAudiobook,
+  Libriheavy and viVoice rows): bandwidth and HNR identical, `speaker_sim` |diff| median
+  0.002-0.007; 1 voice-gate flip in 11,458 Libriheavy rows, 2 two-speaker flips in 3,031 viVoice.
+- Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows
+  pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3-4x), offloads HNR to GPU,
+  and halves IPC traffic.
 
 ## Results
 
@@ -97,28 +113,23 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   `curation.parquet`, `measures/`) is the only copy.
 - Left to measure (rows not dropped both ways pre-audio and not in `measures/`):
 
-  | Corpus | Rows | Speech embedded | Mac time at 56 PhoAudiobook rows/s |
+  | Corpus | Rows | Speech embedded | Mac time at the measured speed |
   |---|---:|---:|---:|
-  | Libriheavy | 1,465,958 | 8,260 h | ~6.6 h |
-  | GigaSpeech 2 | 3,585,278 | 12,908 h (3,761 h of it the halves) | ~12 h |
-  | PhoAudiobook | 151,646 | 946 h | ~0.8 h |
+  | Libriheavy | 1,465,958 | 8,260 h | ~3.5-4 h |
+  | GigaSpeech 2 | 3,585,278 | 12,908 h (3,761 h of it the halves) | ~4.5 h |
+  | PhoAudiobook | 151,646 | 946 h | ~0.3 h |
   | viVoice, Common Voice | 3,256 | – | minutes |
 
+  Plus, in shards already measured, the rows the audited gates now keep (a few percent; measured
+  into `<shard>.<n>.parquet`).
   Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
   +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
   audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).
 - The Mac's earlier pass (the code before `928aa5e`) reached 17 GB with swap full and was stopped.
   The new code's main process holds up to three `CHUNK` (2,048-row) chunks of `int16` speech (~1.5
   GB each on Libriheavy) and `AHEAD` (4) shards being read, each twice (Arrow and Python bytes).
-- Speed levers not yet tried, estimated from the numbers above; profile each on a few shards
-  before the full run ([CONTEXT](../../CONTEXT.md)):
-  - finer length buckets for short clips (GigaSpeech 2's padding 28% → ~6%: ~2.3 h);
-  - BatchNorm folded into each convolution (eval mode, the same function; ~36 of ~70 passes over
-    the large activations gone: maybe 10–20%);
-  - GigaSpeech 2's whole-recording embedding from its halves' pooled statistics, instead of
-    embedding the whole recording besides its halves (29% of its audio, ~3 h), checked first against the voice gate on ~2,000 rows, since each
-    half normalizes its own filterbank mean;
-  - the trunk on the Neural Engine (Core ML, `inference/tools/coreml.py`) beside the GPU: untested.
+- Speed levers: all four the handover listed are in (finer buckets, BatchNorm folded, GigaSpeech 2's
+  whole from its halves, the Neural Engine), and `nice -n 10`. Untried: channels-last on MPS.
 - After the pass: `gate` with `--measures`, the final hours here and in
   `docs/data_50k_quality_cut.md`, then `curation.parquet` to the Hub.
 - Open for the user: whether VieNeu targets get the 10.5 kHz band gate back ([Audio](#audio)
@@ -139,18 +150,20 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
 - `gate` without `--measures` (or with an empty measures directory) applies pre-audio gates only.
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `curation.parquet`
   (54 MB), `measures/<corpus>/<shard>.parquet` and logs.
-- The audio pass on the Mac, from the main checkout (`code/`), overnight only (the user games on
-  the Mac), stopped by its PID and its workers' (`pgrep -P`), never `pkill -f`:
+- The audio pass on the Mac, from the main checkout (`code/`), stopped by its PID and its workers'
+  (`pgrep -P`), never `pkill -f`. The user gave the Mac the whole pass (2026-11-29), at `nice -n 10`
+  ([Audio](#audio) says why not 19):
 
   ```bash
   unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
   export HF_HUB_DISABLE_XET=1; set -a; . ./.env; set +a   # HF_TOKEN_AN; never print it
-  nice -n 19 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
-    -m training.finetune.curate_audio --device mps --workers 8 \
+  nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
+    -m training.finetune.curate_audio --device mps --ane --workers 10 \
     --root /Volumes/data/datasets/curation/measures \
     --curation /Volumes/data/datasets/curation/curation.parquet \
-    --corpora en_speech pho vivoice giga >> /Volumes/data/datasets/curation/audio-mac.log 2>&1
+    --corpora pho en_speech vivoice giga >> /Volumes/data/datasets/curation/audio-mac.log 2>&1
   ```
 
-  It plans for ~10 min (each shard's ids from the Hub), then logs a line a shard. A rerun measures
-  only the rows `measures/` lacks; delete any `measures/*/*.tmp` a stop left first.
+  It plans for ~10 min (each measured shard's ids from the Hub), converts the Neural Engine programs
+  into `weights/coreml/` the first time (~1 min), then logs a line a shard. A rerun measures only the
+  rows `measures/` lacks; delete any `measures/*/*.tmp` a stop left first.
