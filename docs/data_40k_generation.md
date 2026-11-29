@@ -1,6 +1,6 @@
 # The 40k-hour generation: what we did
 
-Date: 2026-11-29, 09:00 UTC+7 · Box 62513802 (RTX 5090) · Branch `gen-40k`, PR #224 · Plan:
+Date: 2026-11-29, 09:00 UTC+7 · Box 62513802 (RTX 5090) · PR #224 (merged 2026-11-29) · Plan:
 [data_50k_quality_plan.md](data_50k_quality_plan.md)
 
 We are on step 1 of 4: collecting real speech. All 57 new YODAS3 Vietnamese tars are done (3,568 h of real
@@ -145,4 +145,3 @@ Each check ran on one or two tars without pushing:
   - YODAS3 videos past the 60-min cap (~1.9k h, mostly livestreams);
   - a looser transcript-match threshold for YODAS2;
   - more English instead.
-- **PR #224** (this pipeline) is open for you to test.
