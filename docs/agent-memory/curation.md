@@ -5,7 +5,7 @@ a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: w
 current training data each direction leaves out, by the 40k data-quality plan, and the measures
 behind it.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Gates](#gates) · [Audio](#audio) ·
-[Results](#results) · [Running](#running)
+[Results](#results) · [State](#state) · [Running](#running)
 
 ## Decision
 
@@ -84,12 +84,52 @@ Partial-measure gate run (2026-11-29, after audit fixes; see `docs/data_50k_qual
 - VI→EN: **12,512 h** kept (8,394 h unmeasured) → expected **~11,500–12,000 h** final.
 - EN→VI: **7,858 h** kept (4,065 h unmeasured) → expected **~7,800 h** final (up from ~5,500 h).
 
+## State
+
+The audio pass runs on the Mac now; the box is generating data (user, 2026-11-29) and holds
+nothing of the curation (`/workspace/curate` deleted; its logs, profiles and `curation-v2.parquet`
+are in `/Volumes/data/datasets/curation/box-62513802/`).
+
+- `measures/` holds every measure taken so far, the box's and the Mac's (checksums matched):
+  `en_speech` 1,187 shards, `pho` 109, `vivoice` 442; 2,026,803 rows. `curation.parquet` (md5
+  `d3d393db13c55069b970408ae79a9c4a`) is the table the pass reads, gated by `928aa5e`.
+- None of it is on the Hub: `/Volumes/data/datasets/curation/` (`rows.parquet`,
+  `curation.parquet`, `measures/`) is the only copy.
+- Left to measure (rows not dropped both ways pre-audio and not in `measures/`):
+
+  | Corpus | Rows | Speech embedded | Mac time at 56 PhoAudiobook rows/s |
+  |---|---:|---:|---:|
+  | Libriheavy | 1,465,958 | 8,260 h | ~6.6 h |
+  | GigaSpeech 2 | 3,585,278 | 12,908 h (3,761 h of it the halves) | ~12 h |
+  | PhoAudiobook | 151,646 | 946 h | ~0.8 h |
+  | viVoice, Common Voice | 3,256 | – | minutes |
+
+  Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
+  +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
+  audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).
+- The Mac's earlier pass (the code before `928aa5e`) reached 17 GB with swap full and was stopped.
+  The new code's main process holds up to three `CHUNK` (2,048-row) chunks of `int16` speech (~1.5
+  GB each on Libriheavy) and `AHEAD` (4) shards being read, each twice (Arrow and Python bytes).
+- Speed levers not yet tried, estimated from the numbers above; profile each on a few shards
+  before the full run ([CONTEXT](../../CONTEXT.md)):
+  - finer length buckets for short clips (GigaSpeech 2's padding 28% → ~6%: ~2.3 h);
+  - BatchNorm folded into each convolution (eval mode, the same function; ~36 of ~70 passes over
+    the large activations gone: maybe 10–20%);
+  - GigaSpeech 2's whole-recording embedding from its halves' pooled statistics instead of a third
+    pass (29% of its audio, ~3 h), checked first against the voice gate on ~2,000 rows, since each
+    half normalizes its own filterbank mean;
+  - the trunk on the Neural Engine (Core ML, `inference/tools/coreml.py`) beside the GPU: untested.
+- After the pass: `gate` with `--measures`, the final hours here and in
+  `docs/data_50k_quality_cut.md`, then `curation.parquet` to the Hub.
+- Open for the user: whether VieNeu targets get the 10.5 kHz band gate back ([Audio](#audio)
+  says why they don't; VieNeu's dull band argued for it).
+
 ## Running
 
 ```bash
 python -m training.finetune.curate read --dir /Volumes/data/datasets/curation          # ~40 min, Mac
 python -m training.finetune.curate patch-broken --dir /Volumes/data/datasets/curation  # ~30-90 s
-python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation.parquet
+python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation.parquet  # see below
 python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
   --measures /Volumes/data/datasets/curation/measures                                  # ~1-2 min
 ```
@@ -99,3 +139,18 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
 - `gate` without `--measures` (or with an empty measures directory) applies pre-audio gates only.
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `curation.parquet`
   (54 MB), `measures/<corpus>/<shard>.parquet` and logs.
+- The audio pass on the Mac, from the main checkout (`code/`), overnight only (the user games on
+  the Mac), stopped by its PID and its workers' (`pgrep -P`), never `pkill -f`:
+
+  ```bash
+  unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
+  export HF_HUB_DISABLE_XET=1; set -a; . ./.env; set +a   # HF_TOKEN_AN; never print it
+  nice -n 19 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
+    -m training.finetune.curate_audio --device mps --workers 8 \
+    --root /Volumes/data/datasets/curation/measures \
+    --curation /Volumes/data/datasets/curation/curation.parquet \
+    --corpora en_speech pho vivoice giga >> /Volumes/data/datasets/curation/audio-mac.log 2>&1
+  ```
+
+  It plans for ~10 min (each shard's ids from the Hub), then logs a line a shard. A rerun measures
+  only the rows `measures/` lacks; delete any `measures/*/*.tmp` a stop left first.
