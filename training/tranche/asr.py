@@ -15,7 +15,10 @@ import numpy as np
 URL = "http://localhost:8100/v1/audio/transcriptions"
 RATE = 16_000  # the rate the server hears
 TIMEOUT_S = 60  # a request takes well under a second
-MAX_TOKENS = 512  # a looping transcript comes back long (and scores broken) instead of running on
+# A looping transcript comes back cut (and scores broken) instead of running on: a 16 s row needs ~160 tokens, and
+# 256, not 512, heard 11% more rows/s with 96.7% of 3,000 transcripts identical, the rest loops and noise read as
+# Chinese, as variable as batching alone makes them (98.2-98.6%; tranche-yodas.md#for-a-box-that-only-ingests).
+MAX_TOKENS = 256
 # Connections a pool: httpcore scans a pool's connections on every request, so one pool of 512 cost the client
 # 7.1 ms of CPU a row and capped a GIL-bound process near 150 rows/s; 16 pools of 32 cost 2.1 ms (5090 box, 2026-11-29).
 POOL = 32
