@@ -83,6 +83,8 @@ Each check ran on one or two tars without pushing:
   caption a clip can't get the two-transcriber check, so those videos give nothing.
 - **English, 07:51–08:53**: tars 0000–0021, 967 h kept, ~2.8 min and 44 h a tar, so ~14.7k h from the 335 tars.
   Paused at 08:53 at your request, to tune the transcription server first.
+- **English resumed at 09:17**, sped up (PR #226), with the box for the ingest alone: ~2 min a tar (124 s) against
+  ~3.2 min, so ~11 h for tars 0022–0334.
 
 ### Speed
 
@@ -91,10 +93,17 @@ Each check ran on one or two tars without pushing:
   likely cause was the cleanup session's job on the same GPU (14% of it against the ASR's 42%), so the two took
   turns. Not tuned mid-run, per the project's rule.
 - The cleanup session paused its pass at 07:54 (its user's request), so the box is now the ingest's alone.
-- The English tars are limited by the CPU, not the GPU. Decoding and cutting the audio takes 16.9 of the box's
-  19.2 CPUs, and the transcription server waits for clips: the GPU is ~58% busy at ~250 W of its ~575. Nothing
-  else can use the spare GPU now: translation's model doesn't fit beside the transcription server, and voicing
-  and the cache need translations first. The GPU is the limit from the translation step on.
+- **What held the English tars back** (09:00–09:17 tuning):
+  - The transcription speed (~140 clips/s) was capped by the program sending the clips, not by the server.
+    Its connections were all in one pool, which cost ~7 ms of CPU per clip on a single core. Split into 16
+    pools, it costs ~2 ms, and the server now hears ~220 clips/s.
+  - The box's 19.2 CPUs were oversubscribed: 16 cutting processes plus the server's scheduler and the sender
+    asked for ~19.5, so the box throttled everything, the server too, and the GPU idled. With 14 cutting
+    processes nothing starves.
+  - The server got two scheduling options worth ~8% when the CPU is busy, and 0.85 of the GPU.
+  - Videos whose first sample clips come back in the wrong language skip the rest of their clips.
+- The CPU is now the limit: cutting (decoding the videos and re-encoding the clips) takes the box's CPUs. The
+  GPU is the limit from the translation step on.
 
 ### Sharing the box with the cleanup session
 
@@ -120,8 +129,7 @@ Each check ran on one or two tars without pushing:
 
 ## What's next
 
-1. **English tars 0022–0334**: ~2.8 min a tar, about 15 h, after tuning the transcription server (next
-   session). The tuning matters most for YODAS2 and voicing, where the transcription server sets the pace.
+1. **English tars 0022–0334**: running since 09:17, ~2 min a tar, about 11 h.
 2. **YODAS2 Vietnamese**: about a day. Each row's bandwidth is now measured as the cleanup session measures a
    target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
    enough by bandwidth to be a target.

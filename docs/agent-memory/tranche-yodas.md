@@ -88,39 +88,31 @@ On the RTX 5090 box (19.2 CPUs, 2026-11-25), one tar (8.7 GB, ~15k rows) through
 
 - A and B: the main loop waited on the oldest video, so one hours-long video idled the other
   cutters (GPU at 0% and 1.5 CPUs for stretches).
-- The ASR server alone (`--max-num-seqs 256`, 4 API processes) hears ~104 rows/s (~1,390× real
-  time, SM busy ~90%): 78 at 64 requests in flight, 104 at 256, no more at 512 seqs, 8k or 16k
-  `--max-num-batched-tokens` (2,048 by default), 6 API processes or a compiled audio encoder. So
-  a tar's ASR takes ~145 s, the bound once cutting keeps up. Those are bf16's; the server runs FP8
-  from 2026-11-28 (1.39× on voicing's checks), which keeps ~0.5% fewer rows at the gate, mostly sung
-  Vietnamese it tags Chinese ([tranche-tts](tranche-tts.md#the-check)).
-- At 4 OpenMP threads the server spent 170 CPU-s per 3,000 rows, at 1 thread 71, at the same
-  rows/s; `restart.sh asr` now runs it at 1.
+- The ASR server in bf16 heard ~104 rows/s at 256 in flight, no more at 512 seqs or 8k tokens a step;
+  FP8 from 2026-11-28 (1.39×) keeps ~0.5% fewer rows, mostly sung Vietnamese it tags Chinese
+  ([tranche-tts](tranche-tts.md#the-check)). At 1 OpenMP thread it spends 71 CPU-s per 3,000 rows,
+  at 4 170 (`restart.sh asr` runs 1).
 - Cutting, one core alone: decoding 6.5 CPU-s per hour of video (ffmpeg's Opus decoder; libopus
-  is slower and gives int16), the Opus encode of the rows ~5.7 per hour, scipy's resampling ~1
-  (soxr would be 0.3). With every core busy each runs ~1.5× slower.
-- After G the three stages a tar goes through take about the same: its download ~170 s (8.6 GB at
-  ~50 MB/s), cutting ~110 s (16 processes, the CPU quota full), the ASR ~165 s (17k rows). So
-  `segments` cuts a tar while the next downloads and the one before is heard to its end and
-  written: ~3 min a tar, 1,000 h kept in ~22 tars.
+  is slower and gives int16), the Opus encode of the rows ~5.7 per hour, resampling ~1 (scipy; soxr
+  since 2026-11-29). With every core busy each runs ~1.5× slower.
+- After G: download ~170 s, cutting ~110 s, the ASR ~165 s a tar, each overlapping the others: ~3 min a tar.
 - The download is aria2c over 8 connections since 2026-11-28: on the 5090 box one curl stream got ~40 MB/s, 2 at
   once 73, 4 at once 93, and aria2c `-x8` a whole 8.5 GB tar in under 30 s, so cutting and the ASR bound a tar:
   YODAS3 en 0000 (40.4 h kept) cut in 91 s and heard in 140; vi 0023 at 60 min a video (81.1 h) in 168 and 264. Peak memory: 1.8 GB a cutting process, 7.7 GB
   the main one (the WAVs queued for the ASR).
-- Run E died on an ASR transcript holding a run of hundreds of digits (`num2words` overflows):
-  `filters.spoken` now reads a run of more than 15 digits digit by digit.
 
 ### For a box that only ingests
 
-Each change goes after one stage (measurements in [data-40k](data-40k.md#state) as they come):
-- ASR: `restart.sh asr-ingest` gives the server 0.85 of the GPU and 512 sequences (`ASR_IN_FLIGHT`
-  512). A video's other rows are heard only once one of its 3 probes comes back in the source's
-  language, which saves most of the 7.5% of rows from Thai videos ([Gate](#gate)) and the server's
-  CPU, which shares the quota with the cutters.
-- Cutting: soxr resamples instead of scipy's `resample_poly`, both 48 → 24 kHz and the ASR's
-  24 → 16 kHz (`asr.wav_16k`, voice's checks too).
-- Push: each tar's two files go up in one commit (`repo.push_files`), 4 tars at a time
-  (`PUSHES`). `upload_folder` hashed the whole folder on every push, ~1 GB more each English tar.
+English tars from 0022 (2026-11-29, `restart.sh asr-ingest`): ~124 s a tar against ~190, the ASR ~219 rows/s.
+- The old ~140 rows/s cap was the client: one httpx pool of 512 connections cost 7.1 ms of CPU a row in the
+  GIL-bound main process, 16 pools of 32 (`asr.POOL`) 2.1, and the server ran dry between bursts.
+- The 19.2-CPU quota bounds it: 16 cutters beside the main process, the EngineCore (a full core) and the API
+  processes (~1.3) throttled the whole cgroup, the GPU at ~54%. 14 cutters (the quota less 5) use ~17.9 CPUs,
+  throttled in 12% of periods; cutting bounds a tar.
+- `asr-ingest` (0.85 of the GPU, 512 seqs, async scheduling, 8k tokens a step): 140 rows/s against 130 on
+  3,000 replayed rows beside 16 busy processes. Probe rows (21–261 `unheard` an English tar), soxr, and one
+  commit a tar, 4 at a time (`upload_folder` hashed the whole folder each push).
+- Left: Opus at complexity 3, not 5, would save ~6% of a tar at a small quality cost (not taken).
 
 ## Running
 
