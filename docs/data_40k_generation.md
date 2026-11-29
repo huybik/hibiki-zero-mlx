@@ -1,10 +1,11 @@
 # The 40k-hour generation: what we did
 
-Date: 2026-11-29, 08:30 UTC+7 · Box 62513802 (RTX 5090) · Branch `gen-40k`, PR #224 · Plan:
+Date: 2026-11-29, 09:00 UTC+7 · Box 62513802 (RTX 5090) · Branch `gen-40k`, PR #224 · Plan:
 [data_50k_quality_plan.md](data_50k_quality_plan.md)
 
 We are on step 1 of 4: collecting real speech. All 57 new YODAS3 Vietnamese tars are done (3,568 h of real
-Vietnamese kept), and the English tars started at 07:51 today.
+Vietnamese kept), and English tars 0000–0021 (967 h). The run is paused since 08:53, to speed up the
+transcription server before going on.
 
 Real Vietnamese is coming in lower than planned. About 13.3k h is reachable, against the 20k target. English
 should reach its 20k.
@@ -22,7 +23,7 @@ should reach its 20k.
 
 | Language | Source | Expected | Why |
 |---|---|---|---|
-| English | YODAS3 `data/en`, tars 0000–0334 | ~14.3k h | Spontaneous YouTube speech of every genre, the English the plan says is missing. Videos capped at 20 min, so the hours come from many speakers. |
+| English | YODAS3 `data/en`, tars 0000–0334 | ~14.7k h | Spontaneous YouTube speech of every genre, the English the plan says is missing. Videos capped at 20 min, so the hours come from many speakers. |
 | Vietnamese | YODAS3 `data/vi`, tars 0023–0079 | 3,568 h (planned 4.7k) | The rest of YODAS3's Vietnamese (the pilot used 0000–0022). Videos capped at 60 min, since the pool is short. |
 | Vietnamese | YODAS2 `vi` (vi100 and vi101 first, then vi000) | ~4.7k h | The only other large open Vietnamese corpus; needed a new cutter (below). |
 
@@ -80,8 +81,8 @@ Each check ran on one or two tars without pushing:
   later tars have more music and fail the check more often. And the corpus's last tars hold almost no captions:
   0076 is a third of a tar, 0077 and 0078 have none (1,199 videos), 0079 one captioned video of 21. Without a
   caption a clip can't get the two-transcriber check, so those videos give nothing.
-- **English, from 07:51**: tars 0000–0013 by 08:28, ~2.7 min and 42.6 h of real English kept a tar, so ~14.3k h
-  from the 335 tars.
+- **English, 07:51–08:53**: tars 0000–0021, 967 h kept, ~2.8 min and 44 h a tar, so ~14.7k h from the 335 tars.
+  Paused at 08:53 at your request, to tune the transcription server first.
 
 ### Speed
 
@@ -114,12 +115,13 @@ Each check ran on one or two tars without pushing:
 
 | | Existing, after cleanup (est.) | New from this run | Total |
 |---|---:|---:|---:|
-| Real English | ~6–7k h | ~14.3k h (YODAS3 en) | ~20–21k h |
+| Real English | ~6–7k h | ~14.7k h (YODAS3 en) | ~20–21k h |
 | Real Vietnamese | ~5k h | 3,568 h (YODAS3 vi) + ~4.7k h (YODAS2) | ~13.3k h |
 
 ## What's next
 
-1. **English tars 0000–0334**: ~2.7 min a tar, done around 23:00 on Nov 29.
+1. **English tars 0022–0334**: ~2.8 min a tar, about 15 h, after tuning the transcription server (next
+   session). The tuning matters most for YODAS2 and voicing, where the transcription server sets the pace.
 2. **YODAS2 Vietnamese**: about a day. Each row's bandwidth is now measured as the cleanup session measures a
    target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
    enough by bandwidth to be a target.
