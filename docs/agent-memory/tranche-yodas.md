@@ -36,7 +36,9 @@ YODAS3's Vietnamese (12.6k h in 44k YouTube videos, none in YODAS v1/v2) is the 
   which decoded whole held 15+ GB in one cutting process (48 kHz stereo) and cut hours of rows that
   the cap then dropped.
 - Every row is heard by the ASR server (Qwen3-ASR-1.7B, `asr.Client`, 16 kHz WAV, language
-  detected, 3 tries on a dropped connection) and the transcript becomes the row's `text`; `<source>/asr_vi/<tar>`
+  detected, 3 tries on a dropped connection) and the transcript becomes the row's `text`. A
+  video's 3 probe rows, spread over it, go first (`hear_video`); its other rows are heard only if
+  one probe is heard in the source's language, else they are dropped as `unheard` (the Thai videos below); `<source>/asr_vi/<tar>`
   stores it again, its language and its CER against the caption over `spoken` (`asr.cer`, as voice.py scores its
   Vietnamese; English rows `asr_en`, numbers written out in English). So voice.py's and the cache build's
   gate see the same CER as ingest did. From tar 0023 (and for all of `yodas_en`) it also stores the video's
@@ -86,49 +88,52 @@ On the RTX 5090 box (19.2 CPUs, 2026-11-25), one tar (8.7 GB, ~15k rows) through
 
 - A and B: the main loop waited on the oldest video, so one hours-long video idled the other
   cutters (GPU at 0% and 1.5 CPUs for stretches).
-- The ASR server alone (`--max-num-seqs 256`, 4 API processes) hears ~104 rows/s (~1,390× real
-  time, SM busy ~90%): 78 at 64 requests in flight, 104 at 256, no more at 512 seqs, 8k or 16k
-  `--max-num-batched-tokens` (2,048 by default), 6 API processes or a compiled audio encoder. So
-  a tar's ASR takes ~145 s, the bound once cutting keeps up. Those are bf16's; the server runs FP8
-  from 2026-11-28 (1.39× on voicing's checks), which keeps ~0.5% fewer rows at the gate, mostly sung
-  Vietnamese it tags Chinese ([tranche-tts](tranche-tts.md#the-check)).
-- At 4 OpenMP threads the server spent 170 CPU-s per 3,000 rows, at 1 thread 71, at the same
-  rows/s; `restart.sh asr` now runs it at 1.
+- The ASR server in bf16 heard ~104 rows/s at 256 in flight, no more at 512 seqs or 8k tokens a step;
+  FP8 from 2026-11-28 (1.39×) keeps ~0.5% fewer rows, mostly sung Vietnamese it tags Chinese
+  ([tranche-tts](tranche-tts.md#the-check)). At 1 OpenMP thread it spends 71 CPU-s per 3,000 rows,
+  at 4 170 (`restart.sh asr` runs 1).
 - Cutting, one core alone: decoding 6.5 CPU-s per hour of video (ffmpeg's Opus decoder; libopus
-  is slower and gives int16), the Opus encode of the rows ~5.7 per hour, scipy's resampling ~1
-  (soxr would be 0.3). With every core busy each runs ~1.5× slower.
-- After G the three stages a tar goes through take about the same: its download ~170 s (8.6 GB at
-  ~50 MB/s), cutting ~110 s (16 processes, the CPU quota full), the ASR ~165 s (17k rows). So
-  `segments` cuts a tar while the next downloads and the one before is heard to its end and
-  written: ~3 min a tar, 1,000 h kept in ~22 tars.
+  is slower and gives int16), the Opus encode of the rows ~5.7 per hour, resampling ~1 (scipy; soxr
+  since 2026-11-29). With every core busy each runs ~1.5× slower.
+- After G: download ~170 s, cutting ~110 s, the ASR ~165 s a tar, each overlapping the others: ~3 min a tar.
 - The download is aria2c over 8 connections since 2026-11-28: on the 5090 box one curl stream got ~40 MB/s, 2 at
   once 73, 4 at once 93, and aria2c `-x8` a whole 8.5 GB tar in under 30 s, so cutting and the ASR bound a tar:
   YODAS3 en 0000 (40.4 h kept) cut in 91 s and heard in 140; vi 0023 at 60 min a video (81.1 h) in 168 and 264. Peak memory: 1.8 GB a cutting process, 7.7 GB
   the main one (the WAVs queued for the ASR).
-- Run E died on an ASR transcript holding a run of hundreds of digits (`num2words` overflows):
-  `filters.spoken` now reads a run of more than 15 digits digit by digit.
 
+### For a box that only ingests
+
+English tars from 0022 (2026-11-29, `restart.sh asr-ingest`): ~124 s a tar against ~190, the ASR ~219 rows/s.
+- The old ~140 rows/s cap was the client: one httpx pool of 512 connections cost 7.1 ms of CPU a row in the
+  GIL-bound main process, 16 pools of 32 (`asr.POOL`) 2.1, and the server ran dry between bursts.
+- The 19.2-CPU quota bounds it: 16 cutters beside the main process, the EngineCore (a full core) and the API
+  processes (~1.3) throttled the whole cgroup, the GPU at ~54%. 14 cutters (the quota less 5) use ~17.9 CPUs,
+  throttled in 12% of periods; cutting bounds a tar.
+- `asr-ingest` (0.85 of the GPU, 512 seqs, async scheduling, 8k tokens a step): 140 rows/s against 130 on 3,000
+  replayed rows beside 16 busy processes. Also probe rows (11–383 `unheard` an English tar), soxr, one commit a tar.
+  Opus at complexity 3, not 5, would save ~6% of a tar more (not taken: a quality cost).
 
 ## Running
 
-On the box, the ASR server up first (`restart.sh asr`; for ingest alone it may take 0.8 of the GPU,
-e.g. `--gpu-memory-utilization 0.8 --max-num-seqs 256 --max-model-len 4096`), from the repo root
-with `HF_TOKEN_AN` in the environment:
+On the box, the ASR server up first (`restart.sh asr`, or `restart.sh asr-ingest` when ingest has
+the box to itself; each stops the other, as both serve :8100), from the repo root with `HF_TOKEN_AN`
+in the environment:
 
 ```text
 /workspace/envs/ingest/bin/python -m training.tranche.ingest --root <root> segments yodas --shards 0:23
 ```
 
 - It writes `<root>/yodas/asr_vi/<tar>.parquet`, then `<root>/yodas/segments/<tar>.parquet`, and
-  pushes both folders after each tar, asr_vi first, in one thread. A rerun first pushes what an
+  commits both to the Hub together after each tar, then deletes the segments here (~0.75 GB a tar; translation
+  reads their text columns from the Hub, voice and the cache fetch them). A rerun first pushes, in one commit, the files an
   earlier run wrote but did not push, and skips every tar whose segments are written or on the Hub:
   cut again, a tar gives other rows (the ASR's batches vary) under English already made from the
   first. A tar with segments but no asr_vi, here or on the Hub, stops the run. So a check
   (`--no-push`, another `--root`) takes a tar not yet on the Hub (0023 on).
-- A push uploads the part's whole folder: two boxes must not ingest the same tars.
+- Two boxes must not ingest the same tars: each would commit its own rows for them.
   Translation and voice find shards on the Hub, so they follow the pushes (the 5090 box uploaded at
   ~2–5 MB/s, ~0.65 GB of segments a tar).
-- `--workers` is the cutting processes, the CPU quota less 3 by default (16 of 19.2 on the 5090).
+- `--workers` is the cutting processes, the CPU quota less 5 by default (14 of 19.2 on the 5090).
 - A cutting process once died of heap corruption in native code (`malloc_consolidate(): invalid chunk size`, while
   cutting vi 0068, ~26k videos into the 40k run), which stops the run with a `BrokenProcessPool`; the tar cut
   again passed, so it is no one video. A restart resumes at the first tar not written, losing the tar then being

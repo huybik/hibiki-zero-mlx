@@ -113,7 +113,7 @@ def an_token() -> str:
 
 def part_file(root: Path, source: str, part: str, name: str) -> Path:
     """A shard's part (segments, text_en, en_audio, asr_vi): the box's own copy under `root` where a
-    stage wrote one (each writes whole, by a rename, and keeps it after pushing), else the Hub's (the
+    stage wrote one (each writes whole, by a rename, and keeps it after pushing, but ingest its segments), else the Hub's (the
     HF cache keeps it). The box's downloads through Xet run ~5 MB/s (`HF_HUB_DISABLE_XET=1`: ~140 MB/s), and a second copy in
     the HF cache doubles a shard's disk."""
     local = root / source / part / name
@@ -150,29 +150,50 @@ def push(root: Path, source: str, part: str) -> None:
     api = HfApi(token=an_token())
     repo, folder, pattern = ((CACHE_REPO, root / "cache", f"{source}/*.pt") if part == "cache"
                              else (REPO, root, f"{source}/{part}/*.parquet"))
-    # upload_folder never creates the repo, so a missing one fails instead of appearing ungated.
-    if not api.dataset_info(repo).gated:
-        raise SystemExit(f"{repo} is not gated: its sources may go only to those who accept their terms")
+    gated(api, repo)
     api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=folder, allow_patterns=[pattern],
                       commit_message=f"{source} {part}")
 
 
-def push_part(root: Path, source: str, part: str) -> None:
-    """`push`, tried again after a transient Hub error, for the stages that push as they go."""
+def gated(api, repo: str) -> None:
+    """Stop unless the repo is gated. A commit never creates the repo, so a missing one fails
+    instead of appearing ungated."""
+    if not api.dataset_info(repo).gated:
+        raise SystemExit(f"{repo} is not gated: its sources may go only to those who accept their terms")
+
+
+def push_files(root: Path, paths: list[str], what: str) -> None:
+    """Commit these files under `root` to REPO at the same paths, in one commit, only while it is
+    gated: unlike `push`, which hashes its whole folder again on every call, only these are read."""
+    from huggingface_hub import CommitOperationAdd, HfApi
+
+    api = HfApi(token=an_token())
+    gated(api, REPO)
+    api.create_commit(REPO, [CommitOperationAdd(p, root / p) for p in paths], commit_message=what,
+                      repo_type="dataset")
+
+
+def retried(what: str, fn, *args) -> None:
+    """A push `fn(*args)`, tried again after a transient Hub error, for the stages that push as they go."""
     an_token()  # a missing token is not a Hub error: fail now, not after the retries
     for attempt in range(4):
         try:
-            push(root, source, part)
-            log(f"pushed {source} {part}")
+            fn(*args)
+            log(f"pushed {what}")
             return
         except Exception as exc:  # noqa: BLE001 - the Hub's 5xx and timeouts come as many types
             # Printed here too: a push in a thread (`Pushes`) may never have its error read when the
             # stage fails first.
             again = f"again in {60 * 2 ** attempt} s" if attempt < 3 else "giving up"
-            log(f"push {source} {part} failed ({type(exc).__name__}: {exc}); {again}")
+            log(f"push {what} failed ({type(exc).__name__}: {exc}); {again}")
             if attempt == 3:
                 raise
             time.sleep(60 * 2 ** attempt)
+
+
+def push_part(root: Path, source: str, part: str) -> None:
+    """`push`, tried again after a transient Hub error."""
+    retried(f"{source} {part}", push, root, source, part)
 
 
 class Pushes:

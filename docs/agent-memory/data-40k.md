@@ -91,36 +91,20 @@ What each stage changed for the plan (its section in brackets):
 
 ## State
 
-- Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)). Shared with the
-  cleanup session's audio pass (hibiki-zero-5d; 2026-11-29, user), in tmux `curate` and `/workspace/curate`, at
-  16 workers while the ingest is stopped (from 08:54 UTC+7; 12 agreed beside the ingest), HNR on the GPU beside its
-  speaker encoder (PR #225's code). Message it to stop by PID before an ASR sweep, and to drop to 12 before the
-  ingest resumes; tell it the tuned server's GPU memory. Beside it, at `nice -n 19`, its workers
-  still spent the CPU quota ([tranche-box](tranche-box.md#operating): ~10.5 min a Vietnamese tar beside its 17,
-  ~7 beside 8, ~6 alone), and its WeSpeaker pass on the GPU (14% of the SMs against the ASR server's 42%) left
-  the ASR ~80 rows/s against ~140 alone. The ASR server runs at 0.6 of the GPU without MPS so that pass fits
-  beside it and a crash of one process cannot take down the other (the MPS fault in tranche-box).
-- Ingest from `/workspace/wt-gen40k` (detached at 769c6eb) into `/workspace/tranche/repo`, log
-  `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079 (done 2026-11-29 07:41 UTC+7), then `yodas_en`
-  0000–0021 (07:51–08:53: 967 h kept, ~2.8 min and 44 h a tar, so ~14.7k h from 0000–0334), **stopped at 08:53**
-  at the user's request to tune the ASR server first. The English tars are CPU-bound: their 16 cutting processes
-  take 16.9 of the 19.2 CPUs, and the ASR server waits on them (0–245 rows running, none queued; the GPU ~58% busy
-  at ~250 W, 30 s sampled 08:20). Resume with `setsid -f bash -c "echo \$\$ > /workspace/logs/gen40k-ingest.pid;
-  exec /workspace/gen40k/ingest.sh" >> /workspace/logs/gen40k-ingest.log 2>&1 < /dev/null` (it skips the tars
-  written, and pushes first what was written but not pushed). Then `yodas2` (vi100 and vi101 first, `--shards
-  465:`, then vi000), after moving `wt-gen40k` to this branch's head for its measured bandwidth. Checks at
+- Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)), the ingest's alone
+  from 2026-11-29 (user: "we have the full box for ingest only"); the cleanup session's audio pass is stopped.
+- Ingest from `/workspace/wt-ingest` (detached at PR #226's head) into `/workspace/tranche/repo`, log
+  `/workspace/logs/gen40k-ingest.log`, beside `restart.sh asr-ingest` (from that worktree): `yodas` tars 0023–0079
+  (done 2026-11-29 07:41 UTC+7), then `yodas_en` 0000–0334 (0000–0021 at ~2.8 min a tar, 44 h each; from 0022, tuned
+  by 09:47 UTC+7, ~124 s a tar, so ~11 h for the rest; [tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)).
+  Resume with `setsid -f bash -c "echo \$\$ > /workspace/logs/gen40k-ingest.pid; exec /workspace/gen40k/ingest.sh"
+  >> /workspace/logs/gen40k-ingest.log 2>&1 < /dev/null` (it skips the tars written, and pushes first what was
+  written but not pushed). Then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000). Checks at
   `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in [tranche-yodas](tranche-yodas.md#gate)),
   YODAS2 [above](#yodas2).
-- Next, before the ingest goes on (user, 2026-11-29): tune the ASR server, which sets YODAS2's pace (its WAV is
-  cheap to cut) and voicing's checks. Its counters over 2.37M rows: ~117 prompt and ~38 output tokens a row, ~1.7 s
-  decoding a row (~43 ms a token, slow for 1.7B), its EngineCore at a full core. It runs vLLM 0.14.0 at 0.6 of the
-  GPU (24.6 GB; `/workspace/gen40k/asr_ingest.sh` says 0.8), 256 seqs, max_num_batched_tokens at vLLM's 2048,
-  prefix caching on, the audio encoder not compiled. To sweep, each a restart: max_num_batched_tokens 8k and 16k
-  (also the encoder's budget), `compile_mm_encoder`, 512 seqs with 512 in flight (`yodas.ASR_IN_FLIGHT`), two
-  engines on the GPU if the EngineCore is the limit, an output cap of 256 (`asr.MAX_TOKENS`; 2,588 rows hit 512),
-  prefix caching off. Measure by replaying ~3,000 rows' 16 kHz WAV from a written tar at saturation: rows/s (~140
-  alone now), GPU memory, the server's CPU, and transcripts against the current server's. For the English tars the
-  cutters are the limit: profile them too (webm decode, Opus encode, the 24→16 kHz resample).
+- The ASR server's tuning (2026-11-29): the client's pools, 14 cutters, async scheduling and 8k tokens a step
+  ([tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)). Not yet swept: `compile_mm_encoder`, an output
+  cap of 256 (`asr.MAX_TOKENS`; 2,588 rows hit 512), prefix caching off, transcripts against the old server's.
 - Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
   and the cache build, each over all of the ingest's shards in turn: ~49 h of translation for ~8.9M rows at ~51
   rows/s, the whole GPU (the ASR server stopped).
