@@ -36,7 +36,9 @@ YODAS3's Vietnamese (12.6k h in 44k YouTube videos, none in YODAS v1/v2) is the 
   which decoded whole held 15+ GB in one cutting process (48 kHz stereo) and cut hours of rows that
   the cap then dropped.
 - Every row is heard by the ASR server (Qwen3-ASR-1.7B, `asr.Client`, 16 kHz WAV, language
-  detected, 3 tries on a dropped connection) and the transcript becomes the row's `text`; `<source>/asr_vi/<tar>`
+  detected, 3 tries on a dropped connection) and the transcript becomes the row's `text`. A
+  video's 3 probe rows, spread over it, go first (`hear_video`); its other rows are heard only if
+  one probe is heard in the source's language, else they are dropped as `unheard` (the Thai videos below); `<source>/asr_vi/<tar>`
   stores it again, its language and its CER against the caption over `spoken` (`asr.cer`, as voice.py scores its
   Vietnamese; English rows `asr_en`, numbers written out in English). So voice.py's and the cache build's
   gate see the same CER as ingest did. From tar 0023 (and for all of `yodas_en`) it also stores the video's
@@ -108,24 +110,35 @@ On the RTX 5090 box (19.2 CPUs, 2026-11-25), one tar (8.7 GB, ~15k rows) through
 - Run E died on an ASR transcript holding a run of hundreds of digits (`num2words` overflows):
   `filters.spoken` now reads a run of more than 15 digits digit by digit.
 
+### For a box that only ingests
+
+Each change goes after one stage (measurements in [data-40k](data-40k.md#state) as they come):
+- ASR: `restart.sh asr-ingest` gives the server 0.85 of the GPU and 512 sequences (`ASR_IN_FLIGHT`
+  512). A video's other rows are heard only once one of its 3 probes comes back in the source's
+  language, which saves most of the 7.5% of rows from Thai videos ([Gate](#gate)) and the server's
+  CPU, which shares the quota with the cutters.
+- Cutting: soxr resamples instead of scipy's `resample_poly`, both 48 → 24 kHz and the ASR's
+  24 → 16 kHz (`asr.wav_16k`, voice's checks too).
+- Push: each tar's two files go up in one commit (`repo.push_files`), 4 tars at a time
+  (`PUSHES`). `upload_folder` hashed the whole folder on every push, ~1 GB more each English tar.
 
 ## Running
 
-On the box, the ASR server up first (`restart.sh asr`; for ingest alone it may take 0.8 of the GPU,
-e.g. `--gpu-memory-utilization 0.8 --max-num-seqs 256 --max-model-len 4096`), from the repo root
-with `HF_TOKEN_AN` in the environment:
+On the box, the ASR server up first (`restart.sh asr`, or `restart.sh asr-ingest` when ingest has
+the box to itself; each stops the other, as both serve :8100), from the repo root with `HF_TOKEN_AN`
+in the environment:
 
 ```text
 /workspace/envs/ingest/bin/python -m training.tranche.ingest --root <root> segments yodas --shards 0:23
 ```
 
 - It writes `<root>/yodas/asr_vi/<tar>.parquet`, then `<root>/yodas/segments/<tar>.parquet`, and
-  pushes both folders after each tar, asr_vi first, in one thread. A rerun first pushes what an
+  commits both to the Hub together after each tar. A rerun first pushes, in one commit, the files an
   earlier run wrote but did not push, and skips every tar whose segments are written or on the Hub:
   cut again, a tar gives other rows (the ASR's batches vary) under English already made from the
   first. A tar with segments but no asr_vi, here or on the Hub, stops the run. So a check
   (`--no-push`, another `--root`) takes a tar not yet on the Hub (0023 on).
-- A push uploads the part's whole folder: two boxes must not ingest the same tars.
+- Two boxes must not ingest the same tars: each would commit its own rows for them.
   Translation and voice find shards on the Hub, so they follow the pushes (the 5090 box uploaded at
   ~2–5 MB/s, ~0.65 GB of segments a tar).
 - `--workers` is the cutting processes, the CPU quota less 3 by default (16 of 19.2 on the 5090).

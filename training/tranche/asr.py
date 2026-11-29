@@ -5,7 +5,6 @@ with the language detected (yodas.py), voice.py its tries with the language forc
 from __future__ import annotations
 
 import io
-import math
 import time
 
 import numpy as np
@@ -17,13 +16,13 @@ MAX_TOKENS = 512  # a looping transcript comes back long (and scores broken) ins
 
 
 def wav_16k(pcm: np.ndarray, rate: int) -> bytes:
-    """Mono PCM at `rate` -> the 16-bit 16 kHz WAV the server hears, resampled by scipy."""
+    """Mono PCM at `rate` -> the 16-bit 16 kHz WAV the server hears, resampled by soxr (~3x scipy's
+    resample_poly's speed)."""
     import soundfile as sf
-    from scipy.signal import resample_poly
+    import soxr
 
-    g = math.gcd(RATE, rate)
     buf = io.BytesIO()
-    sf.write(buf, resample_poly(pcm, RATE // g, rate // g).astype(np.float32), RATE, subtype="PCM_16", format="WAV")
+    sf.write(buf, soxr.resample(pcm, rate, RATE), RATE, subtype="PCM_16", format="WAV")
     return buf.getvalue()
 
 

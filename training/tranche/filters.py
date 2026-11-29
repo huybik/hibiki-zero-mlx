@@ -135,10 +135,13 @@ def magnitudes(text: str) -> list[int]:
     return [words.count(m) for m in MAGNITUDES]
 
 
+LANGUAGES = {"vi": "Vietnamese", "en": "English"}  # a source's language as Qwen3-ASR names it
+
+
 def vi_gate(row: dict, max_cer: float = MAX_CER) -> str | None:
     """The first Vietnamese-side filter that drops a row (its `text` and its asr_vi part's columns):
     the cache build drops such rows, so voice.py does not voice them."""
-    if row["language"] != "Vietnamese":
+    if row["language"] != LANGUAGES["vi"]:
         return f"language {row['language'] or 'none'}"
     if round(row["cer"], 6) > max_cer:  # float32: 0.1 is stored as 0.10000000149
         return f"CER {round(row['cer'], 6)} over {max_cer}"
@@ -151,7 +154,7 @@ def vi_gate(row: dict, max_cer: float = MAX_CER) -> str | None:
 def en_gate(row: dict, max_cer: float = MAX_CER) -> str | None:
     """The first English-side filter that drops a row of an English source (its `text`, the caption, and its asr_en
     part's columns): heard as another language, or its transcript and the caption far apart."""
-    if row["language"] != "English":
+    if row["language"] != LANGUAGES["en"]:
         return f"language {row['language'] or 'none'}"
     if round(row["cer"], 6) > max_cer:
         return f"CER {round(row['cer'], 6)} over {max_cer}"

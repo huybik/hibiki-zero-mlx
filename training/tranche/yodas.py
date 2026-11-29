@@ -10,8 +10,9 @@ RUN_GAP_S apart and with no tag ("[âm nhạc]", "[Music]") between them, the lo
 video (a longer run cut at a pause), are decoded alone and cut into rows of ROW_S at the quietest point of the widest
 pause between two words, a SHORT_SHARE of the cuts to SHORT_S-ROW_S[0] instead; a run too short for one, a turn of
 SHORT_S or more, is a row whole. Every row is heard by
-the ASR server (`asr.Client`, its language detected), whose transcript becomes the row's `text`; its CER against the
-caption (`asr.cer`, in the source's language) is the row's check. Written per tar, both pushed as they come:
+the ASR server (`asr.Client`, its language detected; a video's other rows only if one of a few probe rows is heard in
+the source's language), whose transcript becomes the row's `text`; its CER against the caption (`asr.cer`, in the
+source's language) is the row's check. Written per tar, both pushed in one commit as they come:
   <root>/<source>/segments/<tar>.parquet   the segments' schema (repo.SCHEMA); doc the video, speaker none
   <root>/<source>/asr_<lang>/<tar>.parquet the transcript again (asr_<lang>), its language, its CER against the
                                            caption (the gates' `cer`, as every source's asr_vi), the video's
@@ -30,10 +31,12 @@ import random
 import re
 import subprocess
 import tarfile
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 from typing import NamedTuple
@@ -65,7 +68,9 @@ SEEK_S = 1.0  # a run's audio is decoded from this long before its span: the Opu
 TAG = re.compile(r"^\s*(\[[^\]]*\]\s*)+$")  # "[âm nhạc]", "[tiếng cười]", "[ __ ]": no speech, or censored
 MAX_TAG_SHARE = 0.2  # videos whose cues are more often tags are music, not speech
 IN_FLIGHT = 2  # videos queued per cutting process
-ASR_IN_FLIGHT = 256  # the server's batch (--max-num-seqs): 78 rows/s at 64 in flight, 104 at 256, no more at 512
+ASR_IN_FLIGHT = 512  # the server's batch (`restart.sh asr-ingest`'s --max-num-seqs)
+PROBE_ROWS = 3  # a video's rows heard first, spread over it: its others only if one is in the source's language
+PUSHES = 4  # tars' commits uploading at once
 ASR_TRIES = 3  # the server drops an idle keep-alive connection now and then: sent again at once
 
 
@@ -173,8 +178,8 @@ def cut_run(pcm: np.ndarray, off: float, run: list[tuple[float, str]], lo: float
 def decode(container, stream, a: float, b: float) -> tuple[np.ndarray, float]:
     """A video's audio from SEEK_S before a to just past b seconds, mono at RATE, and the time its
     first sample is at: only the chosen runs are decoded, not the hours of video around them.
-    Resampled by scipy: PyAV's AudioResampler starts a thread per host CPU, as training.audio.decode says."""
-    from scipy.signal import resample_poly
+    Resampled by soxr: PyAV's AudioResampler starts a thread per host CPU, as training.audio.decode says."""
+    import soxr
 
     container.seek(int(max(0.0, a - SEEK_S) / stream.time_base), stream=stream)
     chunks, off = [], None
@@ -186,10 +191,8 @@ def decode(container, stream, a: float, b: float) -> tuple[np.ndarray, float]:
     if not chunks:
         return np.zeros(0, np.float32), a
     pcm = np.concatenate(chunks, axis=-1)
-    rate = stream.codec_context.sample_rate
-    g = np.gcd(RATE, rate)
     pcm = pcm.mean(axis=0) if pcm.shape[0] > 1 else pcm[0]
-    return resample_poly(pcm, RATE // g, rate // g).astype(np.float32), off
+    return soxr.resample(pcm, stream.codec_context.sample_rate, RATE).astype(np.float32, copy=False), off
 
 
 def spread_db(clip: np.ndarray) -> float:
@@ -283,9 +286,50 @@ def download(url: str, dst: Path) -> Path:
     return dst
 
 
-def hear_rows(rows: list[dict], hearer, pool: ThreadPoolExecutor) -> list[Future]:
-    """Each row's clip heard (`asr.Client.hear`, the language detected) in `pool`."""
-    return [pool.submit(hearer.hear, row.pop("wav")) for row in rows]
+def hear_video(rows: list[dict], language: str, hearer, pool: ThreadPoolExecutor) -> list[Future]:
+    """A video's rows' clips heard (`asr.Client.hear`, the language detected) in `pool`, a future per
+    row. PROBE_ROWS of them, spread over the video, go first; the others only once one of those is
+    heard in `language`, else their futures give None: a video captioned as Vietnamese but spoken in
+    Thai (7.5% of YODAS3 vi tar 0000's rows) costs the ASR its probes, not all its rows."""
+    wavs = [row.pop("wav") for row in rows]
+    step = max(1, math.ceil(len(rows) / PROBE_ROWS))
+    probes = list(range(0, len(rows), step))
+    rest = [i for i in range(len(rows)) if i % step]
+    futures: list[Future] = [Future() for _ in rows]
+    left, lock = [len(probes)], threading.Lock()
+
+    def send(i: int, then) -> None:
+        wav, wavs[i] = wavs[i], None  # held only until sent, as the WAVs of a whole tar are GBs
+        pool.submit(hearer.hear, wav).add_done_callback(partial(then, i))
+
+    def heard(i: int, done: Future) -> None:
+        if (exc := done.exception()) is not None:
+            futures[i].set_exception(exc)
+        else:
+            futures[i].set_result(done.result())
+
+    def probed(i: int, done: Future) -> None:
+        heard(i, done)
+        with lock:
+            left[0] -= 1
+            if left[0]:
+                return
+        try:
+            spoken = any(futures[j].exception() is None and futures[j].result()[0] == language for j in probes)
+            for j in rest:
+                if spoken:
+                    send(j, heard)
+                else:
+                    wavs[j] = None
+                    futures[j].set_result(None)
+        except Exception as exc:  # the pool shut down (the stage failed): the rows fail rather than hang
+            for j in rest:
+                if not futures[j].done():
+                    futures[j].set_exception(exc)
+
+    for i in probes:
+        send(i, probed)
+    return futures
 
 
 def tar_videos(source: str, tar: Path, row_s: tuple[float, float]) -> Iterator[tuple]:
@@ -328,6 +372,10 @@ def tar_shard(source: str, name: str, jobs: Iterator[tuple], cutters: ProcessPoo
     """Cut one fetched shard (its cutting jobs, `Corpus.jobs`) and send its rows to the ASR. Returns once it is cut,
     with the future (in `finisher`) that gates the heard rows, writes the shard's segments and asr parquets and gives
     its stats line: the next shard is cut while the ASR hears this one's last rows."""
+    from training.tranche.filters import LANGUAGES
+    from training.tranche.repo import SOURCES
+
+    language = LANGUAGES[SOURCES[source].lang]
     began = time.monotonic()
     videos, why = 0, Counter()
     pending: set[Future] = set()
@@ -337,7 +385,7 @@ def tar_shard(source: str, name: str, jobs: Iterator[tuple], cutters: ProcessPoo
         for done in finished:
             rows, reason = done.result()
             why[reason or "rows"] += 1
-            heard.extend(zip(rows, hear_rows(rows, hearer, asr_pool), strict=True))
+            heard.extend(zip(rows, hear_video(rows, language, hearer, asr_pool), strict=True))
 
     for job in jobs:
         pending.add(cutters.submit(*job))
@@ -364,7 +412,10 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
     heard_col = f"asr_{src.lang}"
     kept, asr_rows, reasons, cers = [], [], Counter(), []
     for row, future in heard:
-        language, text = future.result()
+        if (got := future.result()) is None:
+            reasons["unheard"] += 1  # its video's probes were in another language
+            continue
+        language, text = got
         words = row.pop("caption")
         quality = {"bandwidth_hz": row.pop("bandwidth_hz"), "spread_db": row.pop("spread_db")}
         cer = score(words, text, src.lang)
@@ -402,8 +453,8 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
 
 def segments(args: argparse.Namespace) -> None:
     """Every picked tar whose segments are neither written nor on the Hub: one is cut while the next
-    downloads and the one before is heard to its end and written. First pushes what an earlier run
-    wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
+    downloads and the one before is heard to its end and written; each written tar's two files go to
+    the Hub in one commit, PUSHES at once. First pushes what an earlier run wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
     vary), so a tar on the Hub, which translation and voice may have read, is never cut again."""
     import os
 
@@ -411,7 +462,7 @@ def segments(args: argparse.Namespace) -> None:
 
     from training.paths import cpu_budget
     from training.tranche import asr
-    from training.tranche.repo import REPO, SOURCES, Pushes, an_token, push_part, shard_files
+    from training.tranche.repo import REPO, SOURCES, an_token, push_files, retried, shard_files
 
     source = args.source
     src = SOURCES[source]
@@ -429,11 +480,11 @@ def segments(args: argparse.Namespace) -> None:
                          "delete their segments (and anything made from them) to cut them again")
     todo = [stem for stem in picked if not has("segments", stem)]
     log(f"{source}: {len(todo)} of {len(picked)} picked tars to cut, of {len(files)}")
-    if args.push:
-        for part in parts:
-            local = {p.stem for p in (args.root / source / part).glob("*.parquet")}
-            if any(f"{source}/{part}/{stem}.parquet" not in hub for stem in local):
-                push_part(args.root, source, part)
+    if args.push and (unpushed := [f"{source}/{part}/{p.name}" for part in parts
+                                   for p in sorted((args.root / source / part).glob("*.parquet"))
+                                   if f"{source}/{part}/{p.name}" not in hub]):
+        retried(f"{len(unpushed)} files an earlier run wrote", push_files, args.root, unpushed,
+                f"{source}: earlier tars")
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[var] = "1"
     workers = args.workers or max(1, int(cpu_budget()) - 3)  # the main process, the ASR client and the pushes
@@ -442,33 +493,40 @@ def segments(args: argparse.Namespace) -> None:
     hearer = asr.Client(asr.URL, ASR_IN_FLIGHT, tries=ASR_TRIES, pause_s=0)
     fetch = ThreadPoolExecutor(1, thread_name_prefix="download")
     finisher = ThreadPoolExecutor(1, thread_name_prefix="finish")
+    pusher = ThreadPoolExecutor(PUSHES, thread_name_prefix="push")
     scratch = args.root / source / ".download"
     url = lambda f: f"https://huggingface.co/datasets/{src.repo}/resolve/{src.revision}/{f}"  # noqa: E731
-    pushes = Pushes(args.root, *parts)  # the asr part first, as written: segments on the Hub mean it is there too
+    pushed: list[Future] = []
 
-    def written(done: Future[str]) -> None:
+    def written(name: str, done: Future[str]) -> None:
         log(done.result())
-        if args.push:
-            pushes.push(source)
+        for push in [p for p in pushed if p.done()]:  # a push that failed its retries stops the stage
+            pushed.remove(push)
+            push.result()
+        if args.push:  # one commit: segments on the Hub mean the asr part too
+            pushed.append(pusher.submit(retried, f"{source} {name}", push_files, args.root,
+                                        [f"{source}/{part}/{name}.parquet" for part in parts], f"{source} {name}"))
 
     try:
         nxt = fetch.submit(reader.fetch, url, file_of[todo[0]], scratch) if todo else None
-        last = None  # the tar before, heard and written while this one is cut
+        last = None  # the tar before and its finish, heard and written while this one is cut
         for k, name in enumerate(todo):
             shard = nxt.result()
             nxt = fetch.submit(reader.fetch, url, file_of[todo[k + 1]], scratch) if k + 1 < len(todo) else None
-            cut = tar_shard(source, name, reader.jobs(source, shard, ROW_S), cutters, workers, hearer, asr_pool,
+            cut = name, tar_shard(source, name, reader.jobs(source, shard, ROW_S), cutters, workers, hearer, asr_pool,
                             finisher, args.root)
             for got in scratch.glob(f"{name}.*"):  # the shard and anything fetched beside it
                 got.unlink()
             if last:
-                written(last)
+                written(*last)
             last = cut
         if last:
-            written(last)
-        pushes.wait()
+            written(*last)
+        for push in pushed:
+            push.result()
     finally:
         cutters.shutdown(wait=False, cancel_futures=True)
         asr_pool.shutdown(wait=False, cancel_futures=True)
         fetch.shutdown(wait=False, cancel_futures=True)
         finisher.shutdown(wait=False, cancel_futures=True)
+        pusher.shutdown(wait=False, cancel_futures=True)
