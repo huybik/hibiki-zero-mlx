@@ -271,6 +271,24 @@ class Stream:
             yield shard, last, list(measured)
 
 
+def interleave(plan: list[tuple[str, str, frozenset[str]]]) -> list[tuple[str, str, frozenset[str]]]:
+    """The plan with the shards measured before (for the few rows their measures lack: a median 53 of
+    PhoAudiobook's ~1,270 after the gates' audit) spread evenly among the new ones: a revisit downloads
+    its whole shard's audio and embeds little, so in a run of them the pass waits on the Hub, and
+    between new shards their downloads overlap the embedding. Each corpus's shards keep their order."""
+    fresh = [item for item in plan if not item[2]]
+    again = [item for item in plan if item[2]]
+    if not fresh or not again:
+        return plan
+    out, taken = [], 0
+    for k, item in enumerate(fresh, 1):
+        out.append(item)
+        due = len(again) * k // len(fresh)
+        out += again[taken:due]
+        taken = due
+    return out
+
+
 def worker(gpu_hnr: bool) -> None:
     """A worker's start: it exits with the pass, and on Linux takes only CPU time no other process
     wants (SCHED_IDLE). The process feeding the GPU then never waits on its own workers."""
@@ -313,6 +331,7 @@ def main() -> None:
             todo = [(corpus, name, shard_done or frozenset()) for name, shard_done, shard in zip(names, done, ids)
                     if shard_done is None or any(row not in skip and row not in shard_done for row in shard)]
             plan += todo[: args.shards]
+    plan = interleave(plan)
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
         f"{args.workers} workers, {len(skip):,} rows dropped pre-audio, gpu_hnr={gpu_hnr}")
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"),

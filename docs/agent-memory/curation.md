@@ -120,8 +120,11 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   | PhoAudiobook | 151,646 | 946 h | ~0.3 h |
   | viVoice, Common Voice | 3,256 | – | minutes |
 
-  Plus, in shards already measured, the rows the audited gates now keep (a few percent; measured
-  into `<shard>.<n>.parquet`).
+  Plus, in 1,330 shards already measured, the rows the audited gates now keep (a median 53 of
+  PhoAudiobook's ~1,270 a shard; measured into `<shard>.<n>.parquet`). Such a revisit downloads its
+  whole shard's audio (~240 MB a Libriheavy shard) and embeds little, so `interleave` spreads them
+  among the new shards, whose embedding hides their downloads (in a run of them, the first start
+  waited 363 s on the Hub for 109 PhoAudiobook revisits).
   Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
   +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
   audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).
