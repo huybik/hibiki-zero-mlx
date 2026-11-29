@@ -113,7 +113,7 @@ def an_token() -> str:
 
 def part_file(root: Path, source: str, part: str, name: str) -> Path:
     """A shard's part (segments, text_en, en_audio, asr_vi): the box's own copy under `root` where a
-    stage wrote one (each writes whole, by a rename, and keeps it after pushing), else the Hub's (the
+    stage wrote one (each writes whole, by a rename, and keeps it after pushing, but ingest its segments), else the Hub's (the
     HF cache keeps it). The box's downloads through Xet run ~5 MB/s (`HF_HUB_DISABLE_XET=1`: ~140 MB/s), and a second copy in
     the HF cache doubles a shard's disk."""
     local = root / source / part / name

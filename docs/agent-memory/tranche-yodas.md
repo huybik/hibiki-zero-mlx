@@ -109,10 +109,9 @@ English tars from 0022 (2026-11-29, `restart.sh asr-ingest`): ~124 s a tar again
 - The 19.2-CPU quota bounds it: 16 cutters beside the main process, the EngineCore (a full core) and the API
   processes (~1.3) throttled the whole cgroup, the GPU at ~54%. 14 cutters (the quota less 5) use ~17.9 CPUs,
   throttled in 12% of periods; cutting bounds a tar.
-- `asr-ingest` (0.85 of the GPU, 512 seqs, async scheduling, 8k tokens a step): 140 rows/s against 130 on
-  3,000 replayed rows beside 16 busy processes. Probe rows (21–261 `unheard` an English tar), soxr, and one
-  commit a tar, 4 at a time (`upload_folder` hashed the whole folder each push).
-- Left: Opus at complexity 3, not 5, would save ~6% of a tar at a small quality cost (not taken).
+- `asr-ingest` (0.85 of the GPU, 512 seqs, async scheduling, 8k tokens a step): 140 rows/s against 130 on 3,000
+  replayed rows beside 16 busy processes. Also probe rows (11–383 `unheard` an English tar), soxr, one commit a tar.
+  Opus at complexity 3, not 5, would save ~6% of a tar more (not taken: a quality cost).
 
 ## Running
 
@@ -125,7 +124,8 @@ in the environment:
 ```
 
 - It writes `<root>/yodas/asr_vi/<tar>.parquet`, then `<root>/yodas/segments/<tar>.parquet`, and
-  commits both to the Hub together after each tar. A rerun first pushes, in one commit, the files an
+  commits both to the Hub together after each tar, then deletes the segments here (~0.75 GB a tar; translation
+  reads their text columns from the Hub, voice and the cache fetch them). A rerun first pushes, in one commit, the files an
   earlier run wrote but did not push, and skips every tar whose segments are written or on the Hub:
   cut again, a tar gives other rows (the ASR's batches vary) under English already made from the
   first. A tar with segments but no asr_vi, here or on the Hub, stops the run. So a check

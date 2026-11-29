@@ -454,7 +454,8 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
 def segments(args: argparse.Namespace) -> None:
     """Every picked tar whose segments are neither written nor on the Hub: one is cut while the next
     downloads and the one before is heard to its end and written; each written tar's two files go to
-    the Hub in one commit, PUSHES at once. First pushes what an earlier run wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
+    the Hub in one commit, PUSHES at once, and its segments are then deleted here. First pushes what an
+    earlier run wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
     vary), so a tar on the Hub, which translation and voice may have read, is never cut again."""
     import os
 
@@ -468,6 +469,14 @@ def segments(args: argparse.Namespace) -> None:
     src = SOURCES[source]
     reader = corpus(source)
     hub = set(HfApi(token=an_token()).list_repo_files(REPO, repo_type="dataset"))
+
+    def upload(paths: list[str], what: str) -> None:
+        """Commit these files, then delete the segments among them: ~0.75 GB a tar, 335 English tars would not fit
+        the box's disk, and the later stages read them from the Hub (translation only their text columns)."""
+        retried(what, push_files, args.root, paths, what)
+        for path in paths:
+            if "/segments/" in path:
+                (args.root / path).unlink()
     heard = f"asr_{src.lang}"
     parts = (heard, "segments")
     has = lambda part, stem: (f"{source}/{part}/{stem}.parquet" in hub  # noqa: E731
@@ -483,8 +492,7 @@ def segments(args: argparse.Namespace) -> None:
     if args.push and (unpushed := [f"{source}/{part}/{p.name}" for part in parts
                                    for p in sorted((args.root / source / part).glob("*.parquet"))
                                    if f"{source}/{part}/{p.name}" not in hub]):
-        retried(f"{len(unpushed)} files an earlier run wrote", push_files, args.root, unpushed,
-                f"{source}: earlier tars")
+        upload(unpushed, f"{source}: earlier tars")
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[var] = "1"
     # Room beside the cutters for the main process (the ASR client, ~1 core) and the ASR server's EngineCore (1) and API
@@ -506,8 +514,7 @@ def segments(args: argparse.Namespace) -> None:
             pushed.remove(push)
             push.result()
         if args.push:  # one commit: segments on the Hub mean the asr part too
-            pushed.append(pusher.submit(retried, f"{source} {name}", push_files, args.root,
-                                        [f"{source}/{part}/{name}.parquet" for part in parts], f"{source} {name}"))
+            pushed.append(pusher.submit(upload, [f"{source}/{part}/{name}.parquet" for part in parts], f"{source} {name}"))
 
     try:
         nxt = fetch.submit(reader.fetch, url, file_of[todo[0]], scratch) if todo else None
