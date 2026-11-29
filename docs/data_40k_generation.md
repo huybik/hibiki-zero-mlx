@@ -1,0 +1,131 @@
+# The 40k-hour generation: what we did
+
+Date: 2026-11-29, 07:40 UTC+7 · Box 62513802 (RTX 5090) · Branch `gen-40k`, PR #224 · Plan:
+[data_50k_quality_plan.md](data_50k_quality_plan.md)
+
+We are on step 1 of 4: collecting real speech. 52 of the 57 new Vietnamese tars are done (3,500 h of real
+Vietnamese kept), and the English tars start next, around 08:15 today.
+
+Real Vietnamese is coming in lower than planned. About 14k h is reachable, against the 20k target. English
+should reach its 20k.
+
+## Goal
+
+- The ask (2026-11-28): about 40k hours in total, balanced between the two languages, so ~20k h of real English
+  and ~20k h of real Vietnamese. Use the fastest route on the 5090 box, one step at a time (real speech →
+  translation → voicing → cache), and follow the 50k quality plan.
+- A separate session (hibiki-zero-5d) cleans the existing data by the same plan. Its first estimate of what
+  survives its gates: ~6–7k h of real English and ~5k h of real Vietnamese.
+- So the new data needed is ~13–14k h of real English and ~15k h of real Vietnamese.
+
+## Sources chosen
+
+| Language | Source | Expected | Why |
+|---|---|---|---|
+| English | YODAS3 `data/en`, tars 0000–0334 | ~13.5k h | Spontaneous YouTube speech of every genre, the English the plan says is missing. Videos capped at 20 min, so the hours come from many speakers. |
+| Vietnamese | YODAS3 `data/vi`, tars 0023–0079 | ~3.75k h (planned 4.7k) | The rest of YODAS3's Vietnamese (the pilot used 0000–0022). Videos capped at 60 min, since the pool is short. |
+| Vietnamese | YODAS2 `vi` (vi100 and vi101 first, then vi000) | ~4.7k h | The only other large open Vietnamese corpus; needed a new cutter (below). |
+
+Not available: Emilia-YODAS English is gated (neither account has access). Other open Vietnamese corpora are
+small, have unclear terms, or are already in the dataset (GigaSpeech 2, PhoAudiobook, viVoice).
+
+## What changed in the pipeline (PR #224)
+
+Each change maps to a section of the quality plan.
+
+- **English as a source language.** A source now records its language. English clips are transcribed and
+  gated as English (`en_gate`), translated `en-vi`, voiced into Vietnamese, and checked against the FLEURS
+  English test sentences so no test text leaks in. Translation refuses a direction that doesn't match the
+  source's language.
+- **Shorter rows (plan §3).** Rows are 5–16 s, down from 22.4 s. At 22.4 s the voicing model's length cap
+  dropped 18.8% of the pilot's rows.
+- **Short turns (plan §2).** 35% of cuts end a 2–5 s row, and 2–5 s caption runs are kept whole. About 11% of
+  the hours are now under 5 s; it was ~1% before.
+- **Two-ASR agreement (plan §4).** Every clip is transcribed by Qwen3-ASR and kept only if that transcript
+  agrees with YouTube's caption: character error rate ≤ 0.25 for Vietnamese (the pool is short), ≤ 0.15 for
+  English (the pool is huge). Qwen3-ASR's transcript becomes the row's text.
+- **Quality columns for choosing clean targets (plan §1, §7).** Each row stores its bandwidth and loudness
+  spread, so training can pick which rows are clean enough to be a generated target. No row is dropped on these
+  at ingest: the cleanup session's row selection decides at training time.
+- **Faster downloads.** Tars download over 8 connections (8.5 GB in under 30 s, against ~40 MB/s on one).
+- **YODAS2 cutter (new).** YODAS2's captions are timed only per caption line (~2.7 s chunks), and the line
+  edges don't fall in pauses. So rows are cut at real pauses found in the audio, and a clip's transcript is
+  matched against the stretch of caption around it. The match must cover the words well inside the clip, so a
+  transcript that drops the clip's start or end is caught.
+- Two code reviews ran on the PR; everything they found was fixed.
+
+## Checks before the full run
+
+Each check ran on one or two tars without pushing:
+
+| Check | Rows kept | Hours | Notes |
+|---|---:|---:|---|
+| English tar 0000 | 14,150 of 17,846 | 40.4 h | Transcript-vs-caption error rate (median) 0.060 |
+| English tar 0001 (short rows on) | 16,470 of 20,784 | 40.6 h | 3.8 h under 5 s |
+| Vietnamese tar 0023 | 28,762 of 33,406 | 81.1 h | Transcript-vs-caption error rate (median) 0.055 |
+| Vietnamese tar 0024 (short rows on) | 34,508 of 41,222 | 84.4 h | 8.1 h under 5 s |
+| YODAS2 shards vi100-210 / 211 | 2,493 / 2,108 | 6.0 / 5.1 h | Of ~10 h each; sampled error bands read well up to 0.25 |
+
+## The run so far
+
+- **Setup.** The ASR server (Qwen3-ASR FP8) takes 0.6 of the GPU. The translation environment (12 GB) and
+  Qwen3.8-27B NVFP4 (19 GB) are already on the box. We waited for the translation tuning session to merge
+  first (#223: Qwen3.8-27B both directions).
+- **Started.** The first tar finished at 00:51 on 2026-11-29. Each tar is pushed to
+  `anquachdev/en-vi-speech-20k` as soon as it is written.
+- **Vietnamese so far** (tars 0023–0074): 1,935,222 clips cut, 1,478,240 kept (76%), **3,499.5 h**, of which
+  393 h are under 5 s. Clips dropped: 279,981 on the error-rate check, 163,030 not Vietnamese, 13,971 on numbers
+  the caption got wrong.
+- **Yield is falling.** Tars 0023–0042 kept 77 h each on average, tars 0055–0074 only 52 h. The later tars
+  have more music and fail the check more often. That is why Vietnamese will land near 3.75k h, not 4.7k.
+
+### Speed
+
+- One Vietnamese tar every ~7 min, about 430 h of real Vietnamese per hour of running.
+- The limit now is transcription, at ~80 clips/s. Tars 0024–0025 ran at ~140 clips/s. The likely cause of the
+  drop is the cleanup session's job on the same GPU (it holds 14% against the ASR's 42%), so the two take turns.
+  Not tuned mid-run, per the project's rule; the cleanup's GPU part should end around 22:00 tonight.
+
+### Sharing the box with the cleanup session
+
+- Its workers ran at the lowest priority, but that doesn't protect the ingest. The box has one CPU allowance
+  (19.2 CPUs) for everything in it, and low-priority work still spends it. With 17 workers it took ~40% of the
+  CPU, and a Vietnamese tar went from ~6 min to ~10.5 min.
+- Agreed with that session: 8 workers from 03:51, which brought tars back to ~7 min. It goes to 12 workers when
+  the English tars start (they need less CPU), and I'll ask it to drop back if English tars take over 3.5 min.
+
+### Incident
+
+- 06:33: one cutting process crashed with a memory-corruption error inside native audio code, which stopped
+  the run. It was restarted at 06:35 and resumed at the first unfinished tar; one tar (0067) was redone. The tar
+  being cut when it crashed (0068) went through cleanly on the rerun, so it's intermittent, not one bad video.
+  The next launch records the exact call if it happens again.
+
+## Hours against the goal
+
+| | Existing, after cleanup (est.) | New from this run | Total |
+|---|---:|---:|---:|
+| Real English | ~6–7k h | ~13.5k h (YODAS3 en) | ~20k h |
+| Real Vietnamese | ~5k h | ~3.75k h (YODAS3 vi) + ~4.7k h (YODAS2) | ~13.5–14k h |
+
+## What's next
+
+1. **Vietnamese tars 0075–0079**: done around 08:15 today.
+2. **English tars 0000–0334**: about 19 h, done around 03:30 on Nov 30 (faster once the cleanup frees the
+   GPU).
+3. **YODAS2 Vietnamese**: about a day. It needs the cleanup session's bandwidth measure first, which is waiting
+   for your review in PR #225.
+4. **Translation**: ~8.9M clips at ~51 clips/s, about 49 h on the whole GPU (the ASR server stops).
+5. **Voicing**: English for the Vietnamese clips, Vietnamese for the English clips, each in the speaker's own
+   voice.
+6. **Cache build**: every row in both directions; training's row selection picks which rows train which
+   direction.
+
+## Open decisions
+
+- **The Vietnamese shortfall (~6k h).** The options:
+  - YODAS3 videos past the 60-min cap (~1.9k h, mostly livestreams);
+  - a looser transcript-match threshold for YODAS2;
+  - more English instead.
+- **PR #225** (bandwidth measure) needs your review before YODAS2 can run.
+- **PR #224** (this pipeline) is open for you to test.
