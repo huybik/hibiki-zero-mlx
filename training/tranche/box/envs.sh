@@ -19,8 +19,8 @@ mk() { [[ -x $E/$1/bin/python ]] || $UV venv -q -p "$2" $E/$1; }
 ingest() {
   mk ingest 3.12
   $UV pip install -q -p $E/ingest av==19.0.2 numpy==2.5.5 pyarrow==26.0.1 scipy==1.18.1 soundfile==0.14.0 httpx==0.28.1 \
-    jiwer==4.0.0 num2words==0.5.14 huggingface-hub==0.36.2
-  $E/ingest/bin/python -c "import av, numpy, pyarrow, scipy, soundfile, httpx, jiwer, num2words, huggingface_hub; print('ingest ok')"
+    jiwer==4.0.0 num2words==0.5.14 huggingface-hub==0.36.2 soxr==1.1.0
+  $E/ingest/bin/python -c "import av, numpy, pyarrow, scipy, soundfile, httpx, jiwer, num2words, huggingface_hub, soxr; print('ingest ok')"
 }
 
 vieneu() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restart.sh asr|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
+# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
 # Logs: /workspace/logs/<job>.log, PID files /workspace/logs/<job>.pid. Never pkill -f: the jobs spawn
 # workers that look like vLLM processes.
 set -euo pipefail
@@ -8,12 +8,15 @@ cd /workspace/hibiki-zero
 set -a; . /workspace/.env; set +a  # HF_TOKEN_AN: the stages push to the anquachdev repo
 # Hub progress bars (the stages' threaded pushes and downloads, hf_sync) would glue onto the jobs' log lines.
 export HF_HUB_DISABLE_PROGRESS_BARS=1
-# The whole group, its leader gone or not: a run killed out of memory leaves its spawned workers alive in it.
-if [[ -f $L/$job.pid ]] && kill -0 -- -"$(cat $L/$job.pid)" 2>/dev/null; then
-  kill -- -"$(cat $L/$job.pid)" || true
-  for _ in $(seq 60); do kill -0 -- -"$(cat $L/$job.pid)" 2>/dev/null || break; sleep 1; done
-  kill -9 -- -"$(cat $L/$job.pid)" 2>/dev/null || true
-fi
+# A job's whole group, its leader gone or not: a run killed out of memory leaves its spawned workers alive in it.
+stop() {
+  if [[ -f $L/$1.pid ]] && kill -0 -- -"$(cat $L/$1.pid)" 2>/dev/null; then
+    kill -- -"$(cat $L/$1.pid)" || true
+    for _ in $(seq 60); do kill -0 -- -"$(cat $L/$1.pid)" 2>/dev/null || break; sleep 1; done
+    kill -9 -- -"$(cat $L/$1.pid)" 2>/dev/null || true
+  fi
+}
+stop $job
 # The container's CPU quota (cgroup cpu.max), not nproc (the host's cores): threads and pools follow it.
 read -r q per < /sys/fs/cgroup/cpu.max; if [[ $q == max ]]; then N=$(nproc); else N=$(( q / per )); fi
 ASR_SNAP=/workspace/.hf_home/hub/models--Qwen--Qwen3-ASR-1.7B/snapshots/7278e1e70fe206f11671096ffdd38061171dd6e5
@@ -31,15 +34,22 @@ fi
 case $job in
   # One thread each: uncapped, its 8 API processes held 508 threads each, most of the container's 6,656;
   # at 4 the server spent 2.4× the CPU of 1 for the same rows/s (170 against 71 CPU-s per 3,000 YODAS rows, 5090).
-  asr) export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+  # asr-ingest: the same server with the GPU to itself, for a box that only ingests YODAS (tranche-yodas.md#speed):
+  # 0.85 of the GPU holds 512 sequences, which 0.25's KV cache cannot; async scheduling and 8k tokens a step heard
+  # 8% more rows/s beside 16 busy cutters (130 -> 140 on 3,000 rows, 2026-11-29).
+  asr|asr-ingest) export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+       share=0.25 seqs=256
+       extra=()
+       [[ $job == asr-ingest ]] && share=0.85 seqs=512 extra=(--async-scheduling --max-num-batched-tokens 8192)
+       if [[ $job == asr ]]; then stop asr-ingest; else stop asr; fi  # both serve :8100
        # A check is under ~1.2k tokens (a clip of at most 22.4 s, 512 tokens out). At 0.2 of the 5090's 32 GB the KV
        # cache (0.91 GiB) held less than one sequence of the model's own maximum length, and the server did not start.
        # No processor cache: every clip is new, and vLLM's 4 GiB a process (7 of them) only held RAM (31.6 GB in all,
        # 2026-11-26). FP8 (vLLM's online quantization): 1.39x bf16's rows/s, voicing's checks and YODAS's gate as
        # bf16's but for sung Vietnamese it tags Chinese (tranche-tts.md#the-check, 2026-11-28).
-       cmd=(/workspace/envs/asr/bin/qwen-asr-serve $ASR_SNAP --served-model-name asr --gpu-memory-utilization 0.25
-            --max-model-len 4096 --mm-processor-cache-gb 0 --port 8100 --max-num-seqs 256 --quantization fp8
-            --api-server-count $(( N / 3 > 0 ? N / 3 : 1 ))) ;;
+       cmd=(/workspace/envs/asr/bin/qwen-asr-serve $ASR_SNAP --served-model-name asr --gpu-memory-utilization $share
+            --max-model-len 4096 --mm-processor-cache-gb 0 --port 8100 --max-num-seqs $seqs --quantization fp8
+            --api-server-count $(( N / 3 > 0 ? N / 3 : 1 )) "${extra[@]}") ;;
   # The scale-up: each reruns 30 s after a run that succeeds, as the ingest and translation bring
   # shards (a run takes the shards ready at its start); the first error stops the loop.
   # Voice reruns after a failure too (an ASR request timing out at 60 s ends a run about once a
@@ -162,7 +172,7 @@ case $job in
             --schedule decay --warmup-fraction 0 --max-steps 8000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
-  *) echo "usage: $0 asr|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
+  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
 esac
 echo "$(date -u "+%F %T") restart $job" >> $L/$job.log
 setsid "${cmd[@]}" >> $L/$job.log 2>&1 < /dev/null &

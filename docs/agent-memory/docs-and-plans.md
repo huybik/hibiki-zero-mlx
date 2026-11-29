@@ -28,5 +28,8 @@ commands against `training/h100.sh` and the modules' `--help` when either change
 - [docs/data_50k_quality_cut.md](../data_50k_quality_cut.md) writes up, for the user, the cut of
   the current data by their 50k data-quality plan (`docs/data_50k_quality_plan.md`, theirs, not
   tracked); its hours are as of its date, the current ones in [curation](curation.md#results).
-- Both are written for readers outside the project; their numbers are as of their writing, so
+- [docs/data_40k_generation.md](../data_40k_generation.md) is the user's record of the 40k-hour generation as of
+  its date: sources, pipeline changes, checks, the run, open decisions. The run's current state is
+  [data-40k](data-40k.md)'s.
+- All are written for readers outside the project; their numbers are as of their writing, so
   take current results from the agent memory. No built PDFs or other binaries are tracked.
