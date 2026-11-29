@@ -1,6 +1,7 @@
 """Hub commits shared by the EN-VI dataset's publisher (`en_vi_dataset.publish`) and the cache
-publisher (`cache.publish`): their size and their retries; and the column reads of a dataset's
-parquet files without their audio (`read_columns`)."""
+publisher (`cache.publish`): their size and their retries; the column reads of a dataset's
+parquet files without their audio (`read_columns`); and a whole file's bytes in one stream
+(`read_file`)."""
 
 from __future__ import annotations
 
@@ -52,3 +53,32 @@ def read_columns(repo_id: str, path: str, columns: list[str], revision: str | No
             return pq.ParquetFile(handle, pre_buffer=True).read(columns=columns)
 
     return retried(f"reading {repo_id}/{path}", read)
+
+
+def read_file(repo_id: str, path: str, revision: str | None = None, token: str | None = None) -> bytes:
+    """A dataset file's bytes, downloaded whole by curl in one stream from its CDN location, which drops
+    a connection crawling under 1 MB/s for 30 s and resumes on a new one (some Hub connections crawl
+    and never time out: real-vi-tranche.md). For a file read for its audio (nearly all of its bytes),
+    this beats `read_columns`: a 232 MB EN-VI shard came in 7.5 s (31 MB/s, the Mac's line) against
+    20.4 s by column ranges. Parallel ranges were slower (8: 23 MB/s). Retried as a commit is."""
+    import subprocess
+    import tempfile
+
+    from huggingface_hub import get_hf_file_metadata, hf_hub_url
+
+    def read() -> bytes:
+        meta = get_hf_file_metadata(hf_hub_url(repo_id, path, repo_type="dataset", revision=revision), token=token)
+        with tempfile.NamedTemporaryFile(suffix=".part") as part:
+            for _ in range(20):
+                done = subprocess.run(["curl", "-sSfL", "--speed-limit", "1000000", "--speed-time", "30", "-C", "-",
+                                       "-o", part.name, meta.location]).returncode == 0
+                if done:
+                    break
+            else:
+                raise RuntimeError(f"{repo_id}/{path}: 20 download attempts failed")
+            data = open(part.name, "rb").read()
+        if meta.size is not None and len(data) != meta.size:
+            raise RuntimeError(f"{repo_id}/{path}: {len(data)} bytes downloaded, the Hub lists {meta.size}")
+        return data
+
+    return retried(f"downloading {repo_id}/{path}", read)

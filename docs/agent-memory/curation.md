@@ -125,6 +125,12 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   whole shard's audio (~240 MB a Libriheavy shard) and embeds little, so `interleave` spreads them
   among the new shards, whose embedding hides their downloads (in a run of them, the first start
   waited 363 s on the Hub for 109 PhoAudiobook revisits).
+- Downloads: a shard read for its audio comes whole in one curl stream into memory (`hub.read_file`),
+  not by column ranges (`read_columns`, ~11 MB/s a stream: the Libriheavy stretch waited on the Hub
+  42% of the time at ~15 MB/s in all). The Mac's line gives one stream ~31 MB/s and parallel ranges
+  less (8: 23 MB/s), so more streams cannot pass ~30-45 MB/s; a new Libriheavy shard with a revisit
+  beside it needs ~35 MB/s, GigaSpeech 2's ~14. Planning reads the measured shards' ids 64 at a time
+  (16 took ~24 min).
   Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
   +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
   audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).

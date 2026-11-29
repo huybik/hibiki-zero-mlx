@@ -57,7 +57,7 @@ from training.audio.decode import Rejected, decode
 from training.finetune import voice_scores
 from training.finetune.curate import (HALVES, NOT_TARGETS, PRE_AUDIO_GATES, TRANCHE, en_speech_shards, hub_files,
                                       tranche_shards)
-from training.hub import read_columns
+from training.hub import read_columns, read_file
 from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.tranche import repo
 
@@ -104,16 +104,22 @@ def written(root: Path, corpus: str, name: str) -> dict[int, Path]:
             if (match := pattern.fullmatch(path.name))}
 
 
+def _columns(repo_id: str, path: str, columns: list[str], revision: str | None = None) -> pa.Table:
+    """`columns` of a dataset parquet read for its audio: the file downloaded whole in one stream
+    (`hub.read_file`, ~3x `read_columns` on the Mac's line), then read in memory."""
+    data = read_file(repo_id, path, revision, repo.an_token())
+    return pq.read_table(pa.BufferReader(data), columns=columns)
+
+
 def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> list[tuple[str, bytes, bytes]]:
     """(id, recording's bytes, TTS clip's bytes) of each row with both that is in neither `skip`
     nor `done`."""
     if corpus == "en_speech":
-        t = read_columns(EN_VI_REPO, name, ["id", "en_audio", "vi_audio"], EN_VI_REVISION, repo.an_token())
+        t = _columns(EN_VI_REPO, name, ["id", "en_audio", "vi_audio"], EN_VI_REVISION)
         real, tts = t["en_audio"], t["vi_audio"]
     else:
-        token = repo.an_token()
-        segments = read_columns(repo.REPO, f"{corpus}/segments/{name}", ["id", "audio"], token=token)
-        voiced = read_columns(repo.REPO, f"{corpus}/en_audio/{name}", ["id", "en_audio"], token=token)
+        segments = _columns(repo.REPO, f"{corpus}/segments/{name}", ["id", "audio"])
+        voiced = _columns(repo.REPO, f"{corpus}/en_audio/{name}", ["id", "en_audio"])
         if not segments["id"].equals(voiced["id"]):
             raise RuntimeError(f"{corpus}/en_audio/{name} does not hold the segments' rows in their order")
         t, real, tts = segments, segments["audio"], voiced["en_audio"]
@@ -321,7 +327,7 @@ def main() -> None:
     )
     skip = set(gates["id"].filter(both_dropped).to_pylist())
     plan = []
-    with ThreadPoolExecutor(16) as checks:
+    with ThreadPoolExecutor(64) as checks:  # id reads are latency-bound: 16 planned 1,330 shards in ~24 min
         for corpus in args.corpora:
             names = [name for name in shards(corpus) if not args.only or re.search(args.only, name)]
             done = [frozenset(pc.unique(pa.concat_arrays([pq.read_table(path, columns=["id"])["id"].combine_chunks()
