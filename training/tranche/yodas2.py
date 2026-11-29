@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import json
 import random
+import subprocess
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -223,8 +224,15 @@ def shard_videos(source: str, archive: Path, row_s: tuple[float, float]) -> Iter
     """The cutting jobs of a fetched shard (`fetch`): (video_rows, its arguments) per video, in the archive's order."""
     shard = archive.name.removesuffix(".tar.gz")
     captions = {v["audio_id"]: v["text"] for v in json.loads(archive.with_name(f"{shard}.json").read_bytes())}
-    with tarfile.open(archive, "r|gz") as members:
-        for index, member in enumerate(m for m in members if m.isfile()):
-            video = Path(member.name).stem
-            yield (video_rows, source, shard, index, video, cues_of(captions.get(video) or {}),
-                   members.extractfile(member).read(), row_s)
+    # gzip in its own process: inflating the one stream in the main process held it at a full core, the bound of
+    # a shard (~20 s) with the cutters and the GPU idle half the time (2026-11-29).
+    with subprocess.Popen(["gzip", "-dc", str(archive)], stdout=subprocess.PIPE) as gunzip:
+        with tarfile.open(fileobj=gunzip.stdout, mode="r|") as members:
+            for index, member in enumerate(m for m in members if m.isfile()):
+                video = Path(member.name).stem
+                yield (video_rows, source, shard, index, video, cues_of(captions.get(video) or {}),
+                       members.extractfile(member).read(), row_s)
+        while gunzip.stdout.read(1 << 20):  # the tar's end padding, which tarfile leaves: gzip must not hit a closed pipe
+            pass
+    if gunzip.returncode:
+        raise RuntimeError(f"{archive.name}: gzip exited {gunzip.returncode}")

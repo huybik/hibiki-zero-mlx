@@ -71,6 +71,9 @@ IN_FLIGHT = 2  # videos queued per cutting process
 ASR_IN_FLIGHT = 512  # the server's batch (`restart.sh asr-ingest`'s --max-num-seqs)
 PROBE_ROWS = 3  # a video's rows heard first, spread over it: its others only if one is in the source's language
 PUSHES = 4  # tars' commits uploading at once
+# Shards fetching at once, ahead of the one cut: a YODAS2 shard (~1.5 GB) took one aria2c ~17-20 s, as long as its
+# cutting and hearing (data-40k.md#state).
+FETCHES = 2
 ASR_TRIES = 3  # the server drops an idle keep-alive connection now and then: sent again at once
 
 
@@ -501,7 +504,7 @@ def segments(args: argparse.Namespace) -> None:
     cutters = ProcessPoolExecutor(workers, mp_context=get_context("spawn"))
     asr_pool = ThreadPoolExecutor(ASR_IN_FLIGHT)
     hearer = asr.Client(asr.URL, ASR_IN_FLIGHT, tries=ASR_TRIES, pause_s=0)
-    fetch = ThreadPoolExecutor(1, thread_name_prefix="download")
+    fetch = ThreadPoolExecutor(FETCHES, thread_name_prefix="download")
     finisher = ThreadPoolExecutor(1, thread_name_prefix="finish")
     pusher = ThreadPoolExecutor(PUSHES, thread_name_prefix="push")
     scratch = args.root / source / ".download"
@@ -517,11 +520,12 @@ def segments(args: argparse.Namespace) -> None:
             pushed.append(pusher.submit(upload, [f"{source}/{part}/{name}.parquet" for part in parts], f"{source} {name}"))
 
     try:
-        nxt = fetch.submit(reader.fetch, url, file_of[todo[0]], scratch) if todo else None
+        fetched = {k: fetch.submit(reader.fetch, url, file_of[todo[k]], scratch) for k in range(min(FETCHES, len(todo)))}
         last = None  # the tar before and its finish, heard and written while this one is cut
         for k, name in enumerate(todo):
-            shard = nxt.result()
-            nxt = fetch.submit(reader.fetch, url, file_of[todo[k + 1]], scratch) if k + 1 < len(todo) else None
+            shard = fetched.pop(k).result()
+            if k + FETCHES < len(todo):  # only FETCHES ahead: a YODAS3 tar is ~9 GB of disk
+                fetched[k + FETCHES] = fetch.submit(reader.fetch, url, file_of[todo[k + FETCHES]], scratch)
             cut = name, tar_shard(source, name, reader.jobs(source, shard, ROW_S), cutters, workers, hearer, asr_pool,
                             finisher, args.root)
             for got in scratch.glob(f"{name}.*"):  # the shard and anything fetched beside it
