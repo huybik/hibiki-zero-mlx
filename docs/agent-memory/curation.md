@@ -69,8 +69,8 @@ the cache build decodes it (`audio/decode.py`, Opus throughout):
   0.49 / 0.57 / 0.74 (1st / 5th / 50th); halves of two channels' clips 0.36 / 0.42 / 0.50 (90th /
   95th / 99th).
 - Thresholds: halves under 0.40 (two channels' clips 0.42 at the 95th percentile, one clip's
-  0.49 at the 1st), clone under 0.25 (a stranger's level), HNR under 2.0 dB (Libriheavy's 1st
-  percentile, 2.1; Common Voice has 8% under it, viVoice's recordings 0.01%, the models' own
+  0.49 at the 1st), clone under 0.25 (a stranger's level), HNR under 2.0 dB (Libriheavy's 5th
+  percentile, 2.1, over 1M rows; Common Voice has 8% under it, viVoice's recordings 0.01%, the models' own
   speech scores 4-7 dB, [slices-runs](slices-runs.md)). UTMOS and DNSMOS, which the plan also
   names, were not run: another model over 7M rows.
 - VieNeu's Vietnamese is dull: its energy above 10 kHz is ~4e-5 of the whole
@@ -81,6 +81,8 @@ the cache build decodes it (`audio/decode.py`, Opus throughout):
   user allowed dropping the line "if too little data"; EN→VI keeps ~2/3 of the first two-way run's
   ~8,500 h ([two-way](two-way.md#two-way-run)), so it stays.
 - viVoice's own recordings read under 10.5 kHz in 25% of rows: they leave EN→VI, not VI→EN.
+- VoxCPM2 copies its reference's band: a third of its English clones of PhoAudiobook (16 kHz)
+  read under 10.5 kHz, 4.3% of viVoice's, so target band leaves VI→EN rows out too.
 - Speed: the workers' CPU bounds the pass on box 62513802, whose 19.2-CPU quota it shares with
   the gen-40k ingest: 17 workers took ~8 CPUs, ~65 rows/s on Libriheavy, ~97 once `hnr_db` ran in
   float32, and slowed the ingest by ~70% ([tranche-box](tranche-box.md#operating)), so the rest ran
