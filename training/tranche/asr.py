@@ -5,6 +5,9 @@ with the language detected (yodas.py), voice.py its tries with the language forc
 from __future__ import annotations
 
 import io
+import itertools
+import math
+import threading
 import time
 
 import numpy as np
@@ -13,6 +16,9 @@ URL = "http://localhost:8100/v1/audio/transcriptions"
 RATE = 16_000  # the rate the server hears
 TIMEOUT_S = 60  # a request takes well under a second
 MAX_TOKENS = 512  # a looping transcript comes back long (and scores broken) instead of running on
+# Connections a pool: httpcore scans a pool's connections on every request, so one pool of 512 cost the client
+# 7.1 ms of CPU a row and capped a GIL-bound process near 150 rows/s; 16 pools of 32 cost 2.1 ms (5090 box, 2026-11-29).
+POOL = 32
 
 
 def wav_16k(pcm: np.ndarray, rate: int) -> bytes:
@@ -39,14 +45,22 @@ def parse(raw: str) -> tuple[str, str]:
 
 
 class Client:
-    """One HTTP client to the server at `url`, `connections` requests at once. A request that fails to connect or
+    """HTTP pools of POOL connections to the server at `url`, `connections` requests at once. A request that fails to connect or
     send (`httpx.TransportError`) is sent again after `pause_s`, `tries` times in all; an HTTP error raises at once."""
 
     def __init__(self, url: str, connections: int, tries: int, pause_s: float) -> None:
         import httpx
 
         self.url, self.tries, self.pause_s = url, tries, pause_s
-        self.http = httpx.Client(timeout=TIMEOUT_S, limits=httpx.Limits(max_connections=connections))
+        self.pools = [httpx.Client(timeout=TIMEOUT_S, limits=httpx.Limits(max_connections=min(connections, POOL)))
+                      for _ in range(math.ceil(connections / POOL))]
+        self.local, self.threads = threading.local(), itertools.count()
+
+    def http(self):
+        """The calling thread's pool: threads take the pools in turn."""
+        if not hasattr(self.local, "http"):
+            self.local.http = self.pools[next(self.threads) % len(self.pools)]
+        return self.local.http
 
     def hear(self, wav: bytes, language: str | None = None) -> tuple[str, str]:
         """A clip's WAV (`wav_16k`) -> (language, transcript): forced to `language`, the reply as the server gives
@@ -59,7 +73,7 @@ class Client:
         data["max_completion_tokens"] = MAX_TOKENS
         for attempt in range(self.tries):
             try:
-                reply = self.http.post(self.url, files={"file": ("a.wav", wav, "audio/wav")}, data=data)
+                reply = self.http().post(self.url, files={"file": ("a.wav", wav, "audio/wav")}, data=data)
                 break
             except httpx.TransportError:
                 if attempt == self.tries - 1:
