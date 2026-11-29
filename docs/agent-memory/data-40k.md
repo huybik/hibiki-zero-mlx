@@ -10,8 +10,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
 - The user (2026-11-28): "aim for 40k total with balance mix of both", on the RTX 5090 box, by the fastest route it
   has, one step at a time (real speech → translation → voicing → cache), following
   [data_50k_quality_plan](../data_50k_quality_plan.md); the box's disk may be cleared of anything generation does
-  not need. A separate session cleans the current data by the same plan (training-time row selection,
-  `training/finetune/rows.py`).
+  not need. A separate session cleans the current data by the same plan (training-time row exclusion,
+  `training/finetune/curate.py`, [curation](curation.md)).
 - So ~20k h of real English and ~20k h of real Vietnamese in all. The cleanup session's first estimate of what
   survives its gates: ~6–7k h of `en_speech`'s real English and ~5k h of the tranche's real Vietnamese for `vi-en`
   (1.5–2.5k h clean enough to be an `en-vi` target). New: ~13–14k h of real English, ~15k h of real Vietnamese.
@@ -62,9 +62,11 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   against 0.056).
 - Shards vi100-00000210/211 (check, `--workers 6`): 3,386 and 3,441 rows cut, 2,493 and 2,108 kept (6.00 and 5.05 h,
   11% under 5 s), cut in ~45 s, heard in ~85 s. Open gate on 212/213: 3,040 and 2,926 cut, 15–20% not Vietnamese.
-- Its rows' `bandwidth_hz` is null until the cleanup session's `training/audio/bandwidth.py` (`bandwidth_hz(pcm,
-  rate)`: HiFiTTS-2's estimate, the highest frequency within 50 dB of the Welch peak at 24 kHz) is on main; it then
-  measures each row, with soxr in the ingest env. The plan's gate for a target clip is ≥ 10.5 kHz.
+- YODAS2 gives no bandwidth estimate, so each row's `bandwidth_hz` is measured as the curation measures a real
+  target's (`training/audio/bandwidth.py`: HiFiTTS-2's estimate, the highest frequency within 50 dB of the Welch peak
+  at 24 kHz, soxr in the ingest env). Shard vi100-00000212 (check, `--workers 4` beside the English tars): 3,040 rows
+  cut, 1,742 kept (4.23 h; 467 not Vietnamese, 820 over the CER), cut in 47 s, 64 s in all; bandwidth p5/p50/p95
+  6.4/11.0/12.0 kHz, 60% at or over the plan's 10.5 kHz target gate.
 
 ## Stages
 
@@ -73,8 +75,10 @@ What each stage changed for the plan (its section in brackets):
 - Ingest (`ingest segments yodas|yodas_en`, [tranche-yodas](tranche-yodas.md#rows)): rows of 5–16 s (`ROW_S`, [3]:
   22.4 s lost 18.8% of the pilot's VieNeu rows to the 280-frame cap) and caption runs of 2–5 s whole (`SHORT_S`,
   [2]); each row's transcript is Qwen3-ASR's, gated on its CER against YouTube's ASR caption, two systems agreeing
-  ([4]); its asr part stores the video's `bandwidth_hz` and the row's `spread_db` (loud against quiet 20 ms frames)
-  for the clean-target choice ([1], [7]).
+  ([4]); its asr part stores a `bandwidth_hz` (YODAS3's: the video's from YODAS's metadata, another estimator than
+  the curation's; YODAS2's: the row's, measured as the curation does) and the row's `spread_db` (loud against quiet
+  20 ms frames) for the clean-target choice ([1], [7]). The curation measures a real target's bandwidth itself
+  (`curate_audio.py`), so nothing reads the stored column yet.
 - Translation (`translate.py`, [tranche-translate](tranche-translate.md)): Qwen3.8-27B NVFP4 both ways,
   `--direction vi-en` for `yodas`, `--direction en-vi` for `yodas_en`, consecutive rows of a video packed 8 to a
   prompt ([5]). At its measured ~51 rows/s and ~407 rows an hour of audio (both languages' tars), ~2.2 h of
@@ -96,8 +100,10 @@ What each stage changed for the plan (its section in brackets):
   beside it and a crash of one process cannot take down the other (the MPS fault in tranche-box).
 - Ingest from `/workspace/wt-gen40k` (this branch, detached) into `/workspace/tranche/repo`, log
   `/workspace/logs/gen40k-ingest.log`: `yodas` tars 0023–0079 (done 2026-11-29 07:41 UTC+7), then `yodas_en`
-  0000–0334 (from 07:51, ~3 min a tar alone; ~40.5 h kept a tar, so ~13.5k h), then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000) once its bandwidth
-  is measured. Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in
+  0000–0334 (from 07:51; 0000–0013 at ~2.7 min and 42.6 h kept a tar, so ~14.3k h, done ~23:00), then `yodas2`
+  (vi100 and vi101 first, `--shards 465:`, then vi000, from a checkout with its measured bandwidth). The English
+  tars are CPU-bound: their 16 cutting processes take 16.9 of the 19.2 CPUs, and the ASR server waits on them
+  (0–245 rows running, none queued; the GPU ~58% busy at ~250 W, 30 s sampled 08:20). Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in
   [tranche-yodas](tranche-yodas.md#gate)), YODAS2 [above](#yodas2).
 - Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
   and the cache build, each over all of the ingest's shards in turn: ~49 h of translation for ~8.9M rows at ~51

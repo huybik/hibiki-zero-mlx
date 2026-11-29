@@ -1,6 +1,6 @@
 # The 40k-hour generation: what we did
 
-Date: 2026-11-29, 08:00 UTC+7 · Box 62513802 (RTX 5090) · Branch `gen-40k`, PR #224 · Plan:
+Date: 2026-11-29, 08:30 UTC+7 · Box 62513802 (RTX 5090) · Branch `gen-40k`, PR #224 · Plan:
 [data_50k_quality_plan.md](data_50k_quality_plan.md)
 
 We are on step 1 of 4: collecting real speech. All 57 new YODAS3 Vietnamese tars are done (3,568 h of real
@@ -22,7 +22,7 @@ should reach its 20k.
 
 | Language | Source | Expected | Why |
 |---|---|---|---|
-| English | YODAS3 `data/en`, tars 0000–0334 | ~13.5k h | Spontaneous YouTube speech of every genre, the English the plan says is missing. Videos capped at 20 min, so the hours come from many speakers. |
+| English | YODAS3 `data/en`, tars 0000–0334 | ~14.3k h | Spontaneous YouTube speech of every genre, the English the plan says is missing. Videos capped at 20 min, so the hours come from many speakers. |
 | Vietnamese | YODAS3 `data/vi`, tars 0023–0079 | 3,568 h (planned 4.7k) | The rest of YODAS3's Vietnamese (the pilot used 0000–0022). Videos capped at 60 min, since the pool is short. |
 | Vietnamese | YODAS2 `vi` (vi100 and vi101 first, then vi000) | ~4.7k h | The only other large open Vietnamese corpus; needed a new cutter (below). |
 
@@ -80,7 +80,8 @@ Each check ran on one or two tars without pushing:
   later tars have more music and fail the check more often. And the corpus's last tars hold almost no captions:
   0076 is a third of a tar, 0077 and 0078 have none (1,199 videos), 0079 one captioned video of 21. Without a
   caption a clip can't get the two-transcriber check, so those videos give nothing.
-- **English, from 07:51**: tars 0000 and 0001 took ~3 min each.
+- **English, from 07:51**: tars 0000–0013 by 08:28, ~2.7 min and 42.6 h of real English kept a tar, so ~14.3k h
+  from the 335 tars.
 
 ### Speed
 
@@ -89,6 +90,10 @@ Each check ran on one or two tars without pushing:
   likely cause was the cleanup session's job on the same GPU (14% of it against the ASR's 42%), so the two took
   turns. Not tuned mid-run, per the project's rule.
 - The cleanup session paused its pass at 07:54 (its user's request), so the box is now the ingest's alone.
+- The English tars are limited by the CPU, not the GPU. Decoding and cutting the audio takes 16.9 of the box's
+  19.2 CPUs, and the transcription server waits for clips: the GPU is ~58% busy at ~250 W of its ~575. Nothing
+  else can use the spare GPU now: translation's model doesn't fit beside the transcription server, and voicing
+  and the cache need translations first. The GPU is the limit from the translation step on.
 
 ### Sharing the box with the cleanup session
 
@@ -109,14 +114,15 @@ Each check ran on one or two tars without pushing:
 
 | | Existing, after cleanup (est.) | New from this run | Total |
 |---|---:|---:|---:|
-| Real English | ~6–7k h | ~13.5k h (YODAS3 en) | ~20k h |
+| Real English | ~6–7k h | ~14.3k h (YODAS3 en) | ~20–21k h |
 | Real Vietnamese | ~5k h | 3,568 h (YODAS3 vi) + ~4.7k h (YODAS2) | ~13.3k h |
 
 ## What's next
 
-1. **English tars 0000–0334**: ~3 min a tar alone, so about 17 h, done around 01:00 on Nov 30.
-2. **YODAS2 Vietnamese**: about a day. It needs the cleanup session's bandwidth measure first, which is waiting
-   for your review in PR #225.
+1. **English tars 0000–0334**: ~2.7 min a tar, done around 23:00 on Nov 29.
+2. **YODAS2 Vietnamese**: about a day. Each row's bandwidth is now measured as the cleanup session measures a
+   target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
+   enough by bandwidth to be a target.
 3. **Translation**: ~8.9M clips at ~51 clips/s, about 49 h on the whole GPU (the ASR server stops).
 4. **Voicing**: English for the Vietnamese clips, Vietnamese for the English clips, each in the speaker's own
    voice.
@@ -129,5 +135,4 @@ Each check ran on one or two tars without pushing:
   - YODAS3 videos past the 60-min cap (~1.9k h, mostly livestreams);
   - a looser transcript-match threshold for YODAS2;
   - more English instead.
-- **PR #225** (bandwidth measure) needs your review before YODAS2 can run.
 - **PR #224** (this pipeline) is open for you to test.
