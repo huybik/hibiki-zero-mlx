@@ -140,11 +140,13 @@ EN→VI:
 
 ## Speed optimizations (2026-11-29)
 
-- **Mac MPS (PhoAudiobook benchmark, 3 shards):** steady-state went from **~29 rows/s (~45 s/shard)**
-  to **~56 rows/s (~22–23 s/shard)** — **1.93× faster end-to-end** (86% of bare M4 Pro FP16 peak),
-  driven by 2.0 s masked-TSTP buckets, native float16 ResNet34 trunk, cached `kaldi.fbank` weights,
-  skipping `tts_bw_hz` and `pho` real band/HNR, and `int16` IPC. Parity: `tts_hnr_db` max diff
-  `0.00001 dB`, `speaker_sim` median diff `0.0018`.
+- **Mac, the whole remaining pass (2026-11-29):** PhoAudiobook **8.3 s a shard** (45 s before
+  `928aa5e`, 22.5 s after it), Libriheavy ~100–115 rows/s, GigaSpeech 2 **~67 s a shard**: the
+  speaker ResNet on the Neural Engine beside MPS (`--ane`), BatchNorm folded, 1 s buckets for short
+  clips, GigaSpeech 2's and viVoice's whole recording combined from its halves, and `nice -n 10`
+  instead of 19 (which confined the job to the efficiency cores). The ~19.5 h the pass had left is
+  now ~8–9 h. Parity with the earlier measures: bandwidth and HNR identical, `speaker_sim` median
+  diff 0.002–0.007 (details in the curation note).
 - **Box CUDA (5090, CPU-worker bound):** skips 816 h of `en_broken` GigaSpeech 2 + 172 h OCR rows
   pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3–4× faster, 0 Hz diff),
   offloads `hnr_db` to CUDA GPU (`hnr_db_batch`), and halves IPC bandwidth via `int16` slices.

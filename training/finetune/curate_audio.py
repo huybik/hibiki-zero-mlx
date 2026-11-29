@@ -2,7 +2,7 @@
 need the audio ([curation](../../docs/agent-memory/curation.md#audio)), on CUDA or MPS:
 
     python -m training.finetune.curate_audio --root /workspace/curate --curation curation.parquet
-        [--corpora en_speech vivoice pho giga] [--shards N] [--workers N] [--device cuda|mps]
+        [--corpora en_speech vivoice pho giga] [--shards N] [--only REGEX] [--workers N] [--device cuda|mps] [--ane]
 
 For each shard (the EN-VI dataset's at `EN_VI_REVISION`, its English recording and its VieNeu
 Vietnamese; a tranche shard's segments and en_audio parts, its Vietnamese recording and its VoxCPM2
@@ -17,16 +17,18 @@ English), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id with bo
     halves_sim             cosine of the recording's first and second half of speech: a second
                            voice in it lowers it (`curate.HALVES`: viVoice, GigaSpeech 2)
 
-Speed optimizations:
-- Skips rows dropped by `PRE_AUDIO_GATES` in BOTH directions (`en_broken`, `ocr`, `transcript`,
-  `no clip`, `long`, etc.).
-- Skips `tts_bw_hz` everywhere and skips `real_bw_hz` + `real_hnr_db` on both `giga` and `pho`
-  (`NEVER_TARGET = set(NOT_TARGETS)`).
-- Workers ship `int16` PCM over IPC pipes (2x smaller serialization than float32).
-- On CUDA (where CPU workers are the bottleneck), HNR is offloaded to GPU (`voice_scores.hnr_db_batch`);
-  on MPS/CPU (where GPU is the bottleneck), workers run exact 1024-FFT CPU `hnr_db`.
-- `voice_scores.embeddings` uses coarse 2.0 s masked-TSTP buckets and native fp16 ResNet34 (~5x
-  faster on MPS, far fewer kernel launches on CUDA).
+Speed (see the curation note's Audio section):
+- Skips rows dropped by `PRE_AUDIO_GATES` in BOTH directions, `tts_bw_hz` everywhere, and real
+  bandwidth and HNR on `giga` and `pho` (`NEVER_TARGET = set(NOT_TARGETS)`).
+- Workers ship `int16` PCM over IPC pipes (2x smaller than float32).
+- On CUDA (CPU workers bound), HNR runs on the GPU (`voice_scores.hnr_db_batch`); elsewhere in the
+  workers (exact 1024-point FFT).
+- Embeddings from `voice_scores.pooled_stats`: length buckets (`EMBED_BUCKETS_S`), masked pooling,
+  a float16 ResNet with BatchNorm folded; with `--ane` on a Mac, ~72% of the audio on the Neural
+  Engine (`speaker_ane.py`) beside MPS. A HALVES recording's whole statistics are combined from its
+  halves' (`DERIVE_WHOLE`), not a third pass over the same audio.
+- On a Mac run it at `nice -n 10`: from ~15 up macOS puts it on the efficiency cores (workers 108
+  rows/s at 19 against 402 at 10).
 
 A rerun measures only the rows the root lacks, so it resumes, and after a gate's change measures
 the rows it newly keeps: a shard already written gets its missing rows in `<shard>.<n>.parquet`.
@@ -66,11 +68,14 @@ NEVER_TARGET = set(NOT_TARGETS)
 RATE = voice_scores.RATE
 MIN_SPEECH = int(voice_scores.MIN_SPEECH_S * RATE)
 CHUNK = 2048  # rows embedded together
-AHEAD = 4  # shards downloading at once, a stream each (a GigaSpeech 2 shard is ~3 GB)
+AHEAD = 3  # shards downloading at once, a stream each (a GigaSpeech 2 shard is ~0.92 GB; downloads waited only at the start at 4)
 MEASURES = ["real_bw_hz", "tts_bw_hz", "speaker_sim", "real_hnr_db", "tts_hnr_db", "halves_sim"]
 SCHEMA = pa.schema([("id", pa.string()), ("real_bw_hz", pa.int32()), ("tts_bw_hz", pa.int32()),
                     *((key, pa.float32()) for key in MEASURES[2:])])
 
+# A HALVES recording's whole statistics from its halves' (`embed`); off only to check it against a pass
+# over the whole recording.
+DERIVE_WHOLE = True
 _GPU_HNR = False  # set in worker initializer: True on CUDA so workers skip CPU HNR
 
 
@@ -146,29 +151,57 @@ def measure(row: tuple[str, bytes, bytes]):
     return row_id, real_bw, real_hnr, tts_hnr, _to_i16(real_speech), _to_i16(tts_speech), real_raw, tts_raw
 
 
-def cosine(embeddings: np.ndarray, a: np.ndarray, b: np.ndarray) -> pa.Array:
-    """Row-wise cosine of the embeddings at indices a and b: NaN where either is -1 (under a
-    second), null where either is -2 (not taken)."""
+def cosine(a: np.ndarray, b: np.ndarray, ok: np.ndarray, taken: np.ndarray) -> pa.Array:
+    """Row-wise cosine of unit embeddings a and b where `ok`, NaN elsewhere (under a second of
+    speech), null where not `taken` (a measure of no use)."""
     out = np.full(len(a), np.nan, dtype=np.float32)
-    ok = (a >= 0) & (b >= 0)
-    out[ok] = np.sum(embeddings[a[ok]] * embeddings[b[ok]], axis=1)
-    return pa.array(out, mask=(a == -2) | (b == -2))
+    out[ok] = np.sum(a[ok] * b[ok], axis=1)
+    return pa.array(out, mask=~taken)
 
 
-def embed(measured: list[tuple], device: str, gpu_hnr: bool) -> pa.Table:
-    """The chunk's measures: embeddings of each row's recording, TTS clip and (in HALVES) the
-    recording's two halves in one call (`voice_scores.embeddings`), plus GPU HNR when `gpu_hnr`."""
+def embed(measured: list[tuple], device: str, gpu_hnr: bool, ane=None) -> pa.Table:
+    """The chunk's measures. The speaker embeddings are taken in one call (`voice_scores.pooled_stats`)
+    of each row's TTS clip and recording, and in HALVES of the recording's two halves: there, when
+    both halves have a second of speech, the whole recording's statistics are its halves' combined
+    (`voice_scores.combine`) instead of a third pass over the same audio (29% of GigaSpeech 2's)."""
     n = len(measured)
-    clips, index = [], np.full((n, 4), -1, dtype=np.int64)
+    clips: list[np.ndarray] = []
+    at = np.full((n, 4), -1, dtype=np.int64)  # clips' places: recording, TTS clip, first and second half
+    derived = np.zeros(n, dtype=bool)  # the recording's statistics combined from its halves'
+    halves_taken = np.zeros(n, dtype=bool)
+
+    def add(row: int, kind: int, clip: np.ndarray) -> None:
+        if len(clip) >= MIN_SPEECH:
+            at[row, kind] = len(clips)
+            clips.append(clip)
+
     for row, (row_id, _, _, _, real, tts, _, _) in enumerate(measured):
-        half = len(real) // 2
-        kinds = (real, tts, real[:half], real[half:]) if row_id.split("/")[0] in HALVES else (real, tts)
-        index[row, len(kinds):] = -2
-        for kind, clip in enumerate(kinds):
-            if len(clip) >= MIN_SPEECH:
-                index[row, kind] = len(clips)
-                clips.append(clip)
-    vectors = voice_scores.embeddings(clips, device) if clips else np.zeros((0, 256), np.float32)
+        add(row, 1, tts)
+        if row_id.split("/")[0] in HALVES:
+            halves_taken[row] = True
+            half = len(real) // 2
+            add(row, 2, real[:half])
+            add(row, 3, real[half:])
+            if DERIVE_WHOLE and at[row, 2] >= 0 and at[row, 3] >= 0:
+                derived[row] = True
+                continue
+        add(row, 0, real)
+    stats = voice_scores.pooled_stats(clips, device, ane=ane)
+    lengths = np.array([len(clip) for clip in clips], dtype=np.int64)
+    real_stats = np.zeros((n, stats.shape[1]), dtype=np.float32)
+    direct = at[:, 0] >= 0
+    real_stats[direct] = stats[at[direct, 0]]
+    if derived.any():
+        h1, h2 = at[derived, 2], at[derived, 3]
+        steps = voice_scores.steps(lengths)
+        real_stats[derived] = voice_scores.combine(stats[h1], steps[h1], stats[h2], steps[h2])
+    # A row with no clip of a kind points at row 0, masked out below; one zero row when no clip at all.
+    unit = voice_scores.head(stats) if len(stats) else np.zeros((1, 256), dtype=np.float32)
+    pick = lambda kind: unit[np.maximum(at[:, kind], 0)]  # noqa: E731
+    real_ok, tts_ok = direct | derived, at[:, 1] >= 0
+    real_emb = voice_scores.head(real_stats)
+    speaker_sim = cosine(real_emb, pick(1), real_ok & tts_ok, np.ones(n, dtype=bool))
+    halves_sim = cosine(pick(2), pick(3), (at[:, 2] >= 0) & (at[:, 3] >= 0), halves_taken)
 
     if gpu_hnr:
         hnr_clips, hnr_slots = [], []
@@ -196,10 +229,10 @@ def embed(measured: list[tuple], device: str, gpu_hnr: bool) -> pa.Table:
         "id": [m[0] for m in measured],
         "real_bw_hz": pa.array([m[1] for m in measured], pa.int32()),
         "tts_bw_hz": pa.nulls(n, pa.int32()),
-        "speaker_sim": cosine(vectors, index[:, 0], index[:, 1]),
+        "speaker_sim": speaker_sim,
         "real_hnr_db": pa.array(real_hnr_vals, pa.float32()),
         "tts_hnr_db": pa.array(tts_hnr_vals, pa.float32()),
-        "halves_sim": cosine(vectors, index[:, 2], index[:, 3]),
+        "halves_sim": halves_sim,
     }, SCHEMA)
 
 
@@ -255,8 +288,11 @@ def main() -> None:
                         help="curate.py's table: rows dropped by pre-audio gates in BOTH directions are skipped")
     parser.add_argument("--corpora", nargs="+", choices=CORPORA, default=list(CORPORA))
     parser.add_argument("--shards", type=int, help="at most this many shards a corpus (a profile)")
+    parser.add_argument("--only", help="a regex a shard's name must match (a profile)")
     parser.add_argument("--workers", type=int, default=max(1, int(cpu_budget()) - 2))
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--ane", action="store_true",
+                        help="on a Mac (--device mps): run most speaker embeddings on the Neural Engine (speaker_ane.py)")
     args = parser.parse_args()
     gpu_hnr = torch_device_type(args.device) == "cuda"
     gates = pq.read_table(args.curation, columns=["id", "vi_en", "en_vi"])
@@ -269,7 +305,7 @@ def main() -> None:
     plan = []
     with ThreadPoolExecutor(16) as checks:
         for corpus in args.corpora:
-            names = shards(corpus)
+            names = [name for name in shards(corpus) if not args.only or re.search(args.only, name)]
             done = [frozenset(pc.unique(pa.concat_arrays([pq.read_table(path, columns=["id"])["id"].combine_chunks()
                                                           for path in paths.values()])).to_pylist()) if paths else None
                     for paths in (written(args.root, corpus, name) for name in names)]
@@ -282,8 +318,13 @@ def main() -> None:
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"),
                              initializer=worker, initargs=(gpu_hnr,)) as pool:
         pool.submit(int).result()
+        ane = None
+        if args.ane:
+            from training.finetune.speaker_ane import SpeakerANE
+
+            ane = SpeakerANE()
         with ThreadPoolExecutor(AHEAD) as readers:
-            run(plan, skip, pool, readers, args.root, args.device, gpu_hnr)
+            run(plan, skip, pool, readers, args.root, args.device, gpu_hnr, ane)
 
 
 def torch_device_type(device: str) -> str:
@@ -293,12 +334,12 @@ def torch_device_type(device: str) -> str:
 
 
 def run(plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor, readers: ThreadPoolExecutor,
-        root: Path, device: str, gpu_hnr: bool) -> None:
+        root: Path, device: str, gpu_hnr: bool, ane=None) -> None:
     stream, parts = Stream(plan, skip, pool, readers), defaultdict(list)
     began, rows, embed_s = time.time(), 0, 0.0
     for (corpus, name, _), last, measured in stream:
         start = time.time()
-        parts[corpus, name].append(embed(measured, device, gpu_hnr))
+        parts[corpus, name].append(embed(measured, device, gpu_hnr, ane))
         embed_s += time.time() - start
         if not last:
             continue
