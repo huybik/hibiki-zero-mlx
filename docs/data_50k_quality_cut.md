@@ -94,7 +94,7 @@ Four issues found in the first pass were fixed in `curate.py` / `curate_audio.py
 ## Hours as of this writing
 
 Measured: Common Voice, viVoice, ~half of PhoAudiobook, ~40% of Libriheavy. GigaSpeech 2 is not
-measured yet. A row not yet measured passes every audio gate, so the kept hours below will fall
+measured yet; the rest is measured on the Mac ([curation](agent-memory/curation.md#state)). A row not yet measured passes every audio gate, so the kept hours below will fall
 slightly (mainly Libriheavy VI→EN clarity/band ~3–4% and GigaSpeech 2 halves/clarity ~3–5%).
 
 VI→EN:
