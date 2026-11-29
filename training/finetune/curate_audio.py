@@ -306,6 +306,9 @@ def worker(gpu_hnr: bool) -> None:
 
 
 def main() -> None:
+    # pyarrow's default pool (mimalloc on macOS) keeps what it frees: the main process grew ~200 MB a
+    # shard read and swapped the Mac out (OOM at 13 GB); the system pool stays flat at ~280 MB.
+    pa.set_memory_pool(pa.system_memory_pool())
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--curation", type=Path, required=True,

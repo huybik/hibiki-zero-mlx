@@ -130,7 +130,8 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   42% of the time at ~15 MB/s in all). The Mac's line gives one stream ~31 MB/s and parallel ranges
   less (8: 23 MB/s), so more streams cannot pass ~30-45 MB/s; a new Libriheavy shard with a revisit
   beside it needs ~35 MB/s, GigaSpeech 2's ~14. Planning reads the measured shards' ids 64 at a time
-  (16 took ~24 min).
+  (16 took ~24 min). The pass reads through pyarrow's system memory pool: the default (mimalloc on
+  macOS) kept what it freed, ~200 MB a shard, and the Mac ran out of memory (job at 13 GB, swap full).
   Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
   +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
   audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).
