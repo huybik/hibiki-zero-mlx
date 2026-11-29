@@ -115,8 +115,8 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   - finer length buckets for short clips (GigaSpeech 2's padding 28% → ~6%: ~2.3 h);
   - BatchNorm folded into each convolution (eval mode, the same function; ~36 of ~70 passes over
     the large activations gone: maybe 10–20%);
-  - GigaSpeech 2's whole-recording embedding from its halves' pooled statistics instead of a third
-    pass (29% of its audio, ~3 h), checked first against the voice gate on ~2,000 rows, since each
+  - GigaSpeech 2's whole-recording embedding from its halves' pooled statistics, instead of
+    embedding the whole recording besides its halves (29% of its audio, ~3 h), checked first against the voice gate on ~2,000 rows, since each
     half normalizes its own filterbank mean;
   - the trunk on the Neural Engine (Core ML, `inference/tools/coreml.py`) beside the GPU: untested.
 - After the pass: `gate` with `--measures`, the final hours here and in
