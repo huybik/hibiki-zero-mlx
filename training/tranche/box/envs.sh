@@ -2,7 +2,7 @@
 # The tranche's envs under /workspace/envs: those named, or all, built side by side, each with the models it loads at
 # their pinned revisions. Without uv's cache, which on /workspace grows by tens of GB.
 #   ingest  ingest (YODAS's cut on the CPU, its rows heard on the ASR server)
-#   vieneu  voice.py (VieNeu-TTS v3 Turbo, vieneu/)
+#   vieneu  voice.py (VieNeu-TTS v3 Turbo, vieneu/) and synth.py (Spectra-AASIST3, compiled through its Triton)
 #   asr     the Qwen3-ASR server voice.py and ingest hear with
 #   cache   the cache builds (restart.sh cache)
 #   mt      translate.py
@@ -40,7 +40,8 @@ print('vieneu:', torch.__version__, torch.version.cuda)
 print(s('pnnbao-ump/VieNeu-TTS-v3-Turbo', revision='61b85e3d937fbbacb387714180e8182823512523',
         allow_patterns=['config.json', 'update/*', 'denoiser.onnx', 'speaker_encoder.onnx']))
 print(s('OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano', revision='6aa02b01e445cc585582cf0ba480bc3ea6c8dd68'))
-print(s('openai/whisper-large-v3', revision='06f233f', allow_patterns=['*.json', '*.txt']))"
+print(s('openai/whisper-large-v3', revision='06f233f', allow_patterns=['*.json', '*.txt']))
+print(s('lab260/Spectra-AASIST3', revision='8708221812890374247ad5a8b88c38264fa52d41'))"
 }
 
 asr() {

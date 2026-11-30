@@ -3,7 +3,7 @@
 Read when generating new real-speech rows toward the ~40k-hour dataset on the box, either direction: which corpora,
 how much of each, the stages and their order, what each stage stores for the plan's gates, and the run's state.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) · [YODAS2](#yodas2) · [Stages](#stages) ·
-[State](#state) · [Synthetic voices](#synthetic-voices)
+[State](#state) · [Synthetic voices](#synthetic-voices) · [Cleanup](#cleanup)
 
 ## Goal
 
@@ -39,8 +39,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   whole; what open Vietnamese is left is small, short or of unclear terms ([vi-corpora](vi-corpora.md)).
 - The ingest ended there (user, 2026-11-30: "we stop after we have enough data"): 15,713 h of English and 12,575 h
   of Vietnamese new, 12.3M rows. Real Vietnamese reaches ~17.6k h with the tranche's ~5k surviving the cleanup,
-  ~14k of it human by the detectors ([below](#synthetic-voices)). Translation, voicing and the cache build come
-  later, on another rental.
+  ~14k of it human by the detectors ([below](#synthetic-voices)). The [cleanup](#cleanup) then kept 8,275 h of
+  the new Vietnamese (~13.3k h with the tranche's) and 15,118 h of the English: ~10.0M rows to translate.
 
 ## YODAS2
 
@@ -116,7 +116,11 @@ What each stage changed for the plan (its section in brackets):
     **1,121 h kept**. Every source's segments and asr parts are on the Hub (yodas 80, yodas_more 80, yodas_en 335,
     yodas2 1,437, vietspeech 27); the logs are copied to
     `/Volumes/data/hibiki-zero-evals/box-62513802/synth-asr-2026-11-29/logs/`.
-  - Since 18:17 UTC+7 the box is idle, the ASR server stopped; the user keeps it ("dont destroy the box").
+  - From 2026-11-30 22:51 to 12-01 02:20 UTC+7, `synth.py` over every source ([cleanup](#cleanup), log
+    `/workspace/logs/synth.log`). The host lost its network 23:35–23:54 UTC+7 and the run stopped on a download;
+    `/workspace/gen40k/synth_all.sh` now reruns a failed try (20 at most, each skips what is written), as a
+    multi-day job's script should. That failure's traceback printed `HF_TOKEN_AN` from aria2c's command line:
+    scrubbed from the log; `yodas.download` now gives it on aria2c's stdin, and the user was told to rotate it.
   - Its shards first came every ~20 s with the cutters and the GPU half idle: the main process inflated each
     shard's one gzip stream and handed ~2 GB of WAV to the cutters, a full core. Now the fetch inflates it to a
     plain tar (zlib, ~7 s, two shards ahead, `yodas.FETCHES`) and each cutter reads its own video by offset
@@ -164,6 +168,35 @@ both, 0.974 and 0.947 on English. At thresholds that flag 1% of the human clips:
 - Longer videos are more often TTS: of the YODAS3 vi sample's 1,331 videos, 17% under 20 min are mostly flagged,
   31% at 20–120 min, 51% at 2–4 h and 59% over 4 h (`bylength.py`); `yodas_more`, from the long videos past the
   cap, measured 55%.
-- So ~1.1k h of YODAS3 vi's 3.6k may be synthetic, ~0.5k of YODAS2's 4.7k, ~1.8k of `yodas_more`'s 3.2k, ~0.1k of
-  VietSpeech's 1.1k, and viVoice, a real target in [curation](curation.md#audio), a sixth to a third. Scoring every row (or a few rows a video) and
-  keeping flagged rows out of real targets is the curation session's to decide (a note went to it, 2026-11-30).
+- Every row of the real sources is now scored ([cleanup](#cleanup)): the new sources' flagged rows are dropped
+  before translation; viVoice's (20.9% of its rows) are the curation's to keep out of real targets
+  ([curation](curation.md#audio)).
+
+## Cleanup
+
+Before translation, each row of the new sources gets its first reason to drop, or none (`training/tranche/clean.py`,
+docs/upstream_3b_plan/01 3), in `<source>/clean/<shard>.parquet` (`id`, `drop`): translation leaves those rows
+untranslated, voicing skips them and the cache build drops them as `clean: <reason>` (`clean.dropped`).
+
+- Synthetic: `synth.py` scores rows with Spectra-AASIST3 alone (DF Arena's licence is non-commercial) on their first
+  4.04 s, compiled (Inductor max-autotune, TF32): 400 windows/s on the 5090 against 120 eager, scores within 0.15 of
+  eager fp32's (bf16 flipped 6 of 1,024 clips). A video's 5 probe rows (3 in English), spread over it, go first,
+  all its rows when they disagree (~9% of YODAS3 vi videos); VietSpeech and viVoice row by row. `SYNTH_BELOW` on the
+  first window: Vietnamese 3.0, between our VieNeu TTS (p99 2.8) and FLEURS (p1 7.15): 99.0% of the TTS flagged,
+  0.4% of FLEURS, 1.6% of GigaSpeech 2 (4.1% at FLEURS's 1%); English -0.53, FLEURS and Common Voice's 1% (no gap:
+  VieNeu p50 -1.1): 99.0% of VieNeu, 60% of VoxCPM2. Its parts `<source>/synth/<shard>.parquet` (`synth_score`,
+  `synth_own`) cover yodas, yodas_more, yodas2, vietspeech, vivoice and yodas_en. Spectra needs Triton: the vieneu
+  env (the cache env's 3.14t lacks it, 2026-11-30).
+- Then an evaluation sentence overlapped (`filters.overlaps`: none), loops (zlib packs the spoken words over 2.4:
+  chants, "không phải" x8, choruses), duplicates (8+ spoken words said in an earlier row: PhoAudiobook, viVoice,
+  GigaSpeech 2 or en_speech first, then the sources in order) and a video's hours past 2 h (yodas and yodas_more
+  together, in blocks of 8 rows spread over it). On the Mac, ~25 min for Vietnamese, ~30 for English.
+
+| Source | Kept | Synthetic | Duplicate | Loop | Video cap |
+|---|---:|---:|---:|---:|---:|
+| yodas 0023–0079 | 2,296 h | 1,218 h | 46 h | 8 h | |
+| yodas 0000–0022 (the pilot's, translated and voiced before) | 623 h | 382 h | 6 h | 1 h | |
+| yodas_more | 932 h | 1,801 h | 237 h | 8 h | 220 h |
+| yodas2 | 4,132 h | 340 h | 221 h | 1 h | |
+| vietspeech | 915 h | 113 h | 93 h | | |
+| yodas_en | 15,118 h | 537 h | 54 h | 5 h | |

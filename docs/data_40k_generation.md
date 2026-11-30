@@ -132,24 +132,41 @@ Each check ran on one or two tars without pushing:
   the log in that time. Fixed: commits now go at most every 5 minutes, and the hang is gone. The 28 shards written
   but not pushed went up on the restart.
 
+- **23:35–23:54 on 2026-11-30: the box's host lost its network**, and the AI-voice scoring stopped on a download.
+  Restarted once it was back, now under a script that retries a failed run by itself. That failure's error message
+  printed the tranche account's Hugging Face token into the box's log (removed, and the code no longer puts the
+  token where an error can show it): **rotate `HF_TOKEN_AN`**.
+
 - 06:33: one cutting process crashed with a memory-corruption error inside native audio code, which stopped
   the run. It was restarted at 06:35 and resumed at the first unfinished tar; one tar (0067) was redone. The tar
   being cut when it crashed (0068) went through cleanly on the rerun, so it's intermittent, not one bad video.
   The next launch records the exact call if it happens again.
 
+## Cleaning the new data (2026-11-30 to 12-01)
+
+Before translating, every new clip was checked, and the ones not worth translating are left out (they stay in the
+dataset, marked with the reason, so the thresholds can change later):
+- **AI voices**: a synthetic-speech detector (Spectra-AASIST3, free for commercial use) scored a few clips of every
+  video, and all clips of a video when they disagreed; VietSpeech and viVoice clip by clip. About 2.6 h on the box.
+- **Repeats** (the same sentence said before, here or in the older corpora), **loops** (a chant or chorus repeated),
+  clips matching a **test sentence** (none), and any video's hours **past 2 h**.
+
+| Source | Kept | AI voices | Repeats | Other |
+|---|---:|---:|---:|---:|
+| YODAS3 Vietnamese, tars 0023–0079 | 2,296 h | 1,218 h | 46 h | 8 h |
+| YODAS3 Vietnamese past the cap | 932 h | 1,801 h | 237 h | 228 h |
+| YODAS2 | 4,132 h | 340 h | 221 h | 1 h |
+| VietSpeech | 915 h | 113 h | 93 h | 0 |
+| YODAS3 English | 15,118 h | 537 h | 54 h | 5 h |
+
+viVoice was scored too (20.9% of its clips flagged): the cleanup session decides what to do with it.
+
 ## Hours against the goal
 
-| | Existing, after cleanup (est.) | New from this run | Total |
+| | Existing, after cleanup (est.) | New, cleaned | Total |
 |---|---:|---:|---:|
-| Real English | ~6–7k h | 15,713 h (YODAS3 en) | ~22k h |
-| Real Vietnamese | ~5k h | 3,568 h (YODAS3 vi) + 4,689 h (YODAS2) + 3,197 h (YODAS3 past the cap) + 1,121 h (VietSpeech) = 12,575 h | ~17.6k h |
-
-**About a third of YODAS3 Vietnamese may be synthetic speech.** Two detectors flag ~31% of its rows (and 18–34% of
-viVoice) as text-to-speech: whole AI-voiced channels, whose clean reading passes our two-transcriber check easily.
-YODAS2 much less: 11% of its YouTube-captioned rows, 5% of its uploader-captioned ones. Longer videos more often:
-55% of what lay past the cap. VietSpeech 7%. In all ~3.5k h of the new Vietnamese may not be real speech, leaving
-~14k h of human Vietnamese in all. The cleanup session decides whether to filter it (details in
-[data-40k](agent-memory/data-40k.md#synthetic-voices)).
+| Real English | ~6–7k h | 15,118 h | ~21–22k h |
+| Real Vietnamese | ~5k h | 8,275 h | ~13.3k h |
 
 ## What's next
 
@@ -157,7 +174,7 @@ YODAS2 much less: 11% of its YouTube-captioned rows, 5% of its uploader-captione
 2. (done) **English tars 0022–0334**. Each row's bandwidth is now measured as the cleanup session measures a
    target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
    enough by bandwidth to be a target.
-3. **Translation**: the 12.3M new clips at ~51 clips/s, about 67 h on a whole 5090.
+3. **Translation**: the ~10.0M clips kept (3.8M Vietnamese, 6.2M English).
 4. **Voicing**: English for the Vietnamese clips, Vietnamese for the English clips, each in the speaker's own
    voice.
 5. **Cache build**: every row in both directions; training's row selection picks which rows train which
@@ -165,10 +182,8 @@ YODAS2 much less: 11% of its YouTube-captioned rows, 5% of its uploader-captione
 
 ## Open decisions
 
-- **Synthetic voices.** Whether to score every row and keep AI-voiced clips out of the real targets (cleanup
-  session).
-- **The Vietnamese shortfall (~2.4k h, ~6k if the synthetic voices are dropped).** Stopped here (your call). What
-  is left:
+- **viVoice's AI voices.** Scored; whether to keep them out of the real targets is the cleanup session's call.
+- **The Vietnamese shortfall (~6.7k h).** Stopped here (your call). What is left:
   - a looser transcript-match threshold for YODAS2 (+300–400 h);
   - Bud500 is not worth it: 1.6–3.7 s fragments cut mid-phrase;
   - more English instead.
