@@ -21,7 +21,8 @@ them, and how, is in [real-vi-tranche](real-vi-tranche.md); the code reads each 
 | [Bud500](https://huggingface.co/datasets/linhtran92/viet_bud500)@`4b30571` (gated) | 500 | Mixed domains | CC BY-NC-SA 4.0 | not used ([samples](#corpus-samples)) |
 | [GigaSpeech 2 vi](https://huggingface.co/datasets/speechcolab/gigaspeech2)@`8dc0d0e` (gated) | 6,039 refined | YouTube and podcasts, iteratively refined transcripts | Non-commercial research and education (access terms) | ~300 h first, then the scale-up pool |
 | [VIVOS](https://huggingface.co/datasets/AILAB-VNUHCM/vivos) | 15 | Read sentences | CC BY-NC-SA 4.0 | read speech |
-| VLSP2020 100h, LSVSC 100h (dialect-tagged), VietSpeech 1,100h | 1.3k | Spontaneous, dialects, "social resources" | Only mirrors claim CC BY or Apache; primary terms or audio source unknown | after checking their terms allow research use |
+| VLSP2020 100h, LSVSC 100h (dialect-tagged) | 200 | Spontaneous, dialects | Only mirrors claim CC BY; primary terms unknown | after checking their terms allow research use |
+| [VietSpeech](https://huggingface.co/datasets/NhutP/VietSpeech) (MMLab-UIT, gated, auto-approved) | 1,100, 1.03M rows | "Social resources": shuffled single sentences without video, speaker or order; some read like audiobooks; 16 kHz; p10/p50/p90 2.4/3.7/6.5 s, 45% of the hours in 5–16 s; lower case, no punctuation | Apache-2.0 on its authors' repo; the audio's origin unstated | the next pool after YODAS (2026-11-30): a vi-en source only (16 kHz), ASR-heard for punctuation |
 | [ViMD](https://huggingface.co/datasets/nguyendv02/ViMD_Dataset) (102 h, 63 provinces); LEMAS vi | | | CC BY-NC-ND (no derivatives); LEMAS repackages GigaSpeech 2 and YODAS | not used |
 
 - Emilia and Emilia-YODAS have no Vietnamese. Babel Vietnamese
