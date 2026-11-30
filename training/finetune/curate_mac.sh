@@ -11,6 +11,9 @@ DATA=/Volumes/data/datasets/curation
 LOG=$DATA/audio-mac.log
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
 export HF_HUB_DISABLE_XET=1
+# malloc returns freed memory instead of keeping it resident outside the footprints (~18 GB over
+# the pass's processes; docs/agent-memory/curation.md)
+export MallocMediumZone=0 MallocLargeCache=0
 set -a; . ./.env; set +a  # HF_TOKEN_AN; never print it
 echo $$ > "$DATA/audio-mac.pid"
 find "$DATA/measures" -name '*.tmp' -delete
