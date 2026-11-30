@@ -32,9 +32,10 @@ commands against `training/h100.sh` and the modules' `--help` when either change
   its date: sources, pipeline changes, checks, the run, open decisions. The run's current state is
   [data-40k](data-40k.md)'s.
 - [docs/upstream_3b_plan/README.md](../upstream_3b_plan/README.md) splits the clean-start plan
-  on the ~40k-hour dataset into five docs: overview and architecture decision (`README.md`),
+  on the ~40k-hour dataset into six docs: overview and architecture decision (`README.md`),
   asymmetric data/curation (`01_data_and_curation.md`), cold-start WSD SFT (`02_sft_recipe.md`),
-  anchored GRPO and ship gates (`03_grpo_and_eval.md`), and phone student re-architecture and
-  clean-start distillation (`04_phone_student.md`).
+  anchored GRPO and ship gates (`03_grpo_and_eval.md`), phone student re-architecture and
+  clean-start distillation (`04_phone_student.md`), and running the 3B directly on phone
+  (`05_3b_on_phone.md`).
 - All are written for readers outside the project; their numbers are as of their writing, so
   take current results from the agent memory. No built PDFs or other binaries are tracked.

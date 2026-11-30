@@ -1,6 +1,7 @@
 # Part 4: Phone Student Re-Architecture & Clean-Start Distillation
 
-Back to [README.md](README.md) · Prev: [03_grpo_and_eval.md](03_grpo_and_eval.md)
+Back to [README.md](README.md) · Prev: [03_grpo_and_eval.md](03_grpo_and_eval.md) ·
+Next: [05_3b_on_phone.md](05_3b_on_phone.md)
 
 Once the new 3B teacher passes the ship gates in [Part 3](03_grpo_and_eval.md), do **not** keep
 patching the legacy phone student (`release/student_slices_coreml6/`). Build the next phone student
