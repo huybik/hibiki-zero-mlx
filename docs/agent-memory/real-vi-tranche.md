@@ -200,7 +200,7 @@ YODAS3 caption runs (24 kHz) ─► Qwen3-ASR transcripts, gated on CER ──�
 other corpora ─► their transcripts, checked against Qwen3-ASR ──────────┤
                                                                         ▼
   rows of whole sentences, 5–22.4 s, in the source's order
-  ─► drop rows that overlap FLEURS vi or MultiMed-ST vi
+  ─► drop synthetic voices, repeats, loops, evaluation overlaps (clean.py, [data-40k](data-40k.md#cleanup))
   ─► VI→EN on the box, a row per call with its doc's two earlier rows as context
   ─► English TTS in the row speaker's voice (reference: the row's own clip)
   ─► EN-VI parquet ─► CUDA cache build (word times by forced alignment) ─► trainer
