@@ -20,7 +20,7 @@ find "$DATA/measures" -name '*.tmp' -delete
 rm -f "${TMPDIR:-/tmp}"/hub-read-*.part  # downloads a stop cut short (`hub.read_file`)
 echo "=== start $(date '+%F %T') on $(git rev-parse --short HEAD) ===" >> "$LOG"
 nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
-  -m training.finetune.curate_audio --device mps --ane --workers 6 \
+  -m training.finetune.curate_audio --device mps --ane --workers 10 \
   --root "$DATA/measures" --curation "$DATA/curation.parquet" \
   --corpora pho en_speech vivoice giga >> "$LOG" 2>&1 &
 job=$!

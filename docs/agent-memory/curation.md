@@ -151,7 +151,9 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   of the downloads, the MPS embedding or the Neural Engine, each of which held memory flat alone.
   Before the fix, the pass beside the user's Chrome test sessions (~25-30 GB) thrashed: swap grew
   ~3 GB/min to 81 GB and the Mac hung (watchdog panic, 2026-11-29 23:32). `curate_mac.sh` sets
-  both malloc variables and pauses the pass under memory pressure.
+  both malloc variables and pauses the pass under memory pressure. With them a worker holds ~145 MB
+  (was ~460), so the script runs 10 again: at 6 the workers were the bottleneck (Libriheavy: 26% of
+  the pass waiting on them, 62% embedding, 12% on the Hub; ~70 rows/s).
 - Speed levers: all four the handover listed are in (finer buckets, BatchNorm folded, GigaSpeech 2's
   whole from its halves, the Neural Engine), and `nice -n 10`. Untried: channels-last on MPS.
 - After the pass: `gate` with `--measures`, the final hours here and in
@@ -175,7 +177,7 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `curation.parquet`
   (54 MB), `measures/<corpus>/<shard>.parquet` and logs.
 - The audio pass on the Mac, from the main checkout (`code/`): `training/finetune/curate_mac.sh`
-  (6 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the whole pass, 2026-11-29;
+  (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the whole pass, 2026-11-29;
   [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
   `kern.memorystatus_vm_pressure_level` is above normal and resumes it after 5 min at normal, logging
   both. Its PID is in `audio-mac.pid`; `kill` it to stop the pass, never `pkill -f`:
