@@ -22,7 +22,8 @@ TTS prompt with the quality gate flipped and writes `<root>/<source>/text_vi/<sh
   48 GDN linear-attn + 16 full-attn, 17.21 GiB loaded, 307 NVFP4 W4A4 + 94 FP8 W8A8 layers):
   `gpu_memory_utilization=0.97`, `max_num_seqs=384` (with automatic step-down on Mamba block limits),
   `max_num_batched_tokens=6144`, `max_model_len=2048` (`1024` if `--window 1`), `mamba_ssm_cache_dtype=bfloat16`,
-  `kv_cache_dtype=fp8`, `language_model_only=True`, `async_scheduling=True`, `enable_prefix_caching=False`
+  `kv_cache_dtype=fp8`, `language_model_only=True`, `async_scheduling=True`, `enable_prefix_caching=False`,
+  the FP8 layers on vLLM's CUTLASS kernel (`kernel_config`, [below](#the-40k-runs-sweep-2026-11-30))
   (hybrid 832-token blocks never hit a short instruction prefix), `OMP/OPENBLAS/MKL_NUM_THREADS=1`, and 13
   coarse CUDA graph buckets (`1..384` instead of vLLM's 51 default graphs). Coarse graphs drop capture from
   10 s / 0.96 GiB to 3 s / 0.38 GiB and `batched=6144` cuts peak activation memory 2.38 → 1.32 GiB, expanding
@@ -74,8 +75,29 @@ Nine-arm validation on box `62513802` (`vllm==0.34.0`, `torch==2.14.0+cu130`, `f
   - `w10_terse_indep`: `W=10` crosses a second 832-token hybrid KV block on YODAS and increases window fallback;
     packing singletons into 44 windows on a 300-row slice under-saturated batch size (`25.2 r/s`), so
     `--pack-independent` defaults on only for `vivoice` (where 12-shard groups produce 1,000+ windows).
-  - No native MTP: `Qwen3.8-27B-NVFP4-QAD` has 11 `mtp.layers.0.*` keys but omits `mtp.fc.weight`; 0 calibrated
+  - No native MTP (grafted and measured [below](#the-40k-runs-sweep-2026-11-30)): `Qwen3.8-27B-NVFP4-QAD` has 11 `mtp.layers.0.*` keys but omits `mtp.fc.weight`; 0 calibrated
     KV scales (`k_scale=v_scale=q_scale=0`, so `fp8` KV uses dynamic scaling; `bf16` KV is within 1%).
+
+### The 40k run's sweep (2026-11-30)
+
+`/workspace/gen40k/mtbench/` (`bench.py`, one arm a process, `arms.sh`; logs and `out/<arm>.json`): YODAS3 vi 0023's
+first 4,000 rows (137 chars a row, the cleaned sources' kept rows 62–130), yodas_en 0100's first 3,000 (134; kept
+132), FLEURS dev both ways. Default `w8_terse` 78.1 r/s vi→en, 64.8 r/s en→vi (3 runs each, ±1%); shard 0000's
+213-char rows made the 11-28 sweep's 51.5. GPU busy 100% (torch profile of 1,200 rows: FP8 GEMMs, which the NVFP4
+layers' activations quantise into, 51%; GDN recurrent decode 20%).
+- **Taken: CUTLASS for the FP8 W8A8 layers** (`kernel_config={"linear_backend_per_quant": {"fp8_w8a8":
+  "cutlass"}}`, FlashInfer's by default): 80.2 r/s vi→en, 66.3 en→vi (3 runs), FLEURS chrF 64.47 / 60.49 against
+  64.59 / 60.23. The key is the quant scheme (`nvfp4_w4a4`, `fp8_w8a8`): `nvfp4` or `fp8` is ignored silently.
+- NVFP4 W4A4 backends all slower than FlashInfer CUTLASS (78.1): vLLM's CUTLASS 75.3, FlashInfer B12x 75.1, cuDNN
+  70.6, B12x 62.5; FlashInfer CuTe-DSL runs out of memory starting at 0.97.
+- Wider windows: `W=12` (3,600 chars) 74.4 r/s, `W=16` 69.9; chrF +0.2–0.5. `max_num_seqs=256` 77.4;
+  `max_num_batched_tokens` 4096 77.8, 8192 77.1.
+- MTP speculative decoding, the base model's `mtp.*` (Qwen/Qwen3.8-27B@37561816, last shard) grafted onto the
+  NVFP4 checkpoint (`/workspace/mtp/q38-nvfp4-mtp`): 1 token 63.1 r/s vi→en (87% accepted; KV cache halved to
+  61k tokens, 256 seqs at most), faster only on FLEURS's short batch (62.6 against 44.5); 2+ tokens refuse our
+  `logit_bias`/`min_p`. Not taken.
+- Translation output length: en/vi characters p1 0.71, p50 1.06 on 40+-char rows, 0.05% under 0.5 (dates and
+  fillers said shorter); vi/en p1 0.75. No truncation to catch.
 
 ### Prior Index-Translate-35B-A3B baselines (before 2026-11-28)
 
