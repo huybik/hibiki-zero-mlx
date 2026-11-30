@@ -333,7 +333,8 @@ def download(url: str, dst: Path) -> Path:
     """aria2c over 8 connections: the 5090 box's Hub link gave one curl stream ~40 MB/s and aria2c a whole 8.5 GB tar
     in under 30 s (2026-11-28), against cutting's ~1.5-3 min a tar. Never resumed: a partial file of 8 connections has
     holes, which a resume without aria2c's control file (lost to a hard kill) would take as downloaded. With the
-    tranche account's token, which a gated corpus (VietSpeech) needs."""
+    tranche account's token, which a gated corpus (VietSpeech) needs, given on aria2c's stdin (its input file's
+    options), never its command line: a failed run's traceback printed it (2026-11-30)."""
     from training.tranche.repo import an_token
 
     if dst.exists():  # left by a run that stopped before cutting it: only a whole download is renamed to dst
@@ -343,8 +344,8 @@ def download(url: str, dst: Path) -> Path:
     for stale in (part, part.with_name(part.name + ".aria2")):
         stale.unlink(missing_ok=True)
     subprocess.run(["aria2c", "-q", "-x8", "-s8", "--file-allocation=none", "--max-tries=20", "--retry-wait=5",
-                    f"--header=Authorization: Bearer {an_token()}", "-d", str(part.parent), "-o", part.name, url],
-                   check=True)
+                    "-d", str(part.parent), "-i", "-"], check=True,
+                   input=f"{url}\n  out={part.name}\n  header=Authorization: Bearer {an_token()}\n", text=True)
     part.replace(dst)
     return dst
 
