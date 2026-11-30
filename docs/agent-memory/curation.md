@@ -133,13 +133,21 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   less (8: 23 MB/s), so more streams cannot pass ~30-45 MB/s; a new Libriheavy shard with a revisit
   beside it needs ~35 MB/s, GigaSpeech 2's ~14. Planning reads the measured shards' ids 64 at a time
   (16 took ~24 min). The pass reads through pyarrow's system memory pool: the default (mimalloc on
-  macOS) kept what it freed, ~200 MB a shard, and the Mac ran out of memory (job at 13 GB, swap full).
+  macOS) kept what it freed (6 shard reads: 234 MB to 1.7 GB held, the system pool ~280 MB).
   Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
   +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
   audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).
-- The Mac's earlier pass (the code before `928aa5e`) reached 17 GB with swap full and was stopped.
-  The new code's main process holds up to three `CHUNK` (2,048-row) chunks of `int16` speech (~1.5
-  GB each on Libriheavy) and `AHEAD` (4) shards being read, each twice (Arrow and Python bytes).
+- Memory on the Mac (2026-11-30, Libriheavy, flat over 10 min): the main process ~9 GB at 640 s
+  MPS batches (5.2 GB of it MPS cache) and 10 workers ~4.6 GB, with ~9 GB wired (MPS, Neural
+  Engine); at `voice_scores.BATCH_S` 320 and 6 workers, ~7 GB + ~2.7 GB and ~6.5-7.5 GB wired, at
+  the same rows/s (119 against 127). Workers measure ~300 rows/s at 10, the embedding takes ~120.
+  System anonymous memory still climbs ~2 GB/min while the pass runs, in no process's footprint:
+  malloc's reusable pages (the main process listed 3.8 GB "Malloc Large (Reusable)" after 2 min),
+  which macOS takes back at no cost (free memory reached 0 with swap flat). Not a leak: the
+  downloads alone, the MPS embedding alone, the Neural Engine alone and forks from an MPS process
+  each held anonymous memory flat. The pass beside the user's Chrome test sessions (~25-30 GB) thrashed:
+  swap grew ~3 GB/min to 81 GB and the Mac hung (watchdog panic, 2026-11-29 23:32). Hence
+  `curate_mac.sh`, which pauses the pass under memory pressure.
 - Speed levers: all four the handover listed are in (finer buckets, BatchNorm folded, GigaSpeech 2's
   whole from its halves, the Neural Engine), and `nice -n 10`. Untried: channels-last on MPS.
 - After the pass: `gate` with `--measures`, the final hours here and in
@@ -162,18 +170,14 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
 - `gate` without `--measures` (or with an empty measures directory) applies pre-audio gates only.
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `curation.parquet`
   (54 MB), `measures/<corpus>/<shard>.parquet` and logs.
-- The audio pass on the Mac, from the main checkout (`code/`), stopped by its PID and its workers'
-  (`pgrep -P`), never `pkill -f`. The user gave the Mac the whole pass (2026-11-29), at `nice -n 10`
-  ([Audio](#audio) says why not 19):
+- The audio pass on the Mac, from the main checkout (`code/`): `training/finetune/curate_mac.sh`
+  (6 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the whole pass, 2026-11-29;
+  [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
+  `kern.memorystatus_vm_pressure_level` is above normal and resumes it after 5 min at normal, logging
+  both. Its PID is in `audio-mac.pid`; `kill` it to stop the pass, never `pkill -f`:
 
   ```bash
-  unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
-  export HF_HUB_DISABLE_XET=1; set -a; . ./.env; set +a   # HF_TOKEN_AN; never print it
-  nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
-    -m training.finetune.curate_audio --device mps --ane --workers 10 \
-    --root /Volumes/data/datasets/curation/measures \
-    --curation /Volumes/data/datasets/curation/curation.parquet \
-    --corpora pho en_speech vivoice giga >> /Volumes/data/datasets/curation/audio-mac.log 2>&1
+  nohup training/finetune/curate_mac.sh > /dev/null 2>&1 &
   ```
 
   It plans for ~10 min (each measured shard's ids from the Hub), converts the Neural Engine programs
