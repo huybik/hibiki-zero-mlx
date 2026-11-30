@@ -385,7 +385,8 @@ def engine(
     307 NVFP4 W4A4 + 94 FP8 W8A8 layers) with `gpu_memory_utilization=0.97`, `max_num_seqs=384`
     (with automatic step-down if Mamba blocks are tighter), `max_num_batched_tokens=6144`,
     `mamba_ssm_cache_dtype="bfloat16"`, `kv_cache_dtype="fp8"`, and 13 coarse CUDA graph capture
-    sizes (reclaiming ~1.6 GiB into 350 KV+Mamba blocks = 8.91 GiB, +61% over default).
+    sizes (reclaiming ~1.6 GiB into 350 KV+Mamba blocks = 8.91 GiB, +61% over default), and its FP8 layers
+    on vLLM's CUTLASS kernel (+2–3% over FlashInfer's).
     Prefix caching stays off: hybrid 832-token blocks never hit a short instruction prefix.
     """
     # Force single-threaded OpenMP inside EngineCore so Torch does not spin-wait across host cores.
@@ -446,6 +447,8 @@ def engine(
             if seqs not in sizes:
                 sizes.append(seqs)
             kwargs["compilation_config"] = {"cudagraph_capture_sizes": sizes}
+        if fp4:
+            kwargs["kernel_config"] = {"linear_backend_per_quant": {"fp8_w8a8": "cutlass"}}
         try:
             return LLM(**kwargs)
         except Exception as exc:
