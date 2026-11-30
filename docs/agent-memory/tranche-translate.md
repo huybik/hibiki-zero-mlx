@@ -93,7 +93,7 @@ layers' activations quantise into, 51%; GDN recurrent decode 20%).
 - Wider windows: `W=12` (3,600 chars) 74.4 r/s, `W=16` 69.9; chrF +0.2–0.5. `max_num_seqs=256` 77.4;
   `max_num_batched_tokens` 4096 77.8, 8192 77.1.
 - MTP speculative decoding, the base model's `mtp.*` (Qwen/Qwen3.8-27B@37561816, last shard) grafted onto the
-  NVFP4 checkpoint (`/workspace/mtp/q38-nvfp4-mtp`): 1 token 63.1 r/s vi→en (87% accepted; KV cache halved to
+  NVFP4 checkpoint (a new index over the checkpoint's shards and the `mtp.*` file; deleted): 1 token 63.1 r/s vi→en (87% accepted; KV cache halved to
   61k tokens, 256 seqs at most), faster only on FLEURS's short batch (62.6 against 44.5); 2+ tokens refuse our
   `logit_bias`/`min_p`. Not taken.
 - Translation output length: en/vi characters p1 0.71, p50 1.06 on 40+-char rows, 0.05% under 0.5 (dates and
