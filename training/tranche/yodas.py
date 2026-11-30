@@ -460,11 +460,11 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
 
 
 def segments(args: argparse.Namespace) -> None:
-    """Every picked tar whose segments are neither written nor on the Hub: one is cut while the next
-    downloads and the one before is heard to its end and written; each written tar's two files go to
-    the Hub with those written since the last commit (at most one every PUSH_EVERY_S), and its segments are then
-    deleted here. First pushes what an earlier run wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
-    vary), so a tar on the Hub, which translation and voice may have read, is never cut again."""
+    """Every picked tar whose segments are neither written nor on the Hub: one is cut while the next FETCHES
+    download and the one before is heard to its end and written; each written tar's two files go to the Hub with
+    those written since the last commit (at most one every PUSH_EVERY_S), and its segments are then deleted here.
+    First pushes what an earlier run wrote but did not push. Cutting a tar again would not give the same rows (the
+    ASR's batches vary), so a tar on the Hub, which translation and voice may have read, is never cut again."""
     import os
 
     from huggingface_hub import HfApi
