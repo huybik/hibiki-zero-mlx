@@ -134,9 +134,17 @@ What each stage changed for the plan (its section in brackets):
   (+11%), 96.7% of transcripts identical, the rest loops and noise read as Chinese, as variable as reruns alone
   (98.2–98.6% identical); taken (`asr.MAX_TOKENS`). Within 2%, so not taken: prefix caching off, a compiled audio
   encoder, 16k tokens a step, 768 seqs.
-- Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
-  and the cache build, each over all of the ingest's shards in turn: ~67 h of translation for the 12.3M new rows at
-  ~51 rows/s, the whole GPU (the ASR server stopped).
+- **Translation from 2026-12-01 04:17 UTC+7** (`/workspace/gen40k/translate_all.sh` in `/workspace/wt-translate`,
+  detached at main 821c58e; log `/workspace/logs/translate.log`, PID file `translate.pid`), the whole GPU: the
+  cleanup's kept rows of yodas 0023–0079, yodas_more, yodas2 and vietspeech to `text_en`, then yodas_en to
+  `text_vi`, each source's part pushed when it is done (`ingest push`, ingest env); a failed try reruns, five stop
+  it. First group (yodas 0023–0034): 239,535 rows at 82 rows/s, 98.9% of window rows accepted, 2 failed. ~3.8M
+  Vietnamese rows at ~80 and 6.2M English at ~66 ([tranche-translate](tranche-translate.md#the-40k-runs-sweep-2026-11-30)):
+  ~39 h, to ~12-02 19:00 UTC+7. Voicing and the cache build follow.
+- Cleared 2026-12-01 (148 GB used of 350): the score env, the student and GRPO files, the ingest, synth and MT
+  sweep worktrees, the ASR server's logs, the synth sample clips and the models the stages left use none of (DF
+  Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest, mt and vieneu envs, their
+  models, the eval sets and `yodas/segments` (54 GB, read by translation and voicing before the Hub).
 - The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
 
 ## Synthetic voices
