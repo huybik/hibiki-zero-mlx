@@ -87,6 +87,10 @@ SOURCES = {
     # YouTube's ASR, in `--shards` order: 0-464, 465-964, 965-1436), cut at the pauses of its audio (yodas2.py).
     "yodas2": Source("espnet/yodas2", "631fc446cb1a41ee93a1d390a167c6e08c2597a3", r"data/vi\d{3}/audio/\d+\.tar\.gz",
                      max_cer=0.25),
+    # VietSpeech (MMLab-UIT, Apache-2.0, gated with auto-approval: accepted for anquachdev 2026-11-30): 27 parquets of
+    # 16 kHz single sentences, each row its own doc, heard as YODAS's (vietspeech.py). Vietnamese input only.
+    "vietspeech": Source("NhutP/VietSpeech", "0f18688afa9b64ea515d3fdaad850999b86a0f52",
+                         r"data/train-\d+-of-\d+\.parquet", max_cer=0.25),
 }
 SCHEMA = pa.schema([
     ("id", pa.string()), ("source", pa.string()), ("doc", pa.string()), ("seq", pa.int64()),

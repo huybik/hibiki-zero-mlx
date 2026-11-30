@@ -332,7 +332,10 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes, row_s
 def download(url: str, dst: Path) -> Path:
     """aria2c over 8 connections: the 5090 box's Hub link gave one curl stream ~40 MB/s and aria2c a whole 8.5 GB tar
     in under 30 s (2026-11-28), against cutting's ~1.5-3 min a tar. Never resumed: a partial file of 8 connections has
-    holes, which a resume without aria2c's control file (lost to a hard kill) would take as downloaded."""
+    holes, which a resume without aria2c's control file (lost to a hard kill) would take as downloaded. With the
+    tranche account's token, which a gated corpus (VietSpeech) needs."""
+    from training.tranche.repo import an_token
+
     if dst.exists():  # left by a run that stopped before cutting it: only a whole download is renamed to dst
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -340,7 +343,8 @@ def download(url: str, dst: Path) -> Path:
     for stale in (part, part.with_name(part.name + ".aria2")):
         stale.unlink(missing_ok=True)
     subprocess.run(["aria2c", "-q", "-x8", "-s8", "--file-allocation=none", "--max-tries=20", "--retry-wait=5",
-                    "-d", str(part.parent), "-o", part.name, url], check=True)
+                    f"--header=Authorization: Bearer {an_token()}", "-d", str(part.parent), "-o", part.name, url],
+                   check=True)
     part.replace(dst)
     return dst
 
@@ -438,14 +442,16 @@ class Corpus(NamedTuple):
 
 
 def corpus(source: str) -> Corpus:
-    """YODAS3's tars, whose word-timed captions are a row's own words; or YODAS2's shards, whose cue-timed captions
-    reach past a row (yodas2.py)."""
-    from training.tranche import asr, yodas2
+    """YODAS3's tars, whose word-timed captions are a row's own words; YODAS2's shards, whose cue-timed captions
+    reach past a row (yodas2.py); or VietSpeech's parquets of single sentences (vietspeech.py)."""
+    from training.tranche import asr, vietspeech, yodas2
 
+    whole = lambda url_of, f, scratch: download(url_of(f), scratch / Path(f).name)  # noqa: E731
     if source == "yodas2":
         return Corpus(yodas2.shard_name, yodas2.fetch, yodas2.shard_videos, asr.cer_within)
-    return Corpus(lambda f: Path(f).stem, lambda url_of, f, scratch: download(url_of(f), scratch / Path(f).name),
-                  tar_videos, asr.cer)
+    if source == "vietspeech":
+        return Corpus(lambda f: Path(f).stem, whole, vietspeech.shard_jobs, asr.cer)
+    return Corpus(lambda f: Path(f).stem, whole, tar_videos, asr.cer)
 
 
 def tar_shard(source: str, name: str, jobs: Iterator[tuple], cutters: ProcessPoolExecutor, workers: int, hearer,
@@ -466,7 +472,11 @@ def tar_shard(source: str, name: str, jobs: Iterator[tuple], cutters: ProcessPoo
         for done in finished:
             rows, reason = done.result()
             why[reason or "rows"] += 1
-            heard.extend(zip(rows, hear_video(rows, language, hearer, asr_pool), strict=True))
+            docs: dict[str, list[dict]] = {}  # a job's videos, probed each on its own: one, or VietSpeech's rows
+            for row in rows:
+                docs.setdefault(row["doc"], []).append(row)
+            for doc in docs.values():
+                heard.extend(zip(doc, hear_video(doc, language, hearer, asr_pool), strict=True))
 
     for job in jobs:
         pending.add(cutters.submit(*job))
