@@ -141,13 +141,17 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   MPS batches (5.2 GB of it MPS cache) and 10 workers ~4.6 GB, with ~9 GB wired (MPS, Neural
   Engine); at `voice_scores.BATCH_S` 320 and 6 workers, ~7 GB + ~2.7 GB and ~6.5-7.5 GB wired, at
   the same rows/s (119 against 127). Workers measure ~300 rows/s at 10, the embedding takes ~120.
-  System anonymous memory still climbs ~2 GB/min while the pass runs, in no process's footprint:
-  malloc's reusable pages (the main process listed 3.8 GB "Malloc Large (Reusable)" after 2 min),
-  which macOS takes back at no cost (free memory reached 0 with swap flat). Not a leak: the
-  downloads alone, the MPS embedding alone, the Neural Engine alone and forks from an MPS process
-  each held anonymous memory flat. The pass beside the user's Chrome test sessions (~25-30 GB) thrashed:
-  swap grew ~3 GB/min to 81 GB and the Mac hung (watchdog panic, 2026-11-29 23:32). Hence
-  `curate_mac.sh`, which pauses the pass under memory pressure.
+  The footprints hid most of it: macOS's malloc keeps freed blocks of its medium zone (32 KB-8 MB:
+  each row's audio bytes, the workers' int16 clips) and its large cache resident, outside every
+  footprint, and under pressure compressed them rather than dropping them. Killing a 6-minute
+  pass (6 workers, 320 s) freed 28.4 GB of anonymous and compressed memory against 10.4 GB of
+  footprints; with `MallocMediumZone=0 MallocLargeCache=0` 5.3 GB against 5.7 GB, at ~111 rows/s
+  against ~127 (`MallocLargeCache=0` alone: 20.9 GB). Per process it is bounded (a process parsing
+  shards held ~3 GB after 24 parses and after 72), but it adds up over 8-12 processes. Not a leak
+  of the downloads, the MPS embedding or the Neural Engine, each of which held memory flat alone.
+  Before the fix, the pass beside the user's Chrome test sessions (~25-30 GB) thrashed: swap grew
+  ~3 GB/min to 81 GB and the Mac hung (watchdog panic, 2026-11-29 23:32). `curate_mac.sh` sets
+  both malloc variables and pauses the pass under memory pressure.
 - Speed levers: all four the handover listed are in (finer buckets, BatchNorm folded, GigaSpeech 2's
   whole from its halves, the Neural Engine), and `nice -n 10`. Untried: channels-last on MPS.
 - After the pass: `gate` with `--measures`, the final hours here and in
