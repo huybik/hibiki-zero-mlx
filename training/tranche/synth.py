@@ -97,7 +97,7 @@ class Shard:
         path.unlink()
         self.source, self.name, self.below = source, name, SYNTH_BELOW[lang]
         self.ids = t.column("id").to_pylist()
-        self.audio = [a["bytes"] for a in t.column("audio").to_pylist()]
+        self.audio = t.column("audio")  # as Arrow: only the scored rows' bytes become Python objects
         self.docs: dict[str, list[int]] = {}
         for i, doc in enumerate(t.column("doc").to_pylist()):
             self.docs.setdefault(doc, []).append(i)
@@ -132,6 +132,7 @@ class Shard:
 
 
 def run(args: argparse.Namespace) -> None:
+    import pyarrow as pa
     import pyarrow.parquet as pq
     from huggingface_hub import HfApi
 
@@ -147,6 +148,10 @@ def run(args: argparse.Namespace) -> None:
         log(f"synth {source}: {len(names) - len(done)} of {len(names)} shards to score")
     if args.limit:
         todo = todo[:args.limit]
+    if args.push and (unpushed := [f"{s}/synth/{p.name}" for s in args.sources
+                                   for p in sorted((args.root / s / "synth").glob("*.parquet"))
+                                   if f"{s}/synth/{p.name}" not in hub]):
+        retried(f"synth: {len(unpushed)} written before", push_files, args.root, unpushed, "synth: earlier shards")
     scratch = args.root / ".synth-download"
     url = lambda source, n: f"https://huggingface.co/datasets/{REPO}/resolve/main/{source}/segments/{n}.parquet"  # noqa: E731
     reader = ThreadPoolExecutor(READERS, thread_name_prefix="read")
@@ -166,7 +171,8 @@ def run(args: argparse.Namespace) -> None:
         shard.left += len(rows)
         for k in range(0, len(rows), CHUNK):
             chunk = rows[k:k + CHUNK]
-            job = decoders.submit(windows, [shard.audio[i] for i in chunk])
+            audio = shard.audio.take(pa.array(chunk)).combine_chunks().field("bytes").to_pylist()
+            job = decoders.submit(windows, audio)
             job.add_done_callback(lambda f, s=shard, c=chunk: ready.put((s, c, f)))
 
     def push(now: bool) -> None:
@@ -232,7 +238,7 @@ def run(args: argparse.Namespace) -> None:
                     decode(shard, rest)
                     continue
                 active.remove(shard)
-                shard.audio = []
+                shard.audio = None
                 finish(shard)
             if time.monotonic() - last_log >= 300:
                 log(f"synth: {scored} windows, {scored / (time.monotonic() - t0):.0f}/s")
