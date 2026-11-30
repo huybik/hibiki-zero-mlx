@@ -38,6 +38,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from training.paths import exclusive
+from training.tranche.clean import dropped
 from training.tranche.filters import NON_LATIN, VI_LETTERS, broken
 from training.tranche.repo import REPO, ROOT, SOURCES
 
@@ -708,8 +709,9 @@ def main() -> None:
     log(f"{args.source} ({args.direction}): {len(shards)} shards, Qwen3.8-27B, "
         f"window={args.window}, pack_indep={pack_indep}, group={args.group}, {repo}@{sha[:7]} -> {out}")
 
-    def read(path: str) -> tuple[str, list[str], list[str], list[str], list[str | None]]:
-        """A shard's name, ids, docs, texts (all-capital ones lowercased) and existing translations."""
+    def read(path: str) -> tuple[str, list[str], list[str], list[str], list[str | None], dict[str, str]]:
+        """A shard's name, ids, docs, texts (all-capital ones lowercased), existing translations and the rows the
+        cleaning drops (`clean.dropped`), which stay untranslated."""
         name = Path(path).name
         local_seg = args.root / args.source / "segments" / name
         if local_seg.exists():
@@ -724,7 +726,8 @@ def main() -> None:
             if t.column("id").to_pylist() != ids:
                 raise SystemExit(f"{out / name} holds other rows than its segments shard")
             existing = t.column(col).to_pylist()
-        return name, ids, docs, [text.lower() if text.isupper() else text for text in texts], existing
+        return (name, ids, docs, [text.lower() if text.isupper() else text for text in texts], existing,
+                dropped(args.root, args.source, name))
 
     llm, tried, failed, start = None, 0, 0, time.time()
     group_size = max(1, args.group)
@@ -733,8 +736,8 @@ def main() -> None:
         pending = readers.map(read, groups[0])
         for g, group in enumerate(groups):
             loaded = list(pending)
-            todo = [(s, k) for s, (_, _, _, _, existing) in enumerate(loaded) for k, val in enumerate(existing)
-                    if val is None]
+            todo = [(s, k) for s, (_, ids, _, _, existing, drop) in enumerate(loaded)
+                    for k, val in enumerate(existing) if val is None and ids[k] not in drop]
             if todo and llm is None:
                 llm = engine(
                     args.gpu_memory,
@@ -801,7 +804,7 @@ def main() -> None:
             )
             for (s, k), text in zip(todo, translated, strict=True):
                 loaded[s][4][k] = text
-            for name, ids, _, _, existing in loaded:
+            for name, ids, _, _, existing, _ in loaded:
                 part = out / f"{name}.part"
                 pq.write_table(pa.Table.from_pydict({"id": ids, col: existing}, schema=schema), part)
                 os.replace(part, out / name)

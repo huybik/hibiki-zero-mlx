@@ -46,6 +46,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.tranche.clean import dropped
 from training.tranche.vieneu.engine import ENROL_PIECE, OUT_RATE, Request, Voicer, log, phonemize, reference
 
 EN_SPEECH = "en_speech"  # the EN-VI dataset's rows in the tranche repo, voiced in Vietnamese; every other source in English
@@ -210,7 +211,8 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     seg = get("segments").select(["id", "text", "audio"])
     line = dict(zip(*get(text_col).select(["id", text_col]).to_pydict().values()))
     ids, texts = seg.column("id").to_pylist(), seg.column("text").to_pylist()
-    untranslated = {i for i in ids if not line.get(i)}
+    drop = dropped(root, source, name)  # rows the cleaning drops: never translated
+    untranslated = {i for i in ids if not line.get(i)} - drop.keys()
     if untranslated:
         log(f"{source}/{name}: {len(untranslated)} rows without {text_col}, "
             f"e.g. {next(x for x in ids if x in untranslated)}")
@@ -219,7 +221,7 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
         raise SystemExit(f"{source}/{name}: its {heard} does not hold the segments' rows in their order")
     # The cache build rejects the gated rows as "not voiced" and the untranslated rows gracefully.
     gate = GATES[src.lang]
-    skipped = untranslated | {i for i, text, r in zip(ids, texts, asr) if gate(r | {"text": text}, src.max_cer)}
+    skipped = untranslated | drop.keys() | {i for i, text, r in zip(ids, texts, asr) if gate(r | {"text": text}, src.max_cer)}
     voiced = [(i, a["bytes"], line[i]) for i, a in zip(ids, seg.column("audio").to_pylist()) if i not in skipped]
     clips, lines, mute = prepare(f"{source}/{name}", pool, voiced)
     return Shard(source, name, lang, root / source / f"{lang}_audio" / name, ids, [line.get(i, "") for i in ids],
@@ -317,7 +319,8 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
         text_col, heard_part = f"text_{voiced_lang(source)}", f"asr_{repo.SOURCES[source].lang}"
         translated = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{text_col}/")}
         for p in (args.root / source / text_col).glob("*.parquet"):
-            if pq.read_table(p, columns=[text_col]).column(text_col).null_count:
+            t, drop = pq.read_table(p, columns=["id", text_col]), dropped(args.root, source, p.name)
+            if any(v is None and i not in drop for i, v in zip(*t.to_pydict().values(), strict=True)):
                 translated.discard(p.name)
             else:
                 translated.add(p.name)

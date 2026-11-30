@@ -59,6 +59,7 @@ from typing import Any
 from training.cache.build import MODELS, Builder, DualBuilder, default_workers, summary
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
 from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, exclusive
+from training.tranche.clean import dropped
 from training.tranche.filters import GATES, VI_LETTERS, eval_grams, overlaps
 from training.tranche.repo import CACHE_REPO, REPO, ROOT, SOURCES, Pushes, an_token, log, part_file
 
@@ -180,9 +181,13 @@ def read_shard(
     kept_indices: list[int] = []
     kept_meta: list[dict[str, Any]] = []
     rejected: list[dict[str, str]] = []
+    drop = dropped(root, source, name)  # the cleaning's: never translated nor voiced
     for index, (seg, txt, asr, ttsm, has_tts) in enumerate(
         zip(seg_meta, txt_rows, asr_rows, tts_meta, tts_valid, strict=True)
     ):
+        if reason := drop.get(seg["id"]):
+            rejected.append({"id": seg["id"], "reason": f"clean: {reason}"})
+            continue
         merged = {**seg, **txt, **asr, **ttsm, tts_part: True if has_tts else None}
         if reason := gate(merged, real, max_cer, grams):
             rejected.append({"id": seg["id"], "reason": reason})
