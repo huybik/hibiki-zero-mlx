@@ -19,8 +19,8 @@ YODAS3's Vietnamese (12.6k h in 44k YouTube videos, none in YODAS v1/v2) is the 
   ([data-40k](data-40k.md#sources)).
 - A video's caption words (YouTube ASR, timed word by word) only place its rows: runs of words
   ≤ 2 s apart with no tag (`[âm nhạc]`, `[Music]`, `[ __ ]`) between them; the longest runs first up to
-  the source's `CAP_S` a video (many voices and topics rather than a few long videos): 20 min for the pilot's
-  tars 0000–0022 and for English, 60 min for the Vietnamese from tar 0023 on, whose pool is short. Videos where more than
+  the source's `CAP_S` a video: 20 min for the pilot's tars 0000–0022 and English, 60 for the Vietnamese from 0023;
+  `yodas_more` takes the same tars' rest, runs outside `yodas`'s kept rows (`untaken`), to 10 h. Videos where more than
   20% of the cues are tags alone are music; a censored `[ __ ]` inside a spoken cue only splits its run.
   Every run, the short ones too, bounds its neighbours' rows: a run that is cut at its lead or tail
   window, one that is not at its words.
@@ -32,9 +32,8 @@ YODAS3's Vietnamese (12.6k h in 44k YouTube videos, none in YODAS v1/v2) is the 
   0.5 s before its first word and ends at that of 0.25–1.2 s after its last word's start.
 - Only the chosen runs are decoded (a seek to 1 s before each run's span; it lands within 10 s
   before it, one WebM cluster, on all 8,771 runs of tar 0002), and a run longer than what is left
-  of the cap is cut at its last pause that fits (`capped`): a livestream can be one run of hours,
-  which decoded whole held 15+ GB in one cutting process (48 kHz stereo) and cut hours of rows that
-  the cap then dropped.
+  of the cap is cut at its last pause that fits (`capped`; `yodas_more` decodes ≤ 20 min pieces, `PIECE_S`): a
+  livestream can be one run of hours, which decoded whole held 15+ GB in one cutting process (48 kHz stereo).
 - Every row is heard by the ASR server (Qwen3-ASR-1.7B, `asr.Client`, 16 kHz WAV, language
   detected, 3 tries on a dropped connection) and the transcript becomes the row's `text`. A
   video's 3 probe rows, spread over it, go first (`hear_video`); its other rows are heard only if

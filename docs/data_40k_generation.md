@@ -25,7 +25,8 @@ should reach its 20k.
 |---|---|---|---|
 | English | YODAS3 `data/en`, tars 0000–0334 | ~14.7k h | Spontaneous YouTube speech of every genre, the English the plan says is missing. Videos capped at 20 min, so the hours come from many speakers. |
 | Vietnamese | YODAS3 `data/vi`, tars 0023–0079 | 3,568 h (planned 4.7k) | The rest of YODAS3's Vietnamese (the pilot used 0000–0022). Videos capped at 60 min, since the pool is short. |
-| Vietnamese | YODAS2 `vi` (vi100 and vi101 first, then vi000) | ~4.7k h | The only other large open Vietnamese corpus; needed a new cutter (below). |
+| Vietnamese | YODAS2 `vi` (vi100 and vi101 first, then vi000) | 4,689 h | The only other large open Vietnamese corpus; needed a new cutter (below). |
+| Vietnamese | YODAS3 `data/vi` again, past each video's cap (`yodas_more`) | ~2.6k h | Added 2026-11-30 for the shortfall: the rest of the long videos, to 10 h a video, outside the clips already taken. |
 
 Not available: Emilia-YODAS English is gated (neither account has access). Other open Vietnamese corpora are
 small, have unclear terms, or are already in the dataset (GigaSpeech 2, PhoAudiobook, viVoice).
@@ -86,8 +87,11 @@ Each check ran on one or two tars without pushing:
 - **English resumed at 09:17**, sped up (PR #226), with the box for the ingest alone: ~2 min a tar (124 s) against
   ~3.2 min from 09:47.
 - **English, done at 20:48**: all 335 tars, **15,713 h** kept.
-- **YODAS2 Vietnamese, from 21:20**: vi100 and vi101 first, then vi000. By 07:48 on 2026-11-30: 269 shards,
-  **1,208 h** kept, one shard every ~16 s (~1,000 h an hour), so vi100 and vi101 finish in about 3 h more.
+- **YODAS2 Vietnamese, 21:20 to 13:04 on 2026-11-30** (9 h stopped, below): all 1,437 shards, **4,689 h** kept
+  (vi100 2,244 h, vi101 2,111 h, vi000 330 h), one shard every ~16 s (~1,000 h an hour).
+- **More YODAS3 Vietnamese, from 13:24** (`yodas_more`): the 80 tars again, taking what lies past each video's cap
+  and outside the clips already kept, up to 10 h a video. ~58 h a tar on the pilot's tars (capped at 20 min
+  before), one tar every ~3.6 min; ~4.5 h in all.
 
 ### Speed
 
@@ -134,16 +138,18 @@ Each check ran on one or two tars without pushing:
 | | Existing, after cleanup (est.) | New from this run | Total |
 |---|---:|---:|---:|
 | Real English | ~6–7k h | 15,713 h (YODAS3 en) | ~22k h |
-| Real Vietnamese | ~5k h | 3,568 h (YODAS3 vi) + ~4.7k h (YODAS2) | ~13.3k h |
+| Real Vietnamese | ~5k h | 3,568 h (YODAS3 vi) + 4,689 h (YODAS2) + ~2.6k h (YODAS3 past the cap) | ~16k h |
 
 **About a third of YODAS3 Vietnamese may be synthetic speech.** Two detectors flag ~31% of its rows (and 18–34% of
 viVoice) as text-to-speech: whole AI-voiced channels, whose clean reading passes our two-transcriber check easily.
-If so, ~1.4k h of the Vietnamese above isn't real speech. The cleanup session decides whether to filter it
-(details in [data-40k](agent-memory/data-40k.md#synthetic-voices)).
+YODAS2 much less: 11% of its YouTube-captioned rows, 5% of its uploader-captioned ones. Longer videos more often:
+half of those over 2 h, so about half of what lies past the cap. In all ~2.7k h of the new Vietnamese may not be
+real speech, leaving ~13k h human. The cleanup session decides whether to filter it (details in
+[data-40k](agent-memory/data-40k.md#synthetic-voices)).
 
 ## What's next
 
-1. **YODAS2 Vietnamese**: running since 21:20.
+1. (done) **YODAS2 Vietnamese**. **More YODAS3 Vietnamese**: running since 13:24.
 2. (done) **English tars 0022–0334**. Each row's bandwidth is now measured as the cleanup session measures a
    target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
    enough by bandwidth to be a target.
@@ -157,7 +163,9 @@ If so, ~1.4k h of the Vietnamese above isn't real speech. The cleanup session de
 
 - **Synthetic voices.** Whether to score every row and keep AI-voiced clips out of the real targets (cleanup
   session).
-- **The Vietnamese shortfall (~6.7k h, more if the synthetic voices are dropped).** The options:
-  - YODAS3 videos past the 60-min cap (~1.9k h, mostly livestreams);
-  - a looser transcript-match threshold for YODAS2;
+- **The Vietnamese shortfall (~4k h, ~7k if the synthetic voices are dropped).** YODAS3 past the cap is running.
+  The options after it:
+  - VietSpeech (~1.1k h, Apache-2.0): single sentences of 2–7 s with no order, 16 kHz, so Vietnamese input only;
+  - a looser transcript-match threshold for YODAS2 (+300–400 h);
+  - Bud500 is not worth it: 1.6–3.7 s fragments cut mid-phrase;
   - more English instead.

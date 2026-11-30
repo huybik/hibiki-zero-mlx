@@ -57,7 +57,12 @@ SHORT_S = 2.0  # a run shorter than a row, a turn on its own between pauses or t
 SHORT_SHARE = 0.35
 # A video's rows at most: many voices and topics rather than a few long videos. Vietnamese is scarce (YODAS3's tars
 # 0023-0079 hold ~2,860 h of caption runs under 20 min a video, ~4,400 h under 60), English plentiful.
-CAP_S = {"yodas": 3600.0, "yodas_en": 1200.0}
+# `yodas_more` takes what `yodas` left of the same tars (TAKEN_FROM): runs past its cap, each video's to 10 h.
+CAP_S = {"yodas": 3600.0, "yodas_en": 1200.0, "yodas_more": 36000.0}
+TAKEN_FROM = {"yodas_more": "yodas"}  # the source whose rows' spans a source leaves alone
+TAKEN_PAD_S = 0.5  # a word starting this close before a taken span is the span's
+PIECE_S = 1200.0  # a run is decoded and cut at most this long at a time: an hours-long livestream run held 15+ GB
+PIECE_PAUSE_S = 1.0  # a piece ends at a pause this long where it can, room for both rows' tail and lead windows
 RUN_GAP_S = 2.0  # word starts further apart end a run
 MIN_PAUSE_S = 0.33  # a cut needs this between two word starts: a word's own length (~0.29 s at 3.4 syllables/s) plus a gap
 WORD_S = 0.2  # a cut's window starts this long after the earlier word's start
@@ -122,6 +127,48 @@ def capped(run: list[tuple[float, str]], room: float) -> tuple[list[tuple[float,
     within = [j for j in pauses if run[j][0] - t0 <= room]
     j = within[-1] if within else pauses[0] if pauses else None
     return (run, None) if j is None else (run[:j], run[j][0])
+
+
+def untaken(runs: list[list[tuple[float, str]]], taken: list[tuple[float, float]]
+            ) -> tuple[list[list[tuple[float, str]]], list[tuple[float, float]]]:
+    """The runs' words outside the spans another source already cut from the video (`taken`, sorted, apart), each
+    run broken where a span falls and into pieces of at most PIECE_S, with each piece's bounds (lo, hi) from the
+    spans around it: its rows may not reach into a taken span."""
+    from bisect import bisect_right
+
+    starts, ends = [a for a, _ in taken], [b for _, b in taken]
+    out, limits = [], []
+
+    def emit(words: list[tuple[float, str]]) -> None:
+        while words:
+            room = words[0][0] + PIECE_S
+            fits = [j for j in range(1, len(words)) if words[j][0] <= room]
+            if words[-1][0] <= room or not fits:
+                piece = words
+            else:  # the last pause of PIECE_PAUSE_S within reach, else the widest
+                gaps = [(words[j][0] - words[j - 1][0], j) for j in fits]
+                wide = [j for gap, j in gaps if gap >= PIECE_PAUSE_S]
+                piece = words[:wide[-1] if wide else max(gaps)[1]]
+            i = bisect_right(starts, piece[0][0]) - 1  # the last span starting before it
+            k = bisect_right(starts, piece[-1][0])  # the first span starting after it
+            out.append(piece)
+            limits.append((ends[i] if i >= 0 else 0.0, starts[k] if k < len(starts) else math.inf))
+            words = words[len(piece):]
+
+    for run in runs:
+        part = []
+        for t, w in run:
+            i = bisect_right(starts, t + TAKEN_PAD_S) - 1
+            if i >= 0 and t <= ends[i]:  # in a taken span
+                emit(part)
+                part = []
+            elif part and i >= 0 and starts[i] > part[-1][0]:  # a span between this word and the one before
+                emit(part)
+                part = [(t, w)]
+            else:
+                part.append((t, w))
+        emit(part)
+    return out, limits
 
 
 def quietest(pcm: np.ndarray, off: float, a: float, b: float) -> float:
@@ -212,10 +259,11 @@ def spread_db(clip: np.ndarray) -> float:
     return round(float(hi - lo), 2)
 
 
-def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
-               row_s: tuple[float, float]) -> tuple[list[dict], str]:
+def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes, row_s: tuple[float, float],
+               taken: list[tuple[float, float]] | None = None) -> tuple[list[dict], str]:
     """A video's rows, each with its Ogg Opus (`audio`), the 16 kHz WAV the ASR hears (`wav`) and its quality
-    columns (`bandwidth_hz`, `spread_db`), and why it gives none ("" when it gives some). In a cutting process."""
+    columns (`bandwidth_hz`, `spread_db`), and why it gives none ("" when it gives some); with `taken`, only from
+    the caption outside those spans (`untaken`). In a cutting process."""
     import av
 
     from training.audio.decode import encode_opus
@@ -227,6 +275,9 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
     if tag_share > MAX_TAG_SHARE:
         return [], "music"
     runs = runs_of(words, tags)  # every run bounds its neighbours' rows, the short ones too
+    limits = None
+    if taken is not None:
+        runs, limits = untaken(runs, taken)
     span = lambda r: r[-1][0] - r[0][0] + TAIL_S[0]  # noqa: E731 - a run's length at the least
     usable = [k for k, r in enumerate(runs) if span(r) >= SHORT_S]
     if not usable:
@@ -253,6 +304,8 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
             lo = runs[k - 1][-1][0] + (TAIL_S[0] if k - 1 in chosen else WORD_S) if k else 0.0
             hi = (bound if bound is not None else runs[k + 1][0][0] - (LEAD_S[0] if k + 1 in chosen else 0.0)
                   if k + 1 < len(runs) else math.inf)
+            if limits:
+                lo, hi = max(lo, limits[k][0]), min(hi, limits[k][1])
             pcm, off = decode(container, stream, max(lo, run[0][0] - LEAD_S[0]), min(hi, run[-1][0] + TAIL_S[1]))
             hi = min(hi, off + len(pcm) / RATE)  # a video shorter than its captions
             lengths = row_s if span(run) >= row_s[0] else (SHORT_S, row_s[1])  # a short run: one row, whole
@@ -260,7 +313,7 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes,
     rows, kept = [], 0.0
     bandwidth = meta.get("estimated_bandwidth_hz")
     for a, b, text, pcm, off in cuts:
-        if kept >= cap:
+        if kept >= cap or len(rows) == 10_000:  # a row's seq is the video's index * 10,000 + its own
             break
         clip = pcm[int((a - off) * RATE):int((b - off) * RATE)]
         if len(clip) < SHORT_S * RATE:  # a video shorter than its captions
@@ -340,8 +393,27 @@ def hear_video(rows: list[dict], language: str, hearer, pool: ThreadPoolExecutor
     return futures
 
 
+def taken_spans(source: str, tar: str) -> dict[str, list[tuple[float, float]]]:
+    """Each video's rows' spans in TAKEN_FROM[source]'s parquet of the same tar on the Hub, sorted. Only those
+    columns' chunks are read (`HfFileSystem`, as translate.py reads text: `hub.read_columns` needs aiohttp, which the
+    ingest env lacks)."""
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfFileSystem
+
+    from training.tranche.repo import REPO, an_token
+
+    with HfFileSystem(token=an_token()).open(f"datasets/{REPO}/{TAKEN_FROM[source]}/segments/{tar}.parquet", "rb", cache_type="none") as fh:
+        t = pq.ParquetFile(fh).read(columns=["doc", "start_s", "end_s"])
+    spans: dict[str, list[tuple[float, float]]] = {}
+    for doc, a, b in zip(*(t.column(c).to_pylist() for c in ("doc", "start_s", "end_s")), strict=True):
+        spans.setdefault(doc.rsplit("/", 1)[1], []).append((a, b))
+    return {video: sorted(s) for video, s in spans.items()}
+
+
 def tar_videos(source: str, tar: Path, row_s: tuple[float, float]) -> Iterator[tuple]:
-    """The cutting jobs of a downloaded YODAS3 tar: (video_rows, its arguments) per video, in the tar's order."""
+    """The cutting jobs of a downloaded YODAS3 tar: (video_rows, its arguments) per video, in the tar's order; a
+    source with TAKEN_FROM gets each video's taken spans."""
+    taken = taken_spans(source, tar.stem) if source in TAKEN_FROM else None
     with tarfile.open(tar, "r|") as members:
         meta, index = None, 0
         for member in members:
@@ -351,7 +423,8 @@ def tar_videos(source: str, tar: Path, row_s: tuple[float, float]) -> Iterator[t
                 continue
             if meta is None or Path(member.name).stem != meta["id"]:
                 raise ValueError(f"{tar.name}: {member.name} has no metadata before it")
-            yield video_rows, source, tar.stem, index, meta, data, row_s
+            yield (video_rows, source, tar.stem, index, meta, data, row_s,
+                   None if taken is None else taken.get(meta["id"], []))
             meta, index = None, index + 1
 
 

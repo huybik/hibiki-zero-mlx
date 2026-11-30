@@ -7,6 +7,7 @@ repos' layout (training/tranche/repo.py, which also holds the segments' schema).
   segments yodas_en  (training/tranche/yodas.py; yodas its Vietnamese, yodas_en its English), hear them on the
                      ASR server and write <root>/<source>/segments/<tar>.parquet and its asr_vi (asr_en); the
                      download is deleted
+  segments yodas_more  the same of YODAS3 vi's tars again, outside the rows `yodas` cut from them
   segments yodas2    the same of each YODAS2 vi shard, cut at its audio's pauses (training/tranche/yodas2.py)
   push <source>      upload <root>/<source>/segments, or with --part another stage's folder
                      (text_en, en_audio, asr_vi; text_vi, vi_audio, asr_en; cache: <root>/cache/<source>, to
@@ -31,7 +32,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, default=ROOT)
     steps = parser.add_subparsers(dest="step", required=True)
     p = steps.add_parser("segments")
-    p.add_argument("source", choices=["yodas", "yodas_en", "yodas2"])
+    p.add_argument("source", choices=["yodas", "yodas_more", "yodas_en", "yodas2"])
     p.add_argument("--shards", type=lambda s: slice(*(int(n) if n else None for n in s.split(":"))),
                    default=slice(None), help="a slice of the source's tars, e.g. 0:23")
     p.add_argument("--workers", type=int, default=None,
