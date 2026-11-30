@@ -7,10 +7,11 @@ The current training data (8.78M rows, 17,734 h of recordings in each direction)
 for each row and each direction, either "keep" or the first quality gate that leaves it out. Training
 reads it with `--curation` and skips the rows it leaves out. No cache is rewritten.
 
-As of this writing (after fixing the audit findings below), VI→EN keeps **12,512 h** and EN→VI
-**7,858 h** (part of Libriheavy, PhoAudiobook and GigaSpeech 2 is still being measured). Once
-measuring finishes, expect roughly **11,500–12,000 h VI→EN** (~5,200–5,400 h real Vietnamese +
-~6,600 h real English target) and **~7,800 h EN→VI** (~7,500 h real English + 343 h viVoice).
+With every row measured (2026-11-30), VI→EN keeps **12,096 h**: 5,234 h of real Vietnamese
+(GigaSpeech 2 3,863, PhoAudiobook 912, viVoice 459) and 6,862 h with a real English target
+(Libriheavy 6,026, Common Voice 836). EN→VI keeps **7,843 h**: 7,503 h of real English plus 341 h of
+viVoice. The table is on the Hub beside the caches: `huybik/hibiki-zero-vi-full-sft`,
+`curation/curation.parquet`.
 
 ## What a row must pass
 
@@ -91,11 +92,9 @@ Four issues found in the first pass were fixed in `curate.py` / `curate_audio.py
 4. **Split Libriheavy `markup`:** `[num]` (10.3k rows) and OCR `*` glitches (26.6k rows) leave both
    ways; `_word_` italics (78.4k rows, ~275 h) leave `vi-en` only and stay in `en-vi`.
 
-## Hours as of this writing
+## Hours (every row measured, 2026-11-30)
 
-Measured: Common Voice, viVoice, ~half of PhoAudiobook, ~40% of Libriheavy. GigaSpeech 2 is not
-measured yet; the rest is measured on the Mac ([curation](agent-memory/curation.md#state)). A row not yet measured passes every audio gate, so the kept hours below will fall
-slightly (mainly Libriheavy VI→EN clarity/band ~3–4% and GigaSpeech 2 halves/clarity ~3–5%).
+All 7.23M rows that reach the audio gates are measured; no kept row is unmeasured.
 
 VI→EN:
 
@@ -109,13 +108,13 @@ VI→EN:
 | transcript | 0 | 208 | 0 | 0 | 0 | 208 |
 | overlap | 0 | 0 | 1,081 | 0 | 0 | 1,081 |
 | long | 0 | 37 | 491 | 15 | 2 | 545 |
-| two speakers, voice | 8 | 0 | 2 | 0 | 1 | 12 |
-| target band | 12 | 0 | 128 | 0 | 0 | 140 |
-| target clarity | 75 | 0 | 122 | 3 | 1 | 200 |
-| duplicate | 0 | 411 | 3 | 2 | 5 | 420 |
-| speaker | 12 | 0 | 926 | 0 | 97 | 1,035 |
-| **kept** | **836** | **4,011** | **6,293** | **914** | **459** | **12,512** |
-| of which not yet measured | 1 | 4,011 | 3,882 | 492 | 8 | 8,394 |
+| two speakers | 0 | 104 | 0 | 0 | 1 | 105 |
+| voice | 8 | 4 | 7 | 0 | 0 | 19 |
+| target band | 12 | 0 | 346 | 0 | 0 | 357 |
+| target clarity | 75 | 58 | 298 | 4 | 1 | 435 |
+| duplicate | 0 | 392 | 2 | 2 | 5 | 402 |
+| speaker | 12 | 0 | 795 | 0 | 97 | 905 |
+| **kept** | **836** | **3,863** | **6,026** | **912** | **459** | **12,096** |
 
 EN→VI:
 
@@ -128,19 +127,24 @@ EN→VI:
 | markup | 0 | 0 | 105 | 0 | 0 | 105 |
 | transcript | 0 | 208 | 0 | 0 | 0 | 208 |
 | overlap | 0 | 0 | 1,081 | 0 | 0 | 1,081 |
-| noisy target, narrow band | 0 | 4,456 | 0 | 933 | 0 | 5,389 |
+| noisy target | 0 | 4,456 | 0 | 0 | 0 | 4,456 |
+| narrow band | 0 | 0 | 0 | 933 | 0 | 933 |
 | long | 1 | 2 | 344 | 0 | 0 | 348 |
-| two speakers, voice | 8 | 0 | 2 | 0 | 1 | 12 |
-| target band | 0 | 0 | 0 | 0 | 138 | 138 |
-| target clarity | 16 | 0 | 18 | 0 | 0 | 34 |
+| two speakers | 0 | 0 | 0 | 0 | 1 | 1 |
+| voice | 8 | 0 | 7 | 0 | 0 | 15 |
+| target band | 0 | 0 | 0 | 0 | 140 | 140 |
+| target clarity | 16 | 0 | 43 | 0 | 0 | 59 |
 | duplicate | 0 | 0 | 3 | 0 | 4 | 7 |
-| speaker | 13 | 0 | 1,208 | 0 | 79 | 1,300 |
-| **kept** | **906** | **0** | **6,609** | **0** | **343** | **7,858** |
-| of which not yet measured | 1 | 0 | 4,054 | 0 | 10 | 4,065 |
+| speaker | 13 | 0 | 1,190 | 0 | 78 | 1,281 |
+| **kept** | **906** | **0** | **6,597** | **0** | **341** | **7,843** |
+
+Against the partial run of 2026-11-29 (12,512 h and 7,858 h), measuring the rest moved VI→EN by
+−416 h net: GigaSpeech 2 −148 h (two speakers 104, clarity 58), Libriheavy −267 h (target band and
+clarity up 394 h, speaker down 131 h, as fewer rows reach it). EN→VI moved by −15 h.
 
 ## Speed optimizations (2026-11-29)
 
-- **Mac, the whole remaining pass (2026-11-29):** PhoAudiobook **8.3 s a shard** (45 s before
+- **Mac, the whole remaining pass (2026-11-29/30):** PhoAudiobook **8.3 s a shard** (45 s before
   `928aa5e`, 22.5 s after it), Libriheavy ~100–115 rows/s, GigaSpeech 2 **~67 s a shard**: the
   speaker ResNet on the Neural Engine beside MPS (`--ane`), BatchNorm folded, 1 s buckets for short
   clips, GigaSpeech 2's and viVoice's whole recording combined from its halves, and `nice -n 10`

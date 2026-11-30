@@ -98,35 +98,30 @@ as the cache build decodes it (`audio/decode.py`):
 
 ## Results
 
-Partial-measure gate run (2026-11-29, after audit fixes; see `docs/data_50k_quality_cut.md`):
-- VI→EN: **12,512 h** kept (8,394 h unmeasured) → expected **~11,500–12,000 h** final.
-- EN→VI: **7,858 h** kept (4,065 h unmeasured) → expected **~7,800 h** final (up from ~5,500 h).
+Final gate run (2026-11-30, every row measured): VI→EN **12,096 h** kept, EN→VI **7,843 h**
+(tables in `docs/data_50k_quality_cut.md`; the partial run of 2026-11-29 had 12,512 h and 7,858 h).
 
 ## State
 
-The audio pass runs on the Mac now; the box is generating data (user, 2026-11-29) and holds
-nothing of the curation (`/workspace/curate` deleted; its logs, profiles and `curation-v2.parquet`
-are in `/Volumes/data/datasets/curation/box-62513802/`).
+Done (2026-11-30): the audio pass measured every row the pre-audio gates keep, and `gate` wrote the
+final `curation.parquet`.
 
-- `measures/` holds every measure taken so far, the box's and the Mac's (checksums matched):
-  `en_speech` 1,187 shards, `pho` 109, `vivoice` 442; 2,026,803 rows. `curation.parquet` (md5
-  `d3d393db13c55069b970408ae79a9c4a`) is the table the pass reads, gated by `928aa5e`.
-- None of it is on the Hub: `/Volumes/data/datasets/curation/` (`rows.parquet`,
-  `curation.parquet`, `measures/`) is the only copy.
-- Left to measure (rows not dropped both ways pre-audio and not in `measures/`):
-
-  | Corpus | Rows | Speech embedded | Mac time at the measured speed |
-  |---|---:|---:|---:|
-  | Libriheavy | 1,465,958 | 8,260 h | ~3.5-4 h |
-  | GigaSpeech 2 | 3,585,278 | 12,908 h (3,761 h of it the halves) | ~4.5 h |
-  | PhoAudiobook | 151,646 | 946 h | ~0.3 h |
-  | viVoice, Common Voice | 3,256 | – | minutes |
-
-  Plus, in 1,330 shards already measured, the rows the audited gates now keep (a median 53 of
-  PhoAudiobook's ~1,270 a shard; measured into `<shard>.<n>.parquet`). Such a revisit downloads its
-  whole shard's audio (~240 MB a Libriheavy shard) and embeds little, so `interleave` spreads them
-  among the new shards, whose embedding hides their downloads (in a run of them, the first start
-  waited 363 s on the Hub for 109 PhoAudiobook revisits).
+- `/Volumes/data/datasets/curation/`: `rows.parquet`, `curation.parquet` (md5
+  `1d20a6910421749fbfed1095da7d9776`, 8,778,364 rows, gated at `2b6b70d`), `measures/` (`en_speech`
+  2,937 files, `vivoice` 796, `pho` 333, `giga` 228; 7,232,941 rows), the logs, and the box's in
+  `box-62513802/`. The box holds nothing of it.
+- On the Hub, beside the caches: `huybik/hibiki-zero-vi-full-sft` (dataset), `curation/`:
+  `curation.parquet`, `rows.parquet` and `measures.tar` (the `measures/` tree), commit `553679a`,
+  checked by sha256.
+- The Mac's last run (`curate_mac.sh`, 10 workers): 854 shards (432 revisits), 16:18-22:34 on
+  2026-11-30; ~216 rows/s on GigaSpeech 2 (embedding 97-99% of the time), ~75 rows/s on
+  Libriheavy with viVoice revisits. A network outage (DNS down from 15:26) had stopped the run
+  before it.
+- A rerun measures only rows `measures/` lacks: a revisit (rows a changed gate now keeps in a
+  measured shard) goes into `<shard>.<n>.parquet`. It downloads its whole shard's audio (~240 MB a
+  Libriheavy shard) and embeds little, so `interleave` spreads revisits among the new shards, whose
+  embedding hides their downloads (in a run of them, the first start waited 363 s on the Hub for 109
+  PhoAudiobook revisits).
 - Downloads: a shard read for its audio comes whole in one curl stream into memory (`hub.read_file`),
   not by column ranges (`read_columns`, ~11 MB/s a stream: the Libriheavy stretch waited on the Hub
   42% of the time at ~15 MB/s in all). The Mac's line gives one stream ~31 MB/s and parallel ranges
@@ -156,8 +151,6 @@ are in `/Volumes/data/datasets/curation/box-62513802/`).
   the pass waiting on them, 62% embedding, 12% on the Hub; ~70 rows/s).
 - Speed levers: all four the handover listed are in (finer buckets, BatchNorm folded, GigaSpeech 2's
   whole from its halves, the Neural Engine), and `nice -n 10`. Untried: channels-last on MPS.
-- After the pass: `gate` with `--measures`, the final hours here and in
-  `docs/data_50k_quality_cut.md`, then `curation.parquet` to the Hub.
 - Open for the user: whether VieNeu targets get the 10.5 kHz band gate back ([Audio](#audio)
   says why they don't; VieNeu's dull band argued for it).
 
