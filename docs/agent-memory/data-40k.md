@@ -32,15 +32,15 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   no caption words; 0079 one captioned video of 21), so nothing to check a transcript against. Then **YODAS2's**
   `vi` (`yodas2`, [below](#yodas2)): 4,689 h kept (vi100 2,244, vi101 2,111, vi000's uploaders' captions 330 of
   465 shards). Then **`yodas_more`**: YODAS3 vi's 80 tars again, outside the rows `yodas` kept
-  (`yodas.untaken`), to 10 h a video: 2,100 h of video past the pilot tars' 20 min and 2,862 h past 60 min in
-  0023–0079, mostly livestreams. GigaSpeech 2, PhoAudiobook and viVoice are in the tranche whole; open Vietnamese
-  beyond YODAS is small, short or of unclear terms ([vi-corpora](vi-corpora.md)).
-- So real Vietnamese reaches ~16k h (~5k of the tranche's surviving the cleanup, 3.6k YODAS3, 4.7k YODAS2, ~2.6k
-  `yodas_more`), ~13k of it human by the detectors ([below](#synthetic-voices)): short of the 20k.
-  Then **VietSpeech** (`vietspeech`, `training/tranche/vietspeech.py`; ~1.1k h of single sentences, 16 kHz, so
-  Vietnamese input only, [vi-corpora](vi-corpora.md)): a test of 1,000 rows kept 979, CER p50 0.000. The ingest
-  ends there (user, 2026-11-30: "we stop after we have enough data"); translation, voicing and the cache build
-  run later, not on this box's rental.
+  (`yodas.untaken`), to 10 h a video (2,100 h of video past the pilot tars' 20 min, 2,862 h past 60 min in
+  0023–0079, mostly livestreams): 3,197 h kept (1,379,572 rows). Then **VietSpeech** (`vietspeech`,
+  `training/tranche/vietspeech.py`; single sentences, 16 kHz, so Vietnamese input only, [vi-corpora](vi-corpora.md)):
+  1,121 h kept (1,002,685 rows, 98%; 669 h under 5 s). GigaSpeech 2, PhoAudiobook and viVoice are in the tranche
+  whole; what open Vietnamese is left is small, short or of unclear terms ([vi-corpora](vi-corpora.md)).
+- The ingest ended there (user, 2026-11-30: "we stop after we have enough data"): 15,713 h of English and 12,575 h
+  of Vietnamese new, 12.3M rows. Real Vietnamese reaches ~17.6k h with the tranche's ~5k surviving the cleanup,
+  ~14k of it human by the detectors ([below](#synthetic-voices)). Translation, voicing and the cache build come
+  later, on another rental.
 
 ## YODAS2
 
@@ -109,10 +109,14 @@ What each stage changed for the plan (its section in brackets):
     every ~16 s, ~1,000 h kept an hour.
   - `yodas_more` 0000–0079 from 13:24 UTC+7 (`/workspace/gen40k/ingest_yodas_more.sh`, log
     `gen40k-yodas-more.log`, PID file `gen40k-yodas-more.pid`): ~58 h a pilot tar, one every ~3.6 min. Of tar
-    0000's 29,536 rows, 20 meet a `yodas` row at its end pause, sharing ≤ 10 ms (the cut's frame grid). 2,415 h
-    by tar 0050 (20–40 h a tar from 0023).
-  - `vietspeech` 0–26 once `yodas_more` exits (`/workspace/gen40k/ingest_vietspeech.sh` waits on its PID; log
-    `gen40k-vietspeech.log`). Its terms were accepted for anquachdev, and `yodas.download` sends that token.
+    0000's 29,536 rows, 20 meet a `yodas` row at its end pause, sharing ≤ 10 ms (the cut's frame grid). Done
+    17:30 UTC+7, **3,197 h kept** (20–40 h a tar from 0023).
+  - `vietspeech` 0–26 from 17:31 UTC+7 (`/workspace/gen40k/ingest_vietspeech.sh`, log `gen40k-vietspeech.log`;
+    terms accepted for anquachdev, whose token `yodas.download` sends): one shard every ~1.7 min, done 18:17 UTC+7,
+    **1,121 h kept**. Every source's segments and asr parts are on the Hub (yodas 80, yodas_more 80, yodas_en 335,
+    yodas2 1,437, vietspeech 27); the logs are copied to
+    `/Volumes/data/hibiki-zero-evals/box-62513802/synth-asr-2026-11-29/logs/`.
+  - Since 18:17 UTC+7 the box is idle, the ASR server stopped; the user keeps it ("dont destroy the box").
   - Its shards first came every ~20 s with the cutters and the GPU half idle: the main process inflated each
     shard's one gzip stream and handed ~2 GB of WAV to the cutters, a full core. Now the fetch inflates it to a
     plain tar (zlib, ~7 s, two shards ahead, `yodas.FETCHES`) and each cutter reads its own video by offset
@@ -127,8 +131,8 @@ What each stage changed for the plan (its section in brackets):
   (98.2–98.6% identical); taken (`asr.MAX_TOKENS`). Within 2%, so not taken: prefix caching off, a compiled audio
   encoder, 16k tokens a step, 768 seqs.
 - Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
-  and the cache build, each over all of the ingest's shards in turn: ~49 h of translation for ~8.9M rows at ~51
-  rows/s, the whole GPU (the ASR server stopped).
+  and the cache build, each over all of the ingest's shards in turn: ~67 h of translation for the 12.3M new rows at
+  ~51 rows/s, the whole GPU (the ASR server stopped).
 - The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
 
 ## Synthetic voices
@@ -150,14 +154,16 @@ both, 0.974 and 0.947 on English. At thresholds that flag 1% of the human clips:
 | YODAS3 en, 2,000 rows of 8 tars | 4.6% | 5.5% | 3.5% |
 | YODAS2 vi100 and vi101, 2,000 rows of 10 shards | 16.0% | 16.0% | 11.4% |
 | YODAS2 vi000 (uploaders' captions), 815 rows of 10 shards | 13.9% | 10.7% | 4.9% |
+| `yodas_more`, 1,900 rows of 20 tars | 61.1% | 56.6% | 55.0% |
+| VietSpeech, 1,000 rows of 10 shards | 15.9% | 17.0% | 7.0% |
 
 - Real, not the detectors on YouTube audio: GigaSpeech 2 (YouTube too) is flagged by both on 0.5%; they agree on
   90% of YODAS3 vi rows; its flags go by video (of 128 videos with 3+ rows, 34% all flagged, 58% none, 8% mixed:
   TTS channels); its flagged rows read cleanly (CER p50 0.015 against 0.086) with near-silent pauses (`spread_db`
   p50 52 against 30). So the two-ASR gate favours TTS. No clip has been listened to yet.
 - Longer videos are more often TTS: of the YODAS3 vi sample's 1,331 videos, 17% under 20 min are mostly flagged,
-  31% at 20–120 min, 51% at 2–4 h and 59% over 4 h (`bylength.py`). So about half of `yodas_more`, from the long
-  videos past the cap, may be synthetic.
-- So ~1.1k h of YODAS3 vi's 3.6k may be synthetic, ~0.5k of YODAS2's 4.7k, ~1.1k of `yodas_more`, and viVoice, a
-  real target in [curation](curation.md#audio), a sixth to a third. Scoring every row (or a few rows a video) and
+  31% at 20–120 min, 51% at 2–4 h and 59% over 4 h (`bylength.py`); `yodas_more`, from the long videos past the
+  cap, measured 55%.
+- So ~1.1k h of YODAS3 vi's 3.6k may be synthetic, ~0.5k of YODAS2's 4.7k, ~1.8k of `yodas_more`'s 3.2k, ~0.1k of
+  VietSpeech's 1.1k, and viVoice, a real target in [curation](curation.md#audio), a sixth to a third. Scoring every row (or a few rows a video) and
   keeping flagged rows out of real targets is the curation session's to decide (a note went to it, 2026-11-30).
