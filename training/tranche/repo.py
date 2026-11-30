@@ -74,6 +74,11 @@ SOURCES = {
     # one wrong (tranche-yodas#gate), is kept from tar 0023 on (the plan's dual-ASR agreement, 2026-11-28).
     "yodas": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/vi/audio/\d+\.tar",
                     max_cer=0.25),
+    # What `yodas` left of YODAS3 vi's 80 tars (yodas.TAKEN_FROM): caption runs past its cap (60 min a video, 20 in
+    # the pilot's tars 0000-0022) and those it cut but dropped, to 10 h a video; ~2.8k h kept expected, about half of
+    # it synthetic voices by the detectors (data-40k#synthetic-voices: longer videos are more often TTS).
+    "yodas_more": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/vi/audio/\d+\.tar",
+                         max_cer=0.25),
     # YODAS3's English (2,045 tars): real English speech, the source of en-vi rows (and, where clean, the target of
     # vi-en ones), cut and heard as the Vietnamese tars are.
     "yodas_en": Source("espnet/yodas3.1", "3247e8cabda1e8e9418a6d8fe582e8c1abe75861", r"data/en/audio/\d+\.tar",
