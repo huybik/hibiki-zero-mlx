@@ -199,6 +199,15 @@ def run(args: argparse.Namespace) -> None:
         waiting.append(f"{shard.source}/synth/{shard.name}.parquet")
         push(now=False)
 
+    def advance(shard: Shard) -> None:
+        """A shard with no rows left to score: its probes' disagreeing docs' rows next, else written."""
+        if not shard.probed and (rest := shard.rest()):
+            decode(shard, rest)
+            return
+        active.remove(shard)
+        shard.audio = None
+        finish(shard)
+
     reads = [reader.submit(read, *t) for t in todo[:2 * AHEAD]]
     started = len(reads)
     active: set[Shard] = set()
@@ -211,6 +220,8 @@ def run(args: argparse.Namespace) -> None:
                 shard = reads.pop(0).result()
                 active.add(shard)
                 decode(shard, [i for p in shard.probes.values() for i in p])
+                if not shard.left:  # a shard of no rows (YODAS3 vi 0077-0078 had no captions)
+                    advance(shard)
                 if started < len(todo):
                     reads.append(reader.submit(read, *todo[started]))
                     started += 1
@@ -232,14 +243,8 @@ def run(args: argparse.Namespace) -> None:
                 touched.add(shard)
             rows, x, scored = rows[n:], x[n:], scored + n
             for shard in touched:
-                if shard.left:
-                    continue
-                if not shard.probed and (rest := shard.rest()):
-                    decode(shard, rest)
-                    continue
-                active.remove(shard)
-                shard.audio = None
-                finish(shard)
+                if not shard.left:
+                    advance(shard)
             if time.monotonic() - last_log >= 300:
                 log(f"synth: {scored} windows, {scored / (time.monotonic() - t0):.0f}/s")
                 last_log = time.monotonic()
