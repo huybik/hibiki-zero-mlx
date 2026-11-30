@@ -231,6 +231,9 @@ def _padded(clips: list[np.ndarray], rows: np.ndarray, n: int, size: int) -> tup
 # clips/s on the M4 Pro, less the MPS filterbanks the Neural Engine's batches need.
 ANE_SHARE = 0.72
 ANE_SUBMIT = 8  # Neural Engine batches a submit: it starts on the first while the rest are prepared
+# Seconds of padded audio a `device` batch: 640 held 5.2 GB of MPS cache (and ~2 GB more wired) on the
+# Mac, 320 half that at the same rows/s of the pass (119 against 127, run to run).
+BATCH_S = 320.0
 
 
 def steps(lengths: np.ndarray) -> np.ndarray:
@@ -275,7 +278,7 @@ def combine(a: np.ndarray, na: np.ndarray, b: np.ndarray, nb: np.ndarray) -> np.
     return np.concatenate([(na * ma + nb * mb) / n, ss / np.maximum(n - 1, 1)], axis=1).astype(np.float32)
 
 
-def pooled_stats(clips: list[np.ndarray], device: str, batch_s: float = 640.0, ane=None,
+def pooled_stats(clips: list[np.ndarray], device: str, batch_s: float = BATCH_S, ane=None,
                  ane_share: float = ANE_SHARE) -> np.ndarray:
     """TSTP's statistics [len(clips), 5120] (mean, then sample variance) of 16 kHz clips of speech
     (`speech`'s cuts, a second or more each; float32 in [-1, 1] or int16), many at a time. Clips are
@@ -336,7 +339,7 @@ def pooled_stats(clips: list[np.ndarray], device: str, batch_s: float = 640.0, a
     return out
 
 
-def embeddings(clips: list[np.ndarray], device: str, batch_s: float = 640.0, ane=None,
+def embeddings(clips: list[np.ndarray], device: str, batch_s: float = BATCH_S, ane=None,
                ane_share: float = ANE_SHARE) -> np.ndarray:
     """Unit embeddings [len(clips), 256] of 16 kHz clips of speech: `head` of `pooled_stats`."""
     return head(pooled_stats(clips, device, batch_s, ane, ane_share))

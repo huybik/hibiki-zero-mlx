@@ -1,0 +1,37 @@
+#!/bin/bash
+# The curation audio pass on the Mac (docs/agent-memory/curation.md), from the main checkout, paused
+# while macOS reports memory pressure: SIGSTOP on the pass's process tree at a pressure level above
+# normal, SIGCONT after 5 min back at normal. A paused pass touches none of its ~12 GB, so the
+# system compresses or swaps it out for whatever else needs the memory instead of thrashing
+# (the pass beside Chrome test sessions swapped 81 GB and hung the Mac, 2026-11-29).
+# Stop it with `kill $(cat /Volumes/data/datasets/curation/audio-mac.pid)`.
+set -u
+cd "$(dirname "$0")/../.."
+DATA=/Volumes/data/datasets/curation
+LOG=$DATA/audio-mac.log
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
+export HF_HUB_DISABLE_XET=1
+set -a; . ./.env; set +a  # HF_TOKEN_AN; never print it
+echo $$ > "$DATA/audio-mac.pid"
+find "$DATA/measures" -name '*.tmp' -delete
+echo "=== start $(date '+%F %T') on $(git rev-parse --short HEAD) ===" >> "$LOG"
+nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
+  -m training.finetune.curate_audio --device mps --ane --workers 6 \
+  --root "$DATA/measures" --curation "$DATA/curation.parquet" \
+  --corpora pho en_speech vivoice giga >> "$LOG" 2>&1 &
+job=$!
+tree() { echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
+trap 'pids=$(tree $job); kill -CONT $pids 2>/dev/null; kill $pids 2>/dev/null; echo "=== stopped $(date "+%F %T") ===" >> "$LOG"; exit 1' TERM INT
+paused=0 calm=0
+while kill -0 $job 2>/dev/null; do
+  level=$(sysctl -n kern.memorystatus_vm_pressure_level)  # 1 normal, 2 warning, 4 critical
+  if [ "$level" -gt 1 ]; then
+    calm=0
+    if [ $paused = 0 ]; then kill -STOP $(tree $job) 2>/dev/null; paused=1; echo "[$(date +%T)] paused: memory pressure $level" >> "$LOG"; fi
+  else
+    calm=$((calm + 1))
+    if [ $paused = 1 ] && [ $calm -ge 10 ]; then kill -CONT $(tree $job) 2>/dev/null; paused=0; echo "[$(date +%T)] resumed" >> "$LOG"; fi
+  fi
+  sleep 30 & wait $!  # a stop is handled at once, not after the sleep
+done
+wait $job
