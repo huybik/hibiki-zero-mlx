@@ -95,7 +95,7 @@ Each check ran on one or two tars without pushing:
   before), one tar every ~3.6 min; done at 17:30, **3,197 h** kept.
 - **VietSpeech, 17:31 to 18:17**: all 27 shards, **1,121 h** kept (98% of its 1.03M sentences).
 - **Done at 18:17 on 2026-11-30.** Everything is on the Hub (`anquachdev/en-vi-speech-20k`).
-- **Cleaning, 22:51 to 03:50 on 2026-12-01** ([below](#cleaning-the-new-data-2026-11-30-to-12-01)).
+- **Cleaning, 22:51 on 2026-11-30 to 02:50 on 2026-12-01** ([below](#cleaning-the-new-data-2026-11-30-to-12-01)).
 - **Translation from 04:17 on 2026-12-01**: the clips kept, Vietnamese sources first, then English. The first
   240k clips ran at 82 clips/s, with 2 failing every try. At ~80 clips/s for Vietnamese and ~66 for English, it
   should take ~39 h, finishing around 19:00 on 2026-12-02. A tuning sweep first made it 2–3% faster (PR #246).
