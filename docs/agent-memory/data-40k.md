@@ -37,7 +37,10 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   beyond YODAS is small, short or of unclear terms ([vi-corpora](vi-corpora.md)).
 - So real Vietnamese reaches ~16k h (~5k of the tranche's surviving the cleanup, 3.6k YODAS3, 4.7k YODAS2, ~2.6k
   `yodas_more`), ~13k of it human by the detectors ([below](#synthetic-voices)): short of the 20k.
-  VietSpeech (~1.1k h of single sentences, 16 kHz, [vi-corpora](vi-corpora.md)) is the next open pool.
+  Then **VietSpeech** (`vietspeech`, `training/tranche/vietspeech.py`; ~1.1k h of single sentences, 16 kHz, so
+  Vietnamese input only, [vi-corpora](vi-corpora.md)): a test of 1,000 rows kept 979, CER p50 0.000. The ingest
+  ends there (user, 2026-11-30: "we stop after we have enough data"); translation, voicing and the cache build
+  run later, not on this box's rental.
 
 ## YODAS2
 
@@ -106,7 +109,10 @@ What each stage changed for the plan (its section in brackets):
     every ~16 s, ~1,000 h kept an hour.
   - `yodas_more` 0000–0079 from 13:24 UTC+7 (`/workspace/gen40k/ingest_yodas_more.sh`, log
     `gen40k-yodas-more.log`, PID file `gen40k-yodas-more.pid`): ~58 h a pilot tar, one every ~3.6 min. Of tar
-    0000's 29,536 rows, 20 meet a `yodas` row at its end pause, sharing ≤ 10 ms (the cut's frame grid).
+    0000's 29,536 rows, 20 meet a `yodas` row at its end pause, sharing ≤ 10 ms (the cut's frame grid). 2,415 h
+    by tar 0050 (20–40 h a tar from 0023).
+  - `vietspeech` 0–26 once `yodas_more` exits (`/workspace/gen40k/ingest_vietspeech.sh` waits on its PID; log
+    `gen40k-vietspeech.log`). Its terms were accepted for anquachdev, and `yodas.download` sends that token.
   - Its shards first came every ~20 s with the cutters and the GPU half idle: the main process inflated each
     shard's one gzip stream and handed ~2 GB of WAV to the cutters, a full core. Now the fetch inflates it to a
     plain tar (zlib, ~7 s, two shards ahead, `yodas.FETCHES`) and each cutter reads its own video by offset

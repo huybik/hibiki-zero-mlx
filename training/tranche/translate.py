@@ -8,7 +8,7 @@ quantized to FP8 on >=64 GiB GPUs) for both `--direction vi-en` (`text_en`) and 
 
 Reads each segments shard's `id`, `doc` and `text` from local disk or the tranche repo on the Hub
 (no audio), packs consecutive same-doc rows into numbered windows (default `--window 8`, terse
-prompt, `window_context_rows=0`, and `--pack-independent` for `vivoice`), merges packed windows and
+prompt, `window_context_rows=0`, and `--pack-independent` for `vivoice` and `vietspeech`), merges packed windows and
 remaining singletons into one longest-first `TokensPrompt` batch so the GPU never drains twice, and
 falls back any rejected window to single-row translation with up to `CONTEXT_ROWS` earlier doc rows
 as context; `ingest push` uploads it.
@@ -54,7 +54,7 @@ DIRECTIONS = ("vi-en", "en-vi")
 DEFAULT_WINDOW = 8
 MAX_WINDOW_CHARS = 2_400
 WINDOW_CONTEXT_ROWS = 0
-DEFAULT_PACK_INDEPENDENT = {"vivoice": True}
+DEFAULT_PACK_INDEPENDENT = {"vivoice": True, "vietspeech": True}
 
 MAX_TOKENS = 512  # hard ceiling per row; per-request caps tighten to bad()'s length gate
 BANNED = 1000  # token ids a row's later tries may not emit, at most (under vLLM's 1,024 bias cap)
@@ -666,7 +666,7 @@ def main() -> None:
     parser.add_argument("--terse-prompt", action=argparse.BooleanOptionalAction, default=True,
                         help="use terse window instruction (default True: +2.3-6.3%% faster and higher chrF/BLEU)")
     parser.add_argument("--pack-independent", action=argparse.BooleanOptionalAction, default=None,
-                        help="pack unrelated singletons into numbered windows (default True for vivoice)")
+                        help="pack unrelated singletons into numbered windows (default True for vivoice and vietspeech)")
     parser.add_argument("--model", type=str,
                         help="override HF repo or local checkpoint path (default Qwen3.8-27B NVFP4/FP8)")
     parser.add_argument("--quantization", type=str,

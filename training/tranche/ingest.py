@@ -9,6 +9,7 @@ repos' layout (training/tranche/repo.py, which also holds the segments' schema).
                      download is deleted
   segments yodas_more  the same of YODAS3 vi's tars again, outside the rows `yodas` cut from them
   segments yodas2    the same of each YODAS2 vi shard, cut at its audio's pauses (training/tranche/yodas2.py)
+  segments vietspeech  the same of each VietSpeech parquet, a row per sentence (training/tranche/vietspeech.py)
   push <source>      upload <root>/<source>/segments, or with --part another stage's folder
                      (text_en, en_audio, asr_vi; text_vi, vi_audio, asr_en; cache: <root>/cache/<source>, to
                      CACHE_REPO), to the tranche repo (a rerun skips files already committed), only while it is gated
@@ -32,7 +33,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, default=ROOT)
     steps = parser.add_subparsers(dest="step", required=True)
     p = steps.add_parser("segments")
-    p.add_argument("source", choices=["yodas", "yodas_more", "yodas_en", "yodas2"])
+    p.add_argument("source", choices=["yodas", "yodas_more", "yodas_en", "yodas2", "vietspeech"])
     p.add_argument("--shards", type=lambda s: slice(*(int(n) if n else None for n in s.split(":"))),
                    default=slice(None), help="a slice of the source's tars, e.g. 0:23")
     p.add_argument("--workers", type=int, default=None,
