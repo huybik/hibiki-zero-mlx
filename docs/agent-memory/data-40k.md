@@ -93,7 +93,7 @@ What each stage changed for the plan (its section in brackets):
 
 - Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)), the ingest's alone
   from 2026-11-29 (user: "we have the full box for ingest only"); the cleanup session's audio pass is stopped.
-- Ingest from `/workspace/wt-ingest` (detached at this branch's head) into `/workspace/tranche/repo`, beside
+- Ingest from `/workspace/wt-ingest` (detached at a commit of `main`) into `/workspace/tranche/repo`, beside
   `restart.sh asr-ingest` (from that worktree). Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024
   (numbers in [tranche-yodas](tranche-yodas.md#gate)), YODAS2 [above](#yodas2).
   - `yodas` tars 0023–0079 done 2026-11-29 07:41 UTC+7; `yodas_en` 0000–0334 done 20:48 UTC+7, **15,713 h kept**
