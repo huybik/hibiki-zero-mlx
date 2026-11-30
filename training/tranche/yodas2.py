@@ -1,8 +1,9 @@
 """YODAS2's Vietnamese as a tranche source (`ingest segments yodas2`): rows cut from its videos at the pauses of their
 audio, transcribed by Qwen3-ASR ([data-40k](../../docs/agent-memory/data-40k.md#yodas2)).
 
-A shard of `espnet/yodas2`'s data/vi{000,100,101} is ~50 whole videos, ~10 h of 24 kHz WAV, in audio/<N>.tar.gz (read
-only as one stream) with their captions in text/<N>.json. The captions are timed by cue alone: YouTube's display
+A shard of `espnet/yodas2`'s data/vi{000,100,101} is ~50 whole videos, ~10 h of 24 kHz WAV, in audio/<N>.tar.gz (one
+gzip stream, inflated to a plain tar as it is fetched, so each cutting process reads its own video from it) with
+their captions in text/<N>.json. The captions are timed by cue alone: YouTube's display
 chunks of ~2.7 s (uploaders' subtitle lines in vi000), whose edges sit in a pause no more often than their middles do
 (22% of either within 0.16 s of a frame 20 dB under the speech median, shard vi100/00000210). So the cues only mark
 the speech: runs of them with no tag or interjections alone between (`speech`), the longest first up to CAP_S a video, are cut into rows
@@ -44,10 +45,29 @@ def shard_name(file: str) -> str:
 
 
 def fetch(url_of, file: str, scratch: Path) -> Path:
-    """A shard's audio and, beside it, its captions (text/<N>.json, renamed <shard>.json)."""
+    """A shard's audio as a plain tar and, beside it, its captions (text/<N>.json, renamed <shard>.json). Inflated
+    here, in the fetch's thread (zlib lets go of the GIL: ~7 s a 1.6 GB shard, `gzip -dc` 12): read as one stream
+    in the main process, inflating and handing ~2 GB of WAV to the cutters held it at a full core, the bound of a
+    shard at ~20 s, with the cutters and the GPU idle half the time (2026-11-29)."""
+    import zlib
+
     name = shard_name(file)
     download(url_of(file.replace("/audio/", "/text/").replace(".tar.gz", ".json")), scratch / f"{name}.json")
-    return download(url_of(file), scratch / f"{name}.tar.gz")
+    tar = scratch / f"{name}.tar"
+    if tar.exists():  # only a whole inflate is renamed to it
+        return tar
+    gz = download(url_of(file), scratch / f"{name}.tar.gz")
+    part = tar.with_name(tar.name + ".part")
+    inflate = zlib.decompressobj(31)  # gzip framing
+    with open(gz, "rb") as src, open(part, "wb") as dst:
+        while chunk := src.read(1 << 22):
+            dst.write(inflate.decompress(chunk))
+        dst.write(inflate.flush())
+    if not inflate.eof:
+        raise RuntimeError(f"{gz.name}: the gzip stream ends early")
+    part.replace(tar)
+    gz.unlink()
+    return tar
 
 
 def cues_of(text: dict[str, str]) -> list[tuple[float, float, str]]:
@@ -220,11 +240,21 @@ def video_rows(source: str, shard: str, index: int, video: str, cues: list[tuple
 
 
 def shard_videos(source: str, archive: Path, row_s: tuple[float, float]) -> Iterator[tuple]:
-    """The cutting jobs of a fetched shard (`fetch`): (video_rows, its arguments) per video, in the archive's order."""
-    shard = archive.name.removesuffix(".tar.gz")
+    """The cutting jobs of a fetched shard (`fetch`, a plain tar): (video_job, its arguments) per video, in the
+    archive's order; only the headers are read here."""
+    shard = archive.name.removesuffix(".tar")
     captions = {v["audio_id"]: v["text"] for v in json.loads(archive.with_name(f"{shard}.json").read_bytes())}
-    with tarfile.open(archive, "r|gz") as members:
+    with tarfile.open(archive, "r:") as members:
         for index, member in enumerate(m for m in members if m.isfile()):
             video = Path(member.name).stem
-            yield (video_rows, source, shard, index, video, cues_of(captions.get(video) or {}),
-                   members.extractfile(member).read(), row_s)
+            yield (video_job, source, shard, index, video, cues_of(captions.get(video) or {}),
+                   str(archive), member.offset_data, member.size, row_s)
+
+
+def video_job(source: str, shard: str, index: int, video: str, cues: list[tuple[float, float, str]], archive: str,
+              offset: int, size: int, row_s: tuple[float, float]) -> tuple[list[dict], str]:
+    """`video_rows` of the video at `offset` in the shard's tar, read here, in the cutting process."""
+    with open(archive, "rb") as f:
+        f.seek(offset)
+        wav = f.read(size)
+    return video_rows(source, shard, index, video, cues, wav, row_s)
