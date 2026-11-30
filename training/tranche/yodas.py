@@ -70,7 +70,10 @@ MAX_TAG_SHARE = 0.2  # videos whose cues are more often tags are music, not spee
 IN_FLIGHT = 2  # videos queued per cutting process
 ASR_IN_FLIGHT = 512  # the server's batch (`restart.sh asr-ingest`'s --max-num-seqs)
 PROBE_ROWS = 3  # a video's rows heard first, spread over it: its others only if one is in the source's language
-PUSHES = 4  # tars' commits uploading at once
+PUSHES = 4  # commits uploading at once
+# The Hub takes 128 commits an hour per repo, the tranche's stages' together: YODAS2's shards come every ~20 s, so
+# a commit holds every shard written since the last, at most one every PUSH_EVERY_S.
+PUSH_EVERY_S = 300
 # Shards fetching at once, ahead of the one cut: a YODAS2 shard (~1.5 GB) took one aria2c ~17-20 s, as long as its
 # cutting and hearing (data-40k.md#state).
 FETCHES = 2
@@ -306,7 +309,9 @@ def hear_video(rows: list[dict], language: str, hearer, pool: ThreadPoolExecutor
         pool.submit(hearer.hear, wav).add_done_callback(partial(then, i))
 
     def heard(i: int, done: Future) -> None:
-        if (exc := done.exception()) is not None:
+        if done.cancelled():  # the pool shut down: the row's future cancelled too, or the finish waits on it forever
+            futures[i].cancel()
+        elif (exc := done.exception()) is not None:
             futures[i].set_exception(exc)
         else:
             futures[i].set_result(done.result())
@@ -457,8 +462,8 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
 def segments(args: argparse.Namespace) -> None:
     """Every picked tar whose segments are neither written nor on the Hub: one is cut while the next
     downloads and the one before is heard to its end and written; each written tar's two files go to
-    the Hub in one commit, PUSHES at once, and its segments are then deleted here. First pushes what an
-    earlier run wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
+    the Hub with those written since the last commit (at most one every PUSH_EVERY_S), and its segments are then
+    deleted here. First pushes what an earlier run wrote but did not push. Cutting a tar again would not give the same rows (the ASR's batches
     vary), so a tar on the Hub, which translation and voice may have read, is never cut again."""
     import os
 
@@ -510,14 +515,24 @@ def segments(args: argparse.Namespace) -> None:
     scratch = args.root / source / ".download"
     url = lambda f: f"https://huggingface.co/datasets/{src.repo}/resolve/{src.revision}/{f}"  # noqa: E731
     pushed: list[Future] = []
+    waiting: list[str] = []  # written, not yet in a commit: a shard's two files go in the same one
+    last_push = [time.monotonic()]
+
+    def push_waiting(now: bool) -> None:
+        if waiting and (now or time.monotonic() - last_push[0] >= PUSH_EVERY_S):
+            names = sorted({Path(f).stem for f in waiting})
+            pushed.append(pusher.submit(upload, list(waiting), f"{source} {names[0]}..{names[-1]}"))
+            waiting.clear()
+            last_push[0] = time.monotonic()
 
     def written(name: str, done: Future[str]) -> None:
         log(done.result())
         for push in [p for p in pushed if p.done()]:  # a push that failed its retries stops the stage
             pushed.remove(push)
             push.result()
-        if args.push:  # one commit: segments on the Hub mean the asr part too
-            pushed.append(pusher.submit(upload, [f"{source}/{part}/{name}.parquet" for part in parts], f"{source} {name}"))
+        if args.push:
+            waiting.extend(f"{source}/{part}/{name}.parquet" for part in parts)
+            push_waiting(now=False)
 
     try:
         fetched = {k: fetch.submit(reader.fetch, url, file_of[todo[k]], scratch) for k in range(min(FETCHES, len(todo)))}
@@ -535,6 +550,7 @@ def segments(args: argparse.Namespace) -> None:
             last = cut
         if last:
             written(*last)
+        push_waiting(now=True)
         for push in pushed:
             push.result()
     finally:
