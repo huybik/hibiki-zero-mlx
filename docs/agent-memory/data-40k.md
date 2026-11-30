@@ -3,7 +3,7 @@
 Read when generating new real-speech rows toward the ~40k-hour dataset on the box, either direction: which corpora,
 how much of each, the stages and their order, what each stage stores for the plan's gates, and the run's state.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) · [YODAS2](#yodas2) · [Stages](#stages) ·
-[State](#state)
+[State](#state) · [Synthetic voices](#synthetic-voices)
 
 ## Goal
 
@@ -93,19 +93,55 @@ What each stage changed for the plan (its section in brackets):
 
 - Box 62513802 (RTX 5090, 19.2 CPUs, 123 GB RAM, 350 GB disk; [tranche-box](tranche-box.md)), the ingest's alone
   from 2026-11-29 (user: "we have the full box for ingest only"); the cleanup session's audio pass is stopped.
-- Ingest from `/workspace/wt-ingest` (detached at PR #226's head) into `/workspace/tranche/repo`, log
-  `/workspace/logs/gen40k-ingest.log`, beside `restart.sh asr-ingest` (from that worktree): `yodas` tars 0023–0079
-  (done 2026-11-29 07:41 UTC+7), then `yodas_en` 0000–0334 (0000–0021 at ~2.8 min a tar, 44 h each; from 0022, tuned
-  by 09:47 UTC+7, ~124 s a tar, so ~11 h for the rest; [tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)).
-  Resume with `setsid -f bash -c "echo \$\$ > /workspace/logs/gen40k-ingest.pid; exec /workspace/gen40k/ingest.sh"
-  >> /workspace/logs/gen40k-ingest.log 2>&1 < /dev/null` (it skips the tars written, and pushes first what was
-  written but not pushed). Then `yodas2` (vi100 and vi101 first, `--shards 465:`, then vi000). Checks at
-  `--no-push` came first: en 0000–0001 and vi 0023–0024 (numbers in [tranche-yodas](tranche-yodas.md#gate)),
-  YODAS2 [above](#yodas2).
-- The ASR server's tuning (2026-11-29): the client's pools, 14 cutters, async scheduling and 8k tokens a step
-  ([tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)). Not yet swept: `compile_mm_encoder`, an output
-  cap of 256 (`asr.MAX_TOKENS`; 2,588 rows hit 512), prefix caching off, transcripts against the old server's.
+- Ingest from `/workspace/wt-ingest` (detached at this branch's head) into `/workspace/tranche/repo`, beside
+  `restart.sh asr-ingest` (from that worktree). Checks at `--no-push` came first: en 0000–0001 and vi 0023–0024
+  (numbers in [tranche-yodas](tranche-yodas.md#gate)), YODAS2 [above](#yodas2).
+  - `yodas` tars 0023–0079 done 2026-11-29 07:41 UTC+7; `yodas_en` 0000–0334 done 20:48 UTC+7, **15,713 h kept**
+    (log `/workspace/logs/gen40k-ingest.log`; ~124 s a tar from 0022, [tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)).
+  - `yodas2` from 21:20 UTC+7 (`/workspace/gen40k/ingest_yodas2.sh`: `--shards 465:`, vi100 and vi101, then
+    `0:465`, vi000; log `/workspace/logs/gen40k-yodas2.log`, PID file `gen40k-yodas2.pid`; resume as `ingest.sh`
+    with `setsid`, it skips what is written). By 2026-11-30 07:48 UTC+7: 269 shards, 1,208 h kept (58% of the
+    rows cut; dropped 206k on CER, 74k `unheard`, 72k language), one shard every ~16 s, ~1,000 h kept an hour.
+  - Its shards first came every ~20 s with the cutters and the GPU half idle: the main process inflated each
+    shard's one gzip stream and handed ~2 GB of WAV to the cutters, a full core. Now the fetch inflates it to a
+    plain tar (zlib, ~7 s, two shards ahead, `yodas.FETCHES`) and each cutter reads its own video by offset
+    (`yodas2.video_job`). The GPU is still ~59% busy: not yet profiled further.
+  - **Stopped 2026-11-29 22:12 to 11-30 07:12 UTC+7, ~9 h of the box idle**: a commit per shard (~180 an hour)
+    hit the Hub's 128 commits an hour per repo (HTTP 429), the stage stopped, and its process hung on a cancelled
+    ASR request (fixed: `hear_video` cancels the row). Commits now go every 5 min at most (`PUSH_EVERY_S`). Check a
+    running ingest's log at least hourly: a quiet log is not a running one.
+- The ASR server, swept 2026-11-29 on 3,000 YODAS3 vi rows alone on the GPU (`/workspace/gen40k/asr_sweep/`, 512 in
+  flight, async scheduling, 8k tokens a step): 141 rows/s, GPU ~90%. Transcripts capped at 256 tokens: 156 rows/s
+  (+11%), 96.7% of transcripts identical, the rest loops and noise read as Chinese, as variable as reruns alone
+  (98.2–98.6% identical); taken (`asr.MAX_TOKENS`). Within 2%, so not taken: prefix caching off, a compiled audio
+  encoder, 16k tokens a step, 768 seqs.
 - Then translation (the `mt` env, 12 GB, and Qwen3.8-27B NVFP4-QAD at cd46ab5, 19 GB, are on the box), voicing
   and the cache build, each over all of the ingest's shards in turn: ~49 h of translation for ~8.9M rows at ~51
   rows/s, the whole GPU (the ASR server stopped).
 - The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
+
+## Synthetic voices
+
+Two synthetic-speech detectors on samples of the real sources (2026-11-29; scripts and per-row scores on the box in
+`/workspace/gen40k/synth/`, copied to `/Volumes/data/hibiki-zero-evals/box-62513802/synth-asr-2026-11-29/`):
+`lab260/Spectra-AASIST3` (Apache-2.0) and `Speech-Arena-2025/DF_Arena_1B_V_1` (non-commercial: measuring only),
+a clip's score the mean of its first three 4.04 s windows at 16 kHz. Calibrated on human clips (FLEURS vi and en,
+`common-vi-en`'s Common Voice) and our own TTS (`common-vi-en` `vi_audio`, VieNeu; `yodas/en_audio`, VoxCPM2 and
+VieNeu), all through the tranche's Opus round trip so the codec is not what is scored: AUC 1.000 on Vietnamese for
+both, 0.974 and 0.947 on English. At thresholds that flag 1% of the human clips:
+
+| Sample | Spectra | DF Arena | Both |
+|---|---:|---:|---:|
+| YODAS3 vi, 1,928 rows of 20 tars from 0023 | 37.6% | 34.0% | 30.9% |
+| viVoice, 1,000 rows | 31.3% | 33.6% | 17.7% |
+| PhoAudiobook, 1,000 | 7.0% | 8.2% | 3.3% |
+| GigaSpeech 2, 1,000 | 4.0% | 3.1% | 0.5% |
+| YODAS3 en, 2,000 rows of 8 tars | 4.6% | 5.5% | 3.5% |
+
+- Real, not the detectors on YouTube audio: GigaSpeech 2 (YouTube too) is flagged by both on 0.5%; they agree on
+  90% of YODAS3 vi rows; its flags go by video (of 128 videos with 3+ rows, 34% all flagged, 58% none, 8% mixed:
+  TTS channels); its flagged rows read cleanly (CER p50 0.015 against 0.086) with near-silent pauses (`spread_db`
+  p50 52 against 30). So the two-ASR gate favours TTS. No clip has been listened to yet.
+- So ~1.4k h of YODAS3 vi's ~4.6k may be synthetic, and viVoice, a real target in [curation](curation.md#audio),
+  a sixth to a third. Scoring every row (or a few rows a video) and keeping flagged rows out of real targets is
+  the curation session's to decide (a note went to it, 2026-11-30).

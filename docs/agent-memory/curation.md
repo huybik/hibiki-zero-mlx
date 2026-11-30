@@ -93,6 +93,8 @@ as the cache build decodes it (`audio/decode.py`):
 - Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows
   pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3-4x), offloads HNR to GPU,
   and halves IPC traffic.
+- Synthetic voices in the real sources (YODAS3 vi ~31%, viVoice 18–34% of rows, by two detectors): not yet a
+  gate here; measured in [data-40k](data-40k.md#synthetic-voices).
 
 ## Results
 

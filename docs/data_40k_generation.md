@@ -84,7 +84,10 @@ Each check ran on one or two tars without pushing:
 - **English, 07:51–08:53**: tars 0000–0021, 967 h kept, ~2.8 min and 44 h a tar, so ~14.7k h from the 335 tars.
   Paused at 08:53 at your request, to tune the transcription server first.
 - **English resumed at 09:17**, sped up (PR #226), with the box for the ingest alone: ~2 min a tar (124 s) against
-  ~3.2 min from 09:47, so ~11 h for tars 0022–0334.
+  ~3.2 min from 09:47.
+- **English, done at 20:48**: all 335 tars, **15,713 h** kept.
+- **YODAS2 Vietnamese, from 21:20**: vi100 and vi101 first, then vi000. By 07:48 on 2026-11-30: 269 shards,
+  **1,208 h** kept, one shard every ~16 s (~1,000 h an hour), so vi100 and vi101 finish in about 3 h more.
 
 ### Speed
 
@@ -113,7 +116,13 @@ Each check ran on one or two tars without pushing:
 - Agreed with that session: 8 workers from 03:51, which brought tars back to ~7 min, and 12 once the English
   tars started. It paused at 07:54 instead, and will say before it starts again.
 
-### Incident
+### Incidents
+
+- **22:12 on 2026-11-29 to 07:12 on 2026-11-30: YODAS2 stopped, ~9 h of the box idle (~$4.60).** One commit per
+  shard (~180 an hour) went over the Hub's 128 commits an hour per repository. The run stopped, and a bug in the
+  new code then left its process hanging instead of exiting, so nothing showed it had died, and nobody checked
+  the log in that time. Fixed: commits now go at most every 5 minutes, and the hang is gone. The 28 shards written
+  but not pushed went up on the restart.
 
 - 06:33: one cutting process crashed with a memory-corruption error inside native audio code, which stopped
   the run. It was restarted at 06:35 and resumed at the first unfinished tar; one tar (0067) was redone. The tar
@@ -124,13 +133,18 @@ Each check ran on one or two tars without pushing:
 
 | | Existing, after cleanup (est.) | New from this run | Total |
 |---|---:|---:|---:|
-| Real English | ~6–7k h | ~14.7k h (YODAS3 en) | ~20–21k h |
+| Real English | ~6–7k h | 15,713 h (YODAS3 en) | ~22k h |
 | Real Vietnamese | ~5k h | 3,568 h (YODAS3 vi) + ~4.7k h (YODAS2) | ~13.3k h |
+
+**About a third of YODAS3 Vietnamese may be synthetic speech.** Two detectors flag ~31% of its rows (and 18–34% of
+viVoice) as text-to-speech: whole AI-voiced channels, whose clean reading passes our two-transcriber check easily.
+If so, ~1.4k h of the Vietnamese above isn't real speech. The cleanup session decides whether to filter it
+(details in [data-40k](agent-memory/data-40k.md#synthetic-voices)).
 
 ## What's next
 
-1. **English tars 0022–0334**: running since 09:17, ~2 min a tar, about 11 h.
-2. **YODAS2 Vietnamese**: about a day. Each row's bandwidth is now measured as the cleanup session measures a
+1. **YODAS2 Vietnamese**: running since 21:20.
+2. (done) **English tars 0022–0334**. Each row's bandwidth is now measured as the cleanup session measures a
    target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
    enough by bandwidth to be a target.
 3. **Translation**: ~8.9M clips at ~51 clips/s, about 49 h on the whole GPU (the ASR server stops).
@@ -141,7 +155,9 @@ Each check ran on one or two tars without pushing:
 
 ## Open decisions
 
-- **The Vietnamese shortfall (~6.7k h).** The options:
+- **Synthetic voices.** Whether to score every row and keep AI-voiced clips out of the real targets (cleanup
+  session).
+- **The Vietnamese shortfall (~6.7k h, more if the synthetic voices are dropped).** The options:
   - YODAS3 videos past the 60-min cap (~1.9k h, mostly livestreams);
   - a looser transcript-match threshold for YODAS2;
   - more English instead.

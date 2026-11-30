@@ -124,9 +124,9 @@ in the environment:
 ```
 
 - It writes `<root>/yodas/asr_vi/<tar>.parquet`, then `<root>/yodas/segments/<tar>.parquet`, and
-  commits both to the Hub together after each tar, then deletes the segments here (~0.75 GB a tar; translation
-  reads their text columns from the Hub, voice and the cache fetch them). A rerun first pushes, in one commit, the files an
-  earlier run wrote but did not push, and skips every tar whose segments are written or on the Hub:
+  commits both with the tars written since the last commit, one commit every 5 min at most (`PUSH_EVERY_S`: the
+  Hub's 128 commits an hour per repo), then deletes the segments here (~0.75 GB a tar; translation reads their text
+  columns from the Hub, voice and the cache fetch them). A rerun first pushes what an earlier run wrote but did not push, and skips every tar whose segments are written or on the Hub:
   cut again, a tar gives other rows (the ASR's batches vary) under English already made from the
   first. A tar with segments but no asr_vi, here or on the Hub, stops the run. So a check
   (`--no-push`, another `--root`) takes a tar not yet on the Hub (0023 on).
