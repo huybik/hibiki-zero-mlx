@@ -14,6 +14,7 @@ export HF_HUB_DISABLE_XET=1
 set -a; . ./.env; set +a  # HF_TOKEN_AN; never print it
 echo $$ > "$DATA/audio-mac.pid"
 find "$DATA/measures" -name '*.tmp' -delete
+rm -f "${TMPDIR:-/tmp}"/hub-read-*.part  # downloads a stop cut short (`hub.read_file`)
 echo "=== start $(date '+%F %T') on $(git rev-parse --short HEAD) ===" >> "$LOG"
 nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
   -m training.finetune.curate_audio --device mps --ane --workers 6 \

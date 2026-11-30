@@ -68,7 +68,7 @@ def read_file(repo_id: str, path: str, revision: str | None = None, token: str |
 
     def read() -> bytes:
         meta = get_hf_file_metadata(hf_hub_url(repo_id, path, repo_type="dataset", revision=revision), token=token)
-        with tempfile.NamedTemporaryFile(suffix=".part") as part:
+        with tempfile.NamedTemporaryFile(prefix="hub-read-", suffix=".part") as part:  # a killed read leaves it
             for _ in range(20):
                 done = subprocess.run(["curl", "-sSfL", "--speed-limit", "1000000", "--speed-time", "30", "-C", "-",
                                        "-o", part.name, meta.location]).returncode == 0
