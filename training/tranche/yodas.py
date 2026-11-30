@@ -394,11 +394,16 @@ def hear_video(rows: list[dict], language: str, hearer, pool: ThreadPoolExecutor
 
 
 def taken_spans(source: str, tar: str) -> dict[str, list[tuple[float, float]]]:
-    """Each video's rows' spans in TAKEN_FROM[source]'s parquet of the same tar on the Hub, sorted."""
-    from training.hub import read_columns
-    from training.tranche.repo import REPO
+    """Each video's rows' spans in TAKEN_FROM[source]'s parquet of the same tar on the Hub, sorted. Only those
+    columns' chunks are read (`HfFileSystem`, as translate.py reads text: `hub.read_columns` needs aiohttp, which the
+    ingest env lacks)."""
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfFileSystem
 
-    t = read_columns(REPO, f"{TAKEN_FROM[source]}/segments/{tar}.parquet", ["doc", "start_s", "end_s"])
+    from training.tranche.repo import REPO, an_token
+
+    with HfFileSystem(token=an_token()).open(f"datasets/{REPO}/{TAKEN_FROM[source]}/segments/{tar}.parquet", "rb", cache_type="none") as fh:
+        t = pq.ParquetFile(fh).read(columns=["doc", "start_s", "end_s"])
     spans: dict[str, list[tuple[float, float]]] = {}
     for doc, a, b in zip(*(t.column(c).to_pylist() for c in ("doc", "start_s", "end_s")), strict=True):
         spans.setdefault(doc.rsplit("/", 1)[1], []).append((a, b))
