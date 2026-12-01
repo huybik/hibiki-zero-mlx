@@ -140,7 +140,17 @@ What each stage changed for the plan (its section in brackets):
   `text_vi`, each source's part pushed when it is done (`ingest push`, ingest env); a failed try reruns, five stop
   it. First group (yodas 0023–0034): 239,535 rows at 82 rows/s, 98.9% of window rows accepted, 2 failed. ~3.8M
   Vietnamese rows at ~80 and 6.2M English at ~66 ([tranche-translate](tranche-translate.md#the-40k-runs-sweep-2026-11-30)):
-  ~39 h, to ~12-02 19:00 UTC+7. Voicing and the cache build follow.
+  ~39 h, to ~12-02 19:00 UTC+7. Voicing and the cache build follow. The Vietnamese sources were done and pushed
+  by 15:59 UTC+7 (vietspeech at 150 rows/s); yodas_en from then at 71 rows/s, 12 shards every ~53 min: to ~12-02
+  16:30 UTC+7.
+- **Pipe rows** (found 2026-12-01 on the Mac; samples and scripts in
+  `/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/`): the run wrote the window format's marker into
+  5,101 of the Vietnamese sources' 3.85M translations (yodas 710, yodas_more 307, yodas2 963, vietspeech 3,121)
+  and 1.77% of yodas_en's (19,406 of its first 1.1M: "n|Có một quý ông…"), whole windows at a time; `bad()` now
+  rejects them ([tranche-translate](tranche-translate.md#replies)). Before voicing, each written row holding a pipe
+  is nulled and translated again from main (`translate.py` reruns only null rows, as an earlier run's failures:
+  context-free, sampled, strict), then pushed. Otherwise the translations read well (en/vi length p1 0.65–0.71,
+  p99 1.7–1.9; vi/en 0.75, 1.54; failures 0.01%, mostly lists of names said the same in both languages).
 - Cleared 2026-12-01 (148 GB used of 350): the score env, the student and GRPO files, the ingest, synth and MT
   sweep worktrees, the ASR server's logs, the synth sample clips and the models the stages left use none of (DF
   Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest, mt and vieneu envs, their

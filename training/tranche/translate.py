@@ -178,11 +178,15 @@ def left_in_english(en: str, vi: str) -> bool:
 
 
 def bad(src: str, tgt: str | None, context: bool, strict: bool, direction: str = "vi-en") -> bool:
-    """A reply cut at max_tokens, empty, holding letters of a script its source lacks or brackets,
-    left in the source language, or far longer than its row."""
+    """A reply cut at max_tokens, empty, holding letters of a script its source lacks, brackets or a
+    pipe, left in the source language, or far longer than its row."""
     if tgt is None or not tgt.strip() or broken(src, tgt):
         return True
     if "[" in tgt and "[" not in src:  # "[Name]", "[a specific time]": the TTS would read them
+        return True
+    # The window format's marker echoed into a line ("1|n|Here, ...", "2|N|..."): 1.8% of the first 1.1M yodas_en
+    # rows and 0.06-0.39% of the Vietnamese sources' kept it in their text before this (2026-12-01)
+    if "|" in tgt and "|" not in src:
         return True
     if direction == "en-vi":
         if len(tgt) > (2.8 * len(src) + 30 if context else 4.0 * len(src) + 50):

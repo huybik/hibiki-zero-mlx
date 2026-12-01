@@ -65,6 +65,12 @@ as the cache build decodes it (`audio/decode.py`):
   frame-mean and float32 masked TSTP; on MPS a float16 trunk with every BatchNorm folded into its
   convolution (+14%, max diff 4e-7). Min cosine 0.994, median 0.9992 against each clip alone in
   float32. Halves only for `vivoice` and `giga`.
+  - Short clips read as two voices: under 0.40 on the 40k sources' kept rows (2,000 a source of yodas, yodas2,
+    yodas_more, yodas_en; 2026-12-01, `/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/halves*.py`):
+    31–42% of rows up to 4 s, 13–20% at 4–6 s, 6–12% at 6–8 s, 2–7% past 8 s (5–8% of hours in all; yodas_more
+    most). One voice by construction: Common Voice's readers (cv27-00029, 3,000 clips) 3.0% at 4–6 s and under 1%
+    from 6 s, VieNeu's clones of them 15.8% up to 4 s and 5.2% at 4–6 s. So the gate cannot yet cover the plan's
+    2–5 s turns without a length rule, and was not run before voicing.
   - Mac (`--ane`): ~72% of each chunk's audio runs on the Neural Engine (`speaker_ane.py`) beside MPS,
     in fixed-shape float16 Core ML programs, one per bucket (with enumerated shapes Core ML left the
     ResNet off the Neural Engine: ~520 s of audio/s, slower than the CPU alone; fixed shapes ~2,850),
