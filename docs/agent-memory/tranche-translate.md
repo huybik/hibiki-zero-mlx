@@ -133,6 +133,10 @@ NVFP4 build) and earlier runs:
     tokens such as 太宗 and 江湖 and in byte pieces, which decode to U+FFFD; the newest 1,000, under vLLM's
     1,024 a request. Its `bad_words` would block single-letter tokens only, and raises past 128);
   - holding brackets its Vietnamese lacks ("[Name]", "[a specific time]");
+  - holding a pipe its source lacks: the window format's marker echoed into a line ("1|n|Here, ..."; also `N|`,
+    `h|`, a second number), which `parse_window` kept as the line's text, whole windows at a time. Before this rule
+    (2026-12-01) the 40k run wrote so 1.77% of yodas_en's first 1.1M rows and 0.06–0.39% of the Vietnamese
+    sources' (vietspeech's independent windows most), translated again before voicing ([data-40k](data-40k.md#state));
   - left in Vietnamese: two of 25 frequent Vietnamese words, each with a diacritic. Words that are also name
     syllables stay out: ASCII ones (trong, khi: "Nguyen Phu Trong" is right), and như, lại, từ, which a name
     left with its diacritics holds ("Như Xuân"). Some rows come back as their own Vietnamese, capitalized,
