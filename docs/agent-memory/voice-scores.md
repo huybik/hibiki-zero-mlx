@@ -1,7 +1,7 @@
 # Voice scores
 
-Read when touching `training/finetune/voice_scores.py` or `training/audio/kaldi.py`, or the speech decode and scores in
-`generation.generate_batch` (`generation.decode_wavs`) and `inference/tools/gate.py`.
+Read when touching `training/finetune/voice_scores.py`, `training/audio/kaldi.py` or `training/audio/hnr.py`, or
+the speech decode and scores in `generation.generate_batch` (`generation.decode_wavs`) and `inference/tools/gate.py`.
 Back to [CONTEXT.md](../../CONTEXT.md) · evaluation itself: [sft-evaluation](sft-evaluation.md)
 
 Every free-running evaluation that decodes the speech scores it (`training/finetune/voice_scores.py`):

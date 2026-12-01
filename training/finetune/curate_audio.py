@@ -12,7 +12,7 @@ English), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id with bo
                            `tts_bw_hz` is null (48 kHz TTS is not gated on bandwidth)
     speaker_sim            cosine of WeSpeaker embeddings of the two clips' speech (`voice_scores`)
     real_hnr_db, tts_hnr_db
-                           each clip's harmonics-to-noise ratio (`voice_scores.hnr_db`); `real_hnr_db`
+                           each clip's harmonics-to-noise ratio (`audio.hnr.hnr_db`); `real_hnr_db`
                            and `real_bw_hz` are null for `NEVER_TARGET` corpora (GigaSpeech 2, PhoAudiobook)
     halves_sim             cosine of the recording's first and second half of speech: a second
                            voice in it lowers it (`curate.HALVES`: viVoice, GigaSpeech 2)
@@ -54,6 +54,7 @@ import soxr
 
 from training.audio.bandwidth import bandwidth_hz
 from training.audio.decode import Rejected, decode
+from training.audio.hnr import hnr_db
 from training.finetune import voice_scores
 from training.finetune.curate import (HALVES, NOT_TARGETS, PRE_AUDIO_GATES, TRANCHE, en_speech_shards, hub_files,
                                       tranche_shards)
@@ -151,8 +152,8 @@ def measure(row: tuple[str, bytes, bytes]):
         real_raw = empty if (never_target or len(real_speech) < MIN_SPEECH) else _to_i16(real16)
         tts_raw = empty if len(tts_speech) < MIN_SPEECH else _to_i16(tts16)
     else:
-        tts_hnr = voice_scores.hnr_db(tts16) if len(tts_speech) >= MIN_SPEECH else np.nan
-        real_hnr = None if never_target else (voice_scores.hnr_db(real16) if len(real_speech) >= MIN_SPEECH else np.nan)
+        tts_hnr = hnr_db(tts16) if len(tts_speech) >= MIN_SPEECH else np.nan
+        real_hnr = None if never_target else (hnr_db(real16) if len(real_speech) >= MIN_SPEECH else np.nan)
         real_raw = tts_raw = empty
     return row_id, real_bw, real_hnr, tts_hnr, _to_i16(real_speech), _to_i16(tts_speech), real_raw, tts_raw
 

@@ -1,11 +1,11 @@
 """VieNeu-TTS v3 Turbo's engine for voice.py, its SDK's steps batched on the GPU
 ([tranche-tts](../../../docs/agent-memory/tranche-tts.md#optimizing-vieneu)). Per row, as vieneu
 3.7.1's `generate_batch` after `_enroll_reference(denoise=True, use_ref_codes=True)`:
-- the reference: the row's clip trimmed of silence at 30 dB, its first 8 s, cut to whole quarter seconds so the
-  clips batch at 32 lengths, at 44.1 kHz (`reference`, in voice.py's loader processes, a shard ahead); on the GPU,
-  ENROL_PIECE rows at a time as the voicer takes them, shortest first: the resemble-enhance denoiser (onnx_graph.py,
-  fp16, compiled per length; clean references skip it), the speaker encoder (onnx_graph.py) on a Kaldi fbank of the
-  clean clip at 16 kHz, and MOSS's codes of it at 48 kHz (fp16);
+- the reference: the row's clip trimmed of silence at 30 dB, its clearest 8 s (where the SDK takes the first), cut
+  to whole quarter seconds so the clips batch at 32 lengths, at 44.1 kHz (`reference`, in voice.py's loader
+  processes, a shard ahead); on the GPU, ENROL_PIECE rows at a time as the voicer takes them, shortest first: the
+  resemble-enhance denoiser (onnx_graph.py, fp16, compiled per length; clean references skip it), the speaker
+  encoder (onnx_graph.py) on a Kaldi fbank of the clean clip at 16 kHz, and MOSS's codes of it at 48 kHz (fp16);
 - the line in chunks of at most 256 characters, phonemized (`phonemize`, in the loader's processes);
 - each chunk generated in one of SLOTS continuous-batching slots (frame.py) and made again while shorter
   than the SDK's minimum (twice at most, the longest kept); decoded by MOSS in fp16, in batches of chunks of
@@ -29,6 +29,10 @@ DENOISE_RATE, SPEAKER_RATE, OUT_RATE = 44100, 16000, 48000
 # The reference, as _enroll_reference cuts it, then to whole BUCKET_S: equal lengths batch, and each length is one
 # compiled denoiser graph (32 of them)
 TRIM_DB, REF_S, BUCKET_S = 30, 8.0, 0.25
+# A longer clip's REF_S with the highest HNR (`hnr.clearest`), its start on this grid, rather than its first: on 393
+# yodas_en rows of 10-16 s voiced on the Mac (2026-12-01, tranche-tts#the-reference), the 73% it moved came out
+# +0.25 dB clearer (+-0.05), voice match +0.003 (+-0.004) and broken -1.8 points (+-1.5): no worse on either
+STEP_S = 0.5
 DENOISE_BATCH = 16  # a batch padded to it with copies of its last clip (instance norms keep clips apart)
 # References at least this clean (`level_spread`) skip the denoiser: YODAS's cleanest ~30%. On the bench's paired runs
 # with and without the denoiser, those rows broke no more undenoised (5.5% against 5.7%) and matched the voice a
@@ -73,16 +77,20 @@ def snapshot(repo: str, revision: str, **kwargs) -> str:
 
 
 def reference(data: bytes) -> np.ndarray:
-    """A segment's Ogg Opus -> its reference before the denoiser: silence trimmed at TRIM_DB, the first REF_S, cut to
-    whole BUCKET_S (one under a bucket padded with silence to one: a new length would compile mid-run, and under 25 ms
-    the speaker's fbank has no frame), at 44.1 kHz by soxr (the SDK's resampler)."""
+    """A segment's Ogg Opus -> its reference before the denoiser: silence trimmed at TRIM_DB, its clearest REF_S
+    (STEP_S), cut to whole BUCKET_S (one under a bucket padded with silence to one: a new length would compile mid-run,
+    and under 25 ms the speaker's fbank has no frame), at 44.1 kHz by soxr (the SDK's resampler)."""
     import librosa
     import soxr
 
+    from training.audio import hnr
     from training.audio.decode import decode
 
     pcm, rate = decode(data)
-    w = librosa.effects.trim(pcm, top_db=TRIM_DB)[0][: int(REF_S * rate)]
+    w = librosa.effects.trim(pcm, top_db=TRIM_DB)[0]
+    if len(w) > REF_S * rate:
+        start = hnr.clearest(soxr.resample(w, rate, hnr.RATE), REF_S, STEP_S) * rate // hnr.RATE
+        w = w[start: start + int(REF_S * rate)]
     q = int(BUCKET_S * rate)
     w = w[: len(w) // q * q] if len(w) >= q else np.pad(w, (0, q - len(w)))
     return soxr.resample(w, rate, DENOISE_RATE).astype(np.float32)
