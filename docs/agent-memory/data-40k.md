@@ -151,6 +151,14 @@ What each stage changed for the plan (its section in brackets):
   is nulled and translated again from main (`translate.py` reruns only null rows, as an earlier run's failures:
   context-free, sampled, strict), then pushed. Otherwise the translations read well (en/vi length p1 0.65–0.71,
   p99 1.7–1.9; vi/en 0.75, 1.54; failures 0.01%, mostly lists of names said the same in both languages).
+  - Armed 2026-12-01 22:15 UTC+7: `/workspace/gen40k/retranslate_pipes.sh` (log `/workspace/logs/retranslate.log`)
+    waits for translate_all.sh to end with TRANSLATE_ALL_DONE (it does nothing otherwise), nulls the pipe rows
+    (`gen40k/null_pipes.py`), runs translate_all.sh's stages again from `/workspace/wt-retranslate` (main 996ae85)
+    and pushes each part. ~110k rows, nearly all yodas_en, as single sampled rows: ~1 h. **Voicing waits for its
+    RETRANSLATE_DONE.**
+- Voicing's reference: each row's clearest 8 s rather than its first, if PR #250 is merged before voicing starts
+  ([tranche-tts](tranche-tts.md#the-reference) there: +0.25 dB output HNR on the long rows it moves, no change in
+  voice match or broken rows).
 - Cleared 2026-12-01 (148 GB used of 350): the score env, the student and GRPO files, the ingest, synth and MT
   sweep worktrees, the ASR server's logs, the synth sample clips and the models the stages left use none of (DF
   Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest, mt and vieneu envs, their
