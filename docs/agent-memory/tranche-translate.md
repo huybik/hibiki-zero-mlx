@@ -19,7 +19,9 @@ TTS prompt with the quality gate flipped and writes `<root>/<source>/text_vi/<sh
   --part text_en` (or `text_vi`), then restart them. Twelve shards (`GROUP = 12`, `--group`) go into each
   generate call to keep the 5090 batch saturated across shard tails, while the next group is read in parallel.
 - Default 5090 (`fp4`, <64 GiB via NVML) engine settings, tuned on `Qwen3.8-27B-NVFP4-QAD` (64 dense layers:
-  48 GDN linear-attn + 16 full-attn, 17.21 GiB loaded, 307 NVFP4 W4A4 + 94 FP8 W8A8 layers):
+  48 GDN linear-attn + 16 full-attn, 17.21 GiB loaded; NVIDIA's mixed precision: NVFP4 W4A4 for 21.5B weights
+  (88%: the MLPs, `lm_head`, most GDN projections), FP8 W8A8 for 2.83B (the full-attention q/k/v/o, ~10 GDN layers'
+  projections), KV cache FP8):
   `gpu_memory_utilization=0.97`, `max_num_seqs=384` (with automatic step-down on Mamba block limits),
   `max_num_batched_tokens=6144`, `max_model_len=2048` (`1024` if `--window 1`), `mamba_ssm_cache_dtype=bfloat16`,
   `kv_cache_dtype=fp8`, `language_model_only=True`, `async_scheduling=True`, `enable_prefix_caching=False`,
@@ -83,8 +85,11 @@ Nine-arm validation on box `62513802` (`vllm==0.34.0`, `torch==2.14.0+cu130`, `f
 `/workspace/gen40k/mtbench/` (`bench.py`, one arm a process, `arms.sh`; logs and `out/<arm>.json`): YODAS3 vi 0023's
 first 4,000 rows (137 chars a row, the cleaned sources' kept rows 62–130), yodas_en 0100's first 3,000 (134; kept
 132), FLEURS dev both ways. Default `w8_terse` 78.1 r/s vi→en, 64.8 r/s en→vi (3 runs each, ±1%); shard 0000's
-213-char rows made the 11-28 sweep's 51.5. GPU busy 100% (torch profile of 1,200 rows: FP8 GEMMs, which the NVFP4
-layers' activations quantise into, 51%; GDN recurrent decode 20%).
+213-char rows made the 11-28 sweep's 51.5. GPU busy 100% and at its 575 W cap (SM ~2,650 of 3,090 MHz), host CPU ~4%,
+no gap between groups. Torch profile of 1,200 rows (`prof.log` in
+`/Volumes/data/hibiki-zero-evals/box-62513802/mt-sweep-2026-11-30/`): NVFP4 GEMMs (CUTLASS `GemmUniversal`) 48%, GDN
+27% (its recurrent decode 20%), FP8 GEMMs (cuDNN) 8%, attention 3%, FP4 activation quantisation 3%. Classify kernels
+by family, not `e4m3` in the name: NVFP4's block scales are `ue4m3` too (a first count called 51% FP8).
 - **Taken: CUTLASS for the FP8 W8A8 layers** (`kernel_config={"linear_backend_per_quant": {"fp8_w8a8":
   "cutlass"}}`, FlashInfer's by default): 80.2 r/s vi→en, 66.3 en→vi (3 runs), FLEURS chrF 64.47 / 60.49 against
   64.59 / 60.23. The key is the quant scheme (`nvfp4_w4a4`, `fp8_w8a8`): `nvfp4` or `fp8` is ignored silently.
