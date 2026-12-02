@@ -96,9 +96,15 @@ Each check ran on one or two tars without pushing:
 - **VietSpeech, 17:31 to 18:17**: all 27 shards, **1,121 h** kept (98% of its 1.03M sentences).
 - **Done at 18:17 on 2026-11-30.** Everything is on the Hub (`anquachdev/en-vi-speech-20k`).
 - **Cleaning, 22:51 on 2026-11-30 to 02:50 on 2026-12-01** ([below](#cleaning-the-new-data-2026-11-30-to-12-01)).
-- **Translation from 04:17 on 2026-12-01**: the clips kept, Vietnamese sources first, then English. The first
-  240k clips ran at 82 clips/s, with 2 failing every try. At ~80 clips/s for Vietnamese and ~66 for English, it
-  should take ~39 h, finishing around 19:00 on 2026-12-02. A tuning sweep first made it 2–3% faster (PR #246).
+- **Translation, 04:17 on 2026-12-01 to 17:17 on 2026-12-02** (35.4 h): **10,067,805 clips**, all the clips kept
+  but 543 that failed every try (lists of names that read the same in both languages). Vietnamese ran at ~82
+  clips/s, English at ~70. A tuning sweep first made it 2–3% faster (PR #246).
+- **A format leak, fixed.** In ~1.8% of English clips (and 0.1% of Vietnamese) the model copied the prompt's
+  `n|` placeholder into its translation ("n|Có một quý ông…"), which the voice would have read aloud. Found
+  mid-run; the run switched to a fix that rejects them, and the 70.6k clips written before were translated
+  again. A prompt showing the format with real numbers removed it entirely in a test (PR #254, open).
+- **Box stopped at 17:50 on 2026-12-02**, its disk kept for voicing (storage only, ~$2.30 a day). Translation's
+  model and environment were deleted first (30 GB).
 
 ### Speed
 
@@ -177,7 +183,7 @@ viVoice was scored too (20.9% of its clips flagged): the cleanup session decides
 2. (done) **English tars 0022–0334**. Each row's bandwidth is now measured as the cleanup session measures a
    target's (PR #225, merged 08:12). A one-shard check kept 1,742 of 3,040 rows (4.2 h), 60% of them clean
    enough by bandwidth to be a target.
-3. **Translation** (running): the ~10.0M clips kept (3.8M Vietnamese, 6.2M English), ~39 h.
+3. (done) **Translation**: 10.07M clips.
 4. **Voicing**: English for the Vietnamese clips, Vietnamese for the English clips, each in the speaker's own
    voice.
 5. **Cache build**: every row in both directions; training's row selection picks which rows train which

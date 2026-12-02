@@ -134,37 +134,28 @@ What each stage changed for the plan (its section in brackets):
   (+11%), 96.7% of transcripts identical, the rest loops and noise read as Chinese, as variable as reruns alone
   (98.2–98.6% identical); taken (`asr.MAX_TOKENS`). Within 2%, so not taken: prefix caching off, a compiled audio
   encoder, 16k tokens a step, 768 seqs.
-- **Translation from 2026-12-01 04:17 UTC+7** (`/workspace/gen40k/translate_all.sh` in `/workspace/wt-translate`,
-  detached at main 821c58e; log `/workspace/logs/translate.log`, PID file `translate.pid`), the whole GPU: the
-  cleanup's kept rows of yodas 0023–0079, yodas_more, yodas2 and vietspeech to `text_en`, then yodas_en to
-  `text_vi`, each source's part pushed when it is done (`ingest push`, ingest env); a failed try reruns, five stop
-  it. First group (yodas 0023–0034): 239,535 rows at 82 rows/s, 98.9% of window rows accepted, 2 failed. ~3.8M
-  Vietnamese rows at ~80 and 6.2M English at ~66 ([tranche-translate](tranche-translate.md#the-40k-runs-sweep-2026-11-30)):
-  ~39 h, to ~12-02 19:00 UTC+7. Voicing and the cache build follow. The Vietnamese sources were done and pushed
-  by 15:59 UTC+7 (vietspeech at 150 rows/s); yodas_en from then at 71 rows/s, 12 shards every ~53 min: to ~12-02
-  16:30 UTC+7.
-- **Pipe rows** (found 2026-12-01 on the Mac; samples and scripts in
-  `/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/`): the run wrote the window format's marker into
-  5,101 of the Vietnamese sources' 3.85M translations (yodas 710, yodas_more 307, yodas2 963, vietspeech 3,121)
-  and 1.77% of yodas_en's (19,406 of its first 1.1M: "n|Có một quý ông…"), whole windows at a time; `bad()` now
-  rejects them ([tranche-translate](tranche-translate.md#replies)). Before voicing, each written row holding a pipe
-  is nulled and translated again from main (`translate.py` reruns only null rows, as an earlier run's failures:
-  context-free, sampled, strict), then pushed. Otherwise the translations read well (en/vi length p1 0.65–0.71,
-  p99 1.7–1.9; vi/en 0.75, 1.54; failures 0.01%, mostly lists of names said the same in both languages).
-  - Armed 2026-12-01 22:15 UTC+7: `/workspace/gen40k/retranslate_pipes.sh` (log `/workspace/logs/retranslate.log`)
-    waits for translate_all.sh to end with TRANSLATE_ALL_DONE (it does nothing otherwise), nulls the pipe rows
-    (`gen40k/null_pipes.py`), runs translate_all.sh's stages again from `/workspace/wt-retranslate` (main 996ae85)
-    and pushes each part. 70.6k rows (yodas_en 65,495 in 0000–0191, 1.84%), as single sampled rows: <1 h.
-    **Voicing waits for its RETRANSLATE_DONE.**
-  - yodas_en from shard 0192 on the fix, 2026-12-02 05:55 UTC+7: `/workspace/wt-translate` moved to 996ae85 and
-    translate.py stopped 1 min into a group (a group's rows are written only at its end), translate_all.sh's retry
-    resuming. 0192–0263: 1 pipe in 1.35M translations; 97.2% of window rows accepted (98.9% before), 69 rows/s
-    against 71: to ~12-02 16:45 UTC+7. A stopped translate.py leaves its `VLLM::EngineCore` running, holding the
-    GPU at 100% (PPID 1): kill it by the PID `nvidia-smi` lists before the retry starts.
+- **Translated 2026-12-01 04:17 to 12-02 17:17 UTC+7** (`gen40k/translate_all.sh`, then `retranslate_pipes.sh`;
+  logs and scripts in `/Volumes/data/hibiki-zero-evals/box-62513802/translate-40k-2026-12-01/`), the whole GPU:
+  **10,067,805 rows**, every kept row but 543 that failed every try (lists of names said the same in both
+  languages): yodas 0023–0079 955,668, yodas_more 395,704, yodas2 1,692,851, vietspeech 808,457 to `text_en`;
+  yodas_en 6,215,125 to `text_vi`. All on the Hub. 35.4 h: vi→en ~82 rows/s (vietspeech's short rows 150), en→vi
+  71, 69 from the restart below ([tranche-translate](tranche-translate.md#the-40k-runs-sweep-2026-11-30)).
+  - The window format's marker echoed into lines ("1|n|Có một quý ông…", found on the Mac 2026-12-01, samples in
+    `/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/`): 1.84% of yodas_en's rows, 5,101 of the
+    Vietnamese sources'. yodas_en resumed at shard 0192 under PR #249's rejection rule (12-02 05:55 UTC+7: 1 in
+    1.35M), and `null_pipes.py` nulled the 70,597 rows written before, translated again single and context-free:
+    2 rows hold a pipe now, their source's own. A prompt showing the format numbered (`1|Vietnamese`, …) echoed
+    none in 27k bench rows against 433 (PR #254, open: with the rule removed, at the user's word). Otherwise the translations read well (en/vi length p1
+    0.65–0.71, p99 1.7–1.9; vi/en 0.75, 1.54).
+  - A stopped translate.py leaves its `VLLM::EngineCore` running, holding the GPU at 100% (PPID 1): kill it by the
+    PID `nvidia-smi` lists before a retry starts. `pgrep -f "a\|b"` matches neither: one pattern a call.
   - `$HF_HOME/hub/blobs` (4.4 GB, `.huggingface-shared-blobs`) is huggingface_hub's shared blob store, holding the
     tranche dataset's cached parts: not a leftover; keep it.
-- Voicing: `restart.sh voice` ([tranche-tts](tranche-tts.md#running)) from a checkout of main, once
-  RETRANSLATE_DONE: yodas, yodas_more, yodas2 and vietspeech into English, then yodas_en into Vietnamese.
+- **Box stopped 2026-12-02 17:50 UTC+7** (user: "can stop and clean up disk after translation done, i will start
+  voicing later in another session"): storage alone, $0.097/h for its 350 GB. Cleared first (119 GB used): the
+  mt env, Qwen3.8-27B NVFP4-QAD and the translation worktrees. A stopped Vast instance restarts only if its host's
+  GPU is free then; its disk stays either way.
+- Voicing: `restart.sh voice` ([tranche-tts](tranche-tts.md#running)) from a checkout of main: yodas, yodas_more, yodas2 and vietspeech into English, then yodas_en into Vietnamese.
   - Each row is cloned from its clearest 8 s (PR #250, merged 2026-12-02;
     [tranche-tts](tranche-tts.md#the-reference): +0.25 dB output HNR on the long rows it moves, no change in voice
     match or broken rows).
@@ -172,15 +163,15 @@ What each stage changed for the plan (its section in brackets):
     yet timed).
   - Disk: it reads ~400 GB of segments from the Hub (yodas_en 255, yodas2 75, yodas_more 51, vietspeech 19; yodas
     0023–0079 from the box's copy) and writes ~17 GB per 1,000 h voiced (the pilot's en_audio, 38 kbps; both
-    languages' Opus at one bitrate), ~400 GB, against 202 GB free: each downloaded shard is deleted once read and
+    languages' Opus at one bitrate), ~400 GB, against 232 GB free: each downloaded shard is deleted once read and
     each written one once pushed, which needs ~3 MB/s to the Hub (the ingest pushed ~6).
   - A row whose translation failed every try (lists of names said the same in both languages: in 184 of yodas_en's
     first 265 shards and 13 of the Vietnamese sources') is left unvoiced; voice held such a shard back until
     2026-12-02, which would have left most of yodas_en unvoiced.
 - Cleared 2026-12-01 (148 GB used of 350): the score env, the student and GRPO files, the ingest, synth and MT
   sweep worktrees, the ASR server's logs, the synth sample clips and the models the stages left use none of (DF
-  Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest, mt and vieneu envs, their
-  models, the eval sets and `yodas/segments` (54 GB, read by translation and voicing before the Hub).
+  Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest and vieneu envs, their models,
+  the eval sets, the text parts and `yodas/segments` (54 GB, read by voicing before the Hub).
 - The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
 
 ## Synthetic voices
