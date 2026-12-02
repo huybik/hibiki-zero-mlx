@@ -32,7 +32,8 @@ TTS prompt with the quality gate flipped and writes `<root>/<source>/text_vi/<sh
   the KV+Mamba cache **+61%** (`217 → 350` blocks, `5.53 → 8.91 GiB`, 107,520 KV tokens) and dropping engine
   init from 118 s to **37 s**. ≥64 GiB cards run FP8 at `0.90`, `512` seqs, `16384` batched tokens, `auto` caches.
 - Default prompt packing (`w8_terse`): packs up to `--window 8` consecutive same-doc rows (≤ `--max-window-chars
-  2400`, `--window-context-rows 0`, terse `n|translation` prompt) into one request, and merges packed windows
+  2400`, `--window-context-rows 0`, terse prompt showing the reply format as `1|English`, `2|English`, …) into one
+  request, and merges packed windows
   plus any leftover singletons into **one** longest-first pre-tokenized `TokensPrompt` greedy pass so mixed
   datasets never drain the GPU twice. `--pack-independent` defaults on for `vivoice` (all docs are singletons)
   and off elsewhere. A window is accepted only when every line parses `1..n` and passes `bad()`; rejected
@@ -101,6 +102,16 @@ by family, not `e4m3` in the name: NVFP4's block scales are `ue4m3` too (a first
   NVFP4 checkpoint (a new index over the checkpoint's shards and the `mtp.*` file; deleted): 1 token 63.1 r/s vi→en (87% accepted; KV cache halved to
   61k tokens, 256 seqs at most), faster only on FLEURS's short batch (62.6 against 44.5); 2+ tokens refuse our
   `logit_bias`/`min_p`. Not taken.
+- **Taken: the window prompts show the reply format numbered** (`1|Vietnamese`, `2|Vietnamese`, …), not as
+  `n|Vietnamese`, which the model copied into whole windows ("1|n|Có một quý ông…", also `N|`, `h|`):
+  `parse_window` kept it as the line's text (1.84% of the 40k run's yodas_en, 0.06–0.39% of the Vietnamese
+  sources', [data-40k](data-40k.md#state)). 2026-12-02, each arm without a rule against it (`gen40k/mtbench/
+  prompt_arms.sh`, plus yodas_en 0101's first 20,000 rows): today's prompt 433 echoes in 27k rows (2.2%, 1.85%
+  en→vi; 8 of 4,000 vi→en), numbered 0, "numbered as in the input" 0 but 98.2% of vi window rows accepted. Numbered:
+  window rows accepted 99.6% vi, 99.1% en (99.2, 99.0); 79.7 / 70.0 r/s (80.6 / 70.2); FLEURS chrF 64.98 / 60.41
+  (64.64 / 60.73, within reruns' 60.2–60.8). Zero in 27k bounds the rate under ~0.011% (95%); with no rule
+  against it an echo passes into the text, as it did before PR #249's rule, which this removes (user, 2026-12-02:
+  "if prompt work remove the hard check").
 - Translation output length: en/vi characters p1 0.71, p50 1.06 on 40+-char rows, 0.05% under 0.5 (dates and
   fillers said shorter); vi/en p1 0.75. No truncation to catch.
 
@@ -133,10 +144,6 @@ NVFP4 build) and earlier runs:
     tokens such as 太宗 and 江湖 and in byte pieces, which decode to U+FFFD; the newest 1,000, under vLLM's
     1,024 a request. Its `bad_words` would block single-letter tokens only, and raises past 128);
   - holding brackets its Vietnamese lacks ("[Name]", "[a specific time]");
-  - holding a pipe its source lacks: the window format's marker echoed into a line ("1|n|Here, ..."; also `N|`,
-    `h|`, a second number), which `parse_window` kept as the line's text, whole windows at a time. Before this rule
-    (2026-12-01) the 40k run wrote so 1.77% of yodas_en's first 1.1M rows and 0.06–0.39% of the Vietnamese
-    sources' (vietspeech's independent windows most), translated again before voicing ([data-40k](data-40k.md#state));
   - left in Vietnamese: two of 25 frequent Vietnamese words, each with a diacritic. Words that are also name
     syllables stay out: ASCII ones (trong, khi: "Nguyen Phu Trong" is right), and như, lại, từ, which a name
     left with its diacritics holds ("Như Xuân"). Some rows come back as their own Vietnamese, capitalized,
