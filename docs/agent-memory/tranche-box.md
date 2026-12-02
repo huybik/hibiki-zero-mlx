@@ -6,11 +6,19 @@ Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#op
 
 ## State
 
-**Box 62513802** (2026-11-25, rented by the user's 5090 watcher at 11:47 UTC): an RTX 5090, Russia,
-$0.511/h, `ssh -p 17399 root@109.195.243.87`; 32 GB at 575 W, driver 595.91.07, an i5-14600K with
-a 19.2-CPU quota, 123 GiB of RAM, 350 GB of disk. It ran the heads student's 6-bit palettization
+**No box** since 2026-12-02 20:10 UTC+7: the next job, the 40k run's voicing ([data-40k](data-40k.md#state)),
+starts on a new one from [Bring-up](#bring-up); everything it reads is on the Hub.
+- Price offers with their disk: `vastai search offers '<query>' --storage 350` (without `--storage`,
+  `dph_total` counts a few GB). A 350 GB disk adds $0.04–0.26/h by host, and traffic, the Hub's included,
+  bills $2.7–12.3 a TB by host: the 40k voicing moves ~0.9 TB (2026-12-02 offers).
+
+**Box 62513802** (2026-11-25 to 12-02, rented by the user's 5090 watcher): an RTX 5090, Russia,
+$0.511/h with its 350 GB disk ($0.413 the GPU), 32 GB at 575 W, driver 595.91.07, an i5-14600K with
+a 19.2-CPU quota, 123 GiB of RAM. It ran the heads student's 6-bit palettization
 finish ([student-heads](student-heads.md#6-bit-finish)), then the level-stage test
-([runs](exposure-bias-runs.md#the-level-stage-test)) and PR #187's check.
+([runs](exposure-bias-runs.md#the-level-stage-test)), PR #187's check and the 40k run's ingest,
+cleaning and translation. Stopped after translation; its GPU was then another renter's (a start would
+have waited hours to weeks), so it was destroyed at the user's word, 2026-12-02 20:10 UTC+7.
 - The Hub gives ~45–58 MB/s down but takes uploads at only ~1–2 MB/s: a final pair (15.4 GB)
   takes 2–4 h, so wait for the run's sync before destroying the box.
 - To the Mac over ssh: ~1.8 MB/s a stream, ~7.4 MB/s over 8 (`split`, parallel `scp`; 12 dropped
