@@ -209,10 +209,11 @@ class Pushes:
     """A stage's pushes (`push_part` of each of its parts, in their order), in order in one thread
     beside its work: in the cache build's loop each held the GPU idle ~13 min at the box's ~5 MB/s
     to the Hub (2026-11-10). A push that failed its retries is raised by the next `push` or `check`,
-    and by `wait`, which returns once the last push is in."""
+    and by `wait`, which returns once the last push is in. With `drop`, a parquet part's files each push
+    takes are deleted here once it is in (voice.py: its output would not fit the box's disk)."""
 
-    def __init__(self, root: Path, *parts: str) -> None:
-        self.root, self.parts = root, parts
+    def __init__(self, root: Path, *parts: str, drop: bool = False) -> None:
+        self.root, self.parts, self.drop = root, parts, drop
         self._thread = ThreadPoolExecutor(1, thread_name_prefix=f"push-{'-'.join(parts)}")
         self._pending: list[Future] = []
 
@@ -222,7 +223,11 @@ class Pushes:
 
     def _push(self, source: str) -> None:
         for part in self.parts:
+            # Listed before the push, so each is in it; one written meanwhile waits for the next
+            taken = sorted((self.root / source / part).glob("*.parquet")) if self.drop else []
             push_part(self.root, source, part)
+            for path in taken:
+                path.unlink()
 
     def check(self) -> None:
         for future in [f for f in self._pending if f.done()]:

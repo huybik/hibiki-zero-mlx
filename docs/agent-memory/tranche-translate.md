@@ -163,9 +163,9 @@ NVFP4 build) and earlier runs:
   would keep both expansions but let short rows' leaks through; at ~1 row in 50,000 it stays.
 - The 35B keeps the diacritics of 0.73% of its rows' names ("Đỗ Hoàng Việt"; Muse 0.05%) despite the prompt;
   only a row already retried under bans is rejected for them.
-- A row failing every try keeps `text_en` null, is logged with its last reply, and holds its shard back from
-  voice (so GigaSpeech 2 archive 185, whose giga/185-325-10 came back "[crowned]" in brackets every try). A
-  rerun tries only the null rows, sampled from the first try; a row already written is never translated again,
+- A row failing every try keeps `text_en` null, is logged with its last reply, and is not voiced (GigaSpeech 2's
+  giga/185-325-10 came back "[crowned]" in brackets every try; in the 40k run, lists of names said the same in
+  both languages, ~1 row in 10,000). A rerun tries only the null rows, sampled from the first try; a row already written is never translated again,
   as it may be voiced.
 - A run stops when more than half the rows of a try over more than 5,000 fail it, or once more than 1% of the
   rows it has tried fail every try (checked after each group, past 5,000); a lock keeps a second run off the

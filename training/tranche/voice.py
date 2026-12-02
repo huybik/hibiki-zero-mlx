@@ -29,10 +29,13 @@ ASR server up (`restart.sh asr`):
       Vietnamese as the dataset holds it heard first, the broken ones (and any without audio) voiced again; writes
       <root>/en_speech/vi_check/<shard> (id, vi_audio as Ogg Opus from 48 kHz where a new try is kept and null where
       the dataset's stays, then of the row's kept audio vi_duration_s, vi_asr, vi_cer, vi_tries (0: the dataset's,
-      heard only) and vi_broken). A row without text_vi is neither heard nor voiced: all null but vi_tries 0. Each
-      shard's download is deleted once read.
-  Each source's folder is pushed every 30 min and at its end. A rerun skips the shards already written or pushed,
-  and first pushes any written but not yet pushed.
+      heard only) and vi_broken). A row without text_vi is neither heard nor voiced: all null but vi_tries 0.
+  A shard is voiced once its translation part is written, here or on the Hub: start a run once translation is done,
+  since a row it has not translated yet (or failed every try) is not voiced. A shard the box has no copy of
+  downloads beside <root> and is deleted once read, and each source's written shards are pushed every 30 min and at
+  its end, then deleted here (later stages read them from the Hub): the 40k run's ~400 GB of segments and ~23k h of
+  voiced audio (~17 GB per 1,000 h) would not fit the box's 350 GB. A rerun skips the shards already written or
+  pushed, and first pushes any written but not yet pushed.
 """
 from __future__ import annotations
 
@@ -196,10 +199,26 @@ def voiced_lang(source: str) -> str:
     return "en" if SOURCES[source].lang == "vi" else "vi"
 
 
+def read_once(root: Path, path: str, columns: list[str]):
+    """These columns of a file of the tranche repo, downloaded beside <root> (as ingest's corpus shards), not into the
+    HF cache, and deleted once read: the shards voiced are too many for the box's disk (en_speech's 1,832 train shards
+    ~447 GB, the 40k run's segments ~400 GB)."""
+    import pyarrow.parquet as pq
+    from huggingface_hub import hf_hub_download
+
+    from training.tranche.repo import REPO
+
+    local = Path(hf_hub_download(REPO, path, repo_type="dataset", local_dir=root / path.split("/")[0] / ".download"))
+    try:
+        return pq.read_table(local, columns=columns)
+    finally:
+        local.unlink()
+
+
 def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     """A tranche segments shard, voiced in the other language: all its rows but those the cache build drops on the
     real clip's side (`filters.GATES` on its asr part), those missing their translation and those with nothing
-    speakable in it."""
+    speakable in it. Read from the box's own copy (ingest's, kept: yodas 0023-0079), else from the Hub once."""
     import pyarrow.parquet as pq
 
     from training.tranche.filters import GATES
@@ -208,7 +227,9 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     src, lang = SOURCES[source], voiced_lang(source)
     heard, text_col = f"asr_{src.lang}", f"text_{lang}"
     get = lambda part: pq.read_table(part_file(root, source, part, name))  # noqa: E731
-    seg = get("segments").select(["id", "text", "audio"])
+    own, columns = root / source / "segments" / name, ["id", "text", "audio"]
+    seg = (pq.read_table(own, columns=columns) if own.exists()
+           else read_once(root, f"{source}/segments/{name}", columns))
     line = dict(zip(*get(text_col).select(["id", text_col]).to_pydict().values()))
     ids, texts = seg.column("id").to_pylist(), seg.column("text").to_pylist()
     drop = dropped(root, source, name)  # rows the cleaning drops: never translated
@@ -230,20 +251,10 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
 
 def load_en_speech(name: str, root: Path, pool, checks) -> Shard:
     """An en_speech train shard, voiced in Vietnamese: every row's Vietnamese as the dataset holds it heard first (in
-    the checking processes), then the rows it is broken on, or missing for, voiced again. Downloaded beside <root>
-    (as ingest's corpus shards), not into the HF cache, and deleted once read: the 1,832 shards are ~447 GB."""
+    the checking processes), then the rows it is broken on, or missing for, voiced again (`read_once`)."""
     import pyarrow as pa
-    import pyarrow.parquet as pq
-    from huggingface_hub import hf_hub_download
 
-    from training.tranche.repo import REPO
-
-    path = Path(hf_hub_download(REPO, f"{EN_SPEECH}/train/{name}", repo_type="dataset",
-                                local_dir=root / EN_SPEECH / ".download"))
-    try:
-        t = pq.read_table(path, columns=["id", "text_vi", "vi_audio", "en_audio"])
-    finally:
-        path.unlink()
+    t = read_once(root, f"{EN_SPEECH}/train/{name}", ["id", "text_vi", "vi_audio", "en_audio"])
     ids, texts = t.column("id").to_pylist(), [s or "" for s in t.column("text_vi").to_pylist()]
     held = [a and a["bytes"] for a in t.column("vi_audio").to_pylist()]
     heard = [k for k in range(len(ids)) if texts[k] and held[k]]
@@ -301,8 +312,6 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
     """(source, name) of every shard on the Hub to voice that neither the Hub nor <root> has the voicing of: for the
     tranche's sources, their segments shards but those held out for evaluation, once translated and heard (a later
     run takes the others); for en_speech, its train shards."""
-    import pyarrow.parquet as pq
-
     from training.tranche import repo
 
     todo = []
@@ -314,16 +323,13 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
             todo += [(source, n) for n in sorted(f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/train/"))
                      if n not in done]
             continue
-        # A shard waits for its translation, pushed or still only here (translate runs beside voice),
-        # and while a row of it has none (translate's next pass fills it).
+        # A shard waits for its translation part, pushed or still only here (translate writes a shard once each of
+        # its rows is translated or has failed every try). Its null rows are not voiced (`load_segments`): they are
+        # final, lists of names said the same in both languages (in 197 of the 40k run's shards by 2026-12-02 noon,
+        # 184 of yodas_en's first 265: holding them back would leave most of yodas_en unvoiced).
         text_col, heard_part = f"text_{voiced_lang(source)}", f"asr_{repo.SOURCES[source].lang}"
         translated = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{text_col}/")}
-        for p in (args.root / source / text_col).glob("*.parquet"):
-            t, drop = pq.read_table(p, columns=["id", text_col]), dropped(args.root, source, p.name)
-            if any(v is None and i not in drop for i, v in zip(*t.to_pydict().values(), strict=True)):
-                translated.discard(p.name)
-            else:
-                translated.add(p.name)
+        translated |= {p.name for p in (args.root / source / text_col).glob("*.parquet")}
         # and for its ASR (asr_vi or asr_en: YODAS's from ingest), whose gates skip rows.
         heard = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{heard_part}/")}
         heard |= {p.name for p in (args.root / source / heard_part).glob("*.parquet")}
@@ -357,14 +363,18 @@ def run(args: argparse.Namespace) -> None:
 
     repo.an_token()
     files = HfApi().list_repo_files(repo.REPO, repo_type="dataset")
+    todo = shards_to_voice(args, files)  # before the pushes below delete what they push
+    # Uploads run beside the voicing; each pushed shard is deleted here
+    pushes = {s: repo.Pushes(args.root, out_part(s), drop=True) for s in args.sources}
     for source in args.sources:
         part = out_part(source)
         hub = {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{part}/")}
         if {p.name for p in (args.root / source / part).glob("*.parquet")} - hub:  # written by an earlier run
-            repo.push_part(args.root, source, part)                                # that stopped before pushing them
-    todo = shards_to_voice(args, files)
+            pushes[source].push(source)                                            # that stopped before pushing them
     log(f"{len(todo)} shards to voice: " + ", ".join(f"{s} {sum(t[0] == s for t in todo)}" for s in args.sources))
     if not todo:
+        for p in pushes.values():
+            p.wait()
         return
 
     # Loading and checking run in processes: as threads, their Python (PyAV's frame loop, the trim,
@@ -406,7 +416,6 @@ def run(args: argparse.Namespace) -> None:
     remaining: dict[str, int] = {}  # shard -> rows without a checked try
     loading_done = False
     left = {s: sum(t[0] == s for t in todo) for s in args.sources}  # shards not yet written
-    pushes = {s: repo.Pushes(args.root, out_part(s)) for s in args.sources}  # uploads run beside the voicing
     pushed = {s: time.monotonic() for s in args.sources}
     began, voiced_s, attempts = time.monotonic(), 0.0, 0
 
