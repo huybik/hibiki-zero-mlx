@@ -77,20 +77,20 @@ PROMPT = (
 )
 WINDOW_PROMPT = (
     "Translate these numbered Vietnamese speech segments into English. Each line may start or stop "
-    "mid-sentence: translate exactly what each line says, without completing, adding, dropping, "
-    "merging, splitting, reordering or moving words between lines. Output exactly one line "
-    "`n|English` for each input line, in the same order, and nothing else. Use normal "
-    "capitalization and punctuation, Vietnamese names without diacritics, no brackets or notes."
+    "mid-sentence: translate exactly what each line says, without completing, adding, dropping, merging, "
+    "splitting, reordering or moving words between lines. Output exactly one line `1|English`, `2|English`, "
+    "… for each input line, in the same order, and nothing else. Use normal capitalization and punctuation, "
+    "Vietnamese names without diacritics, no brackets or notes."
 )
 WINDOW_PROMPT_TERSE = (
-    "Translate each numbered Vietnamese speech segment to English (`n|English`, same order, nothing else). "
-    "Translate fragments verbatim; never merge, split, add, drop, or move words across lines. "
+    "Translate each numbered Vietnamese speech segment to English (`1|English`, `2|English`, …, same order, "
+    "nothing else). Translate fragments verbatim; never merge, split, add, drop, or move words across lines. "
     "Normal casing/punctuation, ASCII Vietnamese names, no brackets or notes."
 )
 WINDOW_PROMPT_INDEP = (
-    "Translate each independent numbered Vietnamese speech segment to English (`n|English`, same order, "
-    "nothing else). Each line is unrelated; translate fragments verbatim without merging, splitting, "
-    "adding, or dropping. Normal casing/punctuation, ASCII Vietnamese names, no brackets or notes."
+    "Translate each independent numbered Vietnamese speech segment to English (`1|English`, `2|English`, …, "
+    "same order, nothing else). Each line is unrelated; translate fragments verbatim without merging, "
+    "splitting, adding, or dropping. Normal casing/punctuation, ASCII Vietnamese names, no brackets or notes."
 )
 
 EN_VI_PROMPT = (
@@ -103,22 +103,23 @@ EN_VI_PROMPT = (
 )
 EN_VI_WINDOW_PROMPT = (
     "Translate these numbered English read-speech lines into natural, fluent Vietnamese for a Vietnamese "
-    "text-to-speech voice to read aloud. Output exactly one line `n|Vietnamese` for each input line, "
-    "with the same numbers in the same order, and nothing else. Never merge, split, drop, reorder or move "
-    "words between lines. Use neighbouring lines as context for names, gender and Vietnamese pronouns "
-    "(anh/em, ông/bà, tôi/ta...). Keep proper names as they are, write numbers and symbols as Vietnamese "
-    "words, use the Latin alphabet only (never Chinese characters or any other script), and write no "
-    "notes, brackets or alternatives."
+    "text-to-speech voice to read aloud. Output exactly one line `1|Vietnamese`, `2|Vietnamese`, … for each "
+    "input line, with the same numbers in the same order, and nothing else. Never merge, split, drop, "
+    "reorder or move words between lines. Use neighbouring lines as context for names, gender and Vietnamese "
+    "pronouns (anh/em, ông/bà, tôi/ta...). Keep proper names as they are, write numbers and symbols as "
+    "Vietnamese words, use the Latin alphabet only (never Chinese characters or any other script), and write "
+    "no notes, brackets or alternatives."
 )
 EN_VI_WINDOW_PROMPT_TERSE = (
-    "Translate each numbered English speech line to natural spoken Vietnamese (`n|Vietnamese`, same order, "
-    "nothing else). Never merge, split, drop, or move words across lines; use neighbours for pronouns. "
-    "Keep names, spell out numbers/symbols in Vietnamese, Latin letters only, no brackets or notes."
+    "Translate each numbered English speech line to natural spoken Vietnamese (`1|Vietnamese`, "
+    "`2|Vietnamese`, …, same order, nothing else). Never merge, split, drop, or move words across lines; use "
+    "neighbours for pronouns. Keep names, spell out numbers/symbols in Vietnamese, Latin letters only, no "
+    "brackets or notes."
 )
 EN_VI_WINDOW_PROMPT_INDEP = (
-    "Translate each independent numbered English speech line to natural spoken Vietnamese (`n|Vietnamese`, "
-    "same order, nothing else). Lines are unrelated; never merge, split, or drop. Keep names, spell out "
-    "numbers/symbols in Vietnamese, Latin letters only, no brackets or notes."
+    "Translate each independent numbered English speech line to natural spoken Vietnamese (`1|Vietnamese`, "
+    "`2|Vietnamese`, …, same order, nothing else). Lines are unrelated; never merge, split, or drop. Keep "
+    "names, spell out numbers/symbols in Vietnamese, Latin letters only, no brackets or notes."
 )
 
 SCHEMA = pa.schema([("id", pa.string()), ("text_en", pa.string())])
@@ -178,15 +179,11 @@ def left_in_english(en: str, vi: str) -> bool:
 
 
 def bad(src: str, tgt: str | None, context: bool, strict: bool, direction: str = "vi-en") -> bool:
-    """A reply cut at max_tokens, empty, holding letters of a script its source lacks, brackets or a
-    pipe, left in the source language, or far longer than its row."""
+    """A reply cut at max_tokens, empty, holding letters of a script its source lacks or brackets,
+    left in the source language, or far longer than its row."""
     if tgt is None or not tgt.strip() or broken(src, tgt):
         return True
     if "[" in tgt and "[" not in src:  # "[Name]", "[a specific time]": the TTS would read them
-        return True
-    # The window format's marker echoed into a line ("1|n|Here, ...", "2|N|..."): 1.8% of the first 1.1M yodas_en
-    # rows and 0.06-0.39% of the Vietnamese sources' kept it in their text before this (2026-12-01)
-    if "|" in tgt and "|" not in src:
         return True
     if direction == "en-vi":
         if len(tgt) > (2.8 * len(src) + 30 if context else 4.0 * len(src) + 50):

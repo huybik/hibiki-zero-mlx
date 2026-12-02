@@ -144,8 +144,9 @@ What each stage changed for the plan (its section in brackets):
     `/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/`): 1.84% of yodas_en's rows, 5,101 of the
     Vietnamese sources'. yodas_en resumed at shard 0192 under PR #249's rejection rule (12-02 05:55 UTC+7: 1 in
     1.35M), and `null_pipes.py` nulled the 70,597 rows written before, translated again single and context-free:
-    2 rows hold a pipe now, their source's own. A prompt showing the format numbered (`1|Vietnamese`, …) echoed
-    none in 27k bench rows against 433 (PR #254, open: with the rule removed, at the user's word). Otherwise the translations read well (en/vi length p1
+    2 rows hold a pipe now, their source's own. The prompts now show the format numbered (`1|Vietnamese`, …:
+    none echoed in 27k bench rows against 433) and the rule is gone (PR #254,
+    [tranche-translate](tranche-translate.md#replies)). Otherwise the translations read well (en/vi length p1
     0.65–0.71, p99 1.7–1.9; vi/en 0.75, 1.54).
   - A stopped translate.py leaves its `VLLM::EngineCore` running, holding the GPU at 100% (PPID 1): kill it by the
     PID `nvidia-smi` lists before a retry starts. `pgrep -f "a\|b"` matches neither: one pattern a call.
