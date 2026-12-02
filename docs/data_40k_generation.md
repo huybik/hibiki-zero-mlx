@@ -103,8 +103,8 @@ Each check ran on one or two tars without pushing:
   `n|` placeholder into its translation ("n|Có một quý ông…"), which the voice would have read aloud. Found
   mid-run; the run switched to a fix that rejects them, and the 70.6k clips written before were translated
   again. The prompt now shows the format with real numbers, which removed it entirely in a test (PR #254).
-- **Box stopped at 17:50 on 2026-12-02**, its disk kept for voicing (storage only, ~$2.30 a day). Translation's
-  model and environment were deleted first (30 GB).
+- **Box stopped at 17:50 on 2026-12-02**, then **destroyed at 20:10**: another renter had taken its GPU, so it
+  could not start again. Voicing will run on a new box; everything it needs is on the Hub.
 
 ### Speed
 

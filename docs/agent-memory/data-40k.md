@@ -152,27 +152,22 @@ What each stage changed for the plan (its section in brackets):
     PID `nvidia-smi` lists before a retry starts. `pgrep -f "a\|b"` matches neither: one pattern a call.
   - `$HF_HOME/hub/blobs` (4.4 GB, `.huggingface-shared-blobs`) is huggingface_hub's shared blob store, holding the
     tranche dataset's cached parts: not a leftover; keep it.
-- **Box stopped 2026-12-02 17:50 UTC+7** (user: "can stop and clean up disk after translation done, i will start
-  voicing later in another session"): storage alone, $0.097/h for its 350 GB. Cleared first (119 GB used): the
-  mt env, Qwen3.8-27B NVFP4-QAD and the translation worktrees. A stopped Vast instance restarts only if its host's
-  GPU is free then; its disk stays either way.
+- **Box stopped 2026-12-02 17:50 UTC+7** after translation, then **destroyed at 20:10** (user): another renter held
+  its GPU. Voicing runs on a new box ([tranche-box](tranche-box.md#state)), its envs and models built by
+  `box/envs.sh vieneu asr`; nothing it reads was only on the old disk.
 - Voicing: `restart.sh voice` ([tranche-tts](tranche-tts.md#running)) from a checkout of main: yodas, yodas_more, yodas2 and vietspeech into English, then yodas_en into Vietnamese.
   - Each row is cloned from its clearest 8 s (PR #250, merged 2026-12-02;
     [tranche-tts](tranche-tts.md#the-reference): +0.25 dB output HNR on the long rows it moves, no change in voice
     match or broken rows).
   - ~23.4k h of kept sources: ~39 h of the 5090 at the 602× measured on YODAS's English (yodas_en's Vietnamese not
     yet timed).
-  - Disk: it reads ~400 GB of segments from the Hub (yodas_en 255, yodas2 75, yodas_more 51, vietspeech 19; yodas
-    0023–0079 from the box's copy) and writes ~17 GB per 1,000 h voiced (the pilot's en_audio, 38 kbps; both
-    languages' Opus at one bitrate), ~400 GB, against 232 GB free: each downloaded shard is deleted once read and
-    each written one once pushed, which needs ~3 MB/s to the Hub (the ingest pushed ~6).
+  - Disk: it reads ~455 GB of segments from the Hub (yodas_en 255, yodas2 75, yodas 0023–0079 ~54, yodas_more 51,
+    vietspeech 19) and writes ~17 GB per 1,000 h voiced (the pilot's en_audio, 38 kbps; both languages' Opus at
+    one bitrate), ~400 GB: each downloaded shard is deleted once read and each written one once pushed, which
+    needs ~3 MB/s to the Hub (box 62513802's ingest pushed ~6).
   - A row whose translation failed every try (lists of names said the same in both languages: in 184 of yodas_en's
     first 265 shards and 13 of the Vietnamese sources') is left unvoiced; voice held such a shard back until
     2026-12-02, which would have left most of yodas_en unvoiced.
-- Cleared 2026-12-01 (148 GB used of 350): the score env, the student and GRPO files, the ingest, synth and MT
-  sweep worktrees, the ASR server's logs, the synth sample clips and the models the stages left use none of (DF
-  Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest and vieneu envs, their models,
-  the eval sets, the text parts and `yodas/segments` (54 GB, read by voicing before the Hub).
 - The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
 
 ## Synthetic voices
