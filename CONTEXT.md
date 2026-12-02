@@ -106,7 +106,7 @@ inference/ (Apple Silicon)
 | SFT trainer: streams, defaults, objective, schedules | [sft-training](docs/agent-memory/sft-training.md) | `training/finetune/` |
 | Launcher, checkpoints, resume, HF recovery sync | [sft-recovery](docs/agent-memory/sft-recovery.md) | `h100.sh`, `finetune/{checkpoints,hf_sync,run_files}.py` |
 | Evaluation, checkpoint choice, eval sets, the level stage | [sft-evaluation](docs/agent-memory/sft-evaluation.md) | `finetune/{eval,validate,eval_rows,generation,metrics,eval_sets}.py` |
-| Voice scores of decoded translations | [voice-scores](docs/agent-memory/voice-scores.md) | `finetune/voice_scores.py`, `audio/kaldi.py` |
+| Voice scores of decoded translations | [voice-scores](docs/agent-memory/voice-scores.md) | `finetune/voice_scores.py`, `audio/{kaldi,hnr}.py` |
 | GRPO: rollouts, rewards, update, launcher | [grpo](docs/agent-memory/grpo.md) | `finetune/grpo*.py`, `rewards.py` |
 | On-policy distillation in GRPO | [on-policy-distillation](docs/agent-memory/on-policy-distillation.md) | `finetune/grpo_objective.py` |
 | Exposure bias, scheduled sampling, anchored GRPO | [exposure-bias](docs/agent-memory/exposure-bias.md), [exposure-bias-runs](docs/agent-memory/exposure-bias-runs.md) | `grpo.py --teacher-weight` |

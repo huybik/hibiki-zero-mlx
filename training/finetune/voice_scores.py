@@ -24,7 +24,6 @@ import math
 from pathlib import Path
 
 import numpy as np
-import scipy.fft
 import soxr
 import sphn
 import torch
@@ -32,7 +31,7 @@ from huggingface_hub import hf_hub_download
 from torch import nn
 from torch.nn import functional as F
 
-from training.audio import kaldi
+from training.audio import hnr, kaldi
 
 SPEAKER_MODEL = ("Wespeaker/wespeaker-voxceleb-resnet34-LM", "f0c48c298fd835726c27956a5d617bad7115627e")
 RATE = 16_000
@@ -53,17 +52,6 @@ def bucket_samples(lengths: np.ndarray) -> np.ndarray:
     at = np.searchsorted(edges, lengths)
     past = edges[-1] + -(-(lengths - edges[-1]) // step) * step
     return np.where(at < len(edges), edges[np.minimum(at, len(edges) - 1)], past)
-
-# HNR constants: 40 ms Hann windows (n=640) at 16 kHz, 10 ms hop (160), autocorrelation lags
-# 40..266 (400..60 Hz). 640 + 266 = 906 <= 1024, so a power-of-two 1024-point FFT gives the exact
-# linear autocorrelation for all needed lags (~25% faster than 1280, max diff 8e-6 dB).
-_HNR_N = 640
-_HNR_HOP = 160
-_HNR_FFT = 1024
-_HNR_LO, _HNR_HI = RATE // 400, RATE // 60
-_HNR_WIN = np.hanning(_HNR_N).astype(np.float32)
-_HNR_WAC = (np.fft.irfft(np.abs(np.fft.rfft(_HNR_WIN, _HNR_FFT)) ** 2, _HNR_FFT)[:_HNR_HI + 1]
-            / float(np.sum(_HNR_WIN ** 2))).astype(np.float32)
 
 
 class _Block(nn.Module):
@@ -362,32 +350,10 @@ def _source_embedding(path: str, output_rate: int, device: str) -> torch.Tensor 
     return _embedding(cut, device) if len(cut) >= MIN_SPEECH_S * RATE else None
 
 
-def hnr_db(x: np.ndarray) -> float:
-    """Harmonics-to-noise ratio of 16 kHz audio (a second or more): 40 ms Hann windows every
-    10 ms within 26 dB of the loudest, each with its normalized autocorrelation's peak r between
-    the lags of 400 and 60 Hz (clipped to 0 .. 0.999), as 10 log10(m / (1 - m)) of their mean m.
-    Exact power-of-two 1024-point FFT in float32 (within 8e-6 dB of the 1280-point version)."""
-    x32 = np.asarray(x, np.float32)
-    if len(x32) < _HNR_N:
-        return float("nan")
-    frames = np.lib.stride_tricks.sliding_window_view(x32, _HNR_N)[::_HNR_HOP]
-    energy = np.einsum("ij,ij->i", frames, frames)
-    peak = float(energy.max())
-    if not peak > 0:
-        return float("nan")
-    frames = frames[energy >= peak * 0.0025]
-    frames = (frames - frames.mean(1, keepdims=True)) * _HNR_WIN
-    ac = scipy.fft.irfft(np.abs(scipy.fft.rfft(frames, _HNR_FFT)) ** 2, _HNR_FFT)[:, : _HNR_HI + 1]
-    ac /= np.maximum(ac[:, :1], 1e-12)
-    ac /= _HNR_WAC
-    m = float(np.clip(ac[:, _HNR_LO:_HNR_HI].max(axis=1), 0, 0.999).mean())
-    return 10 * math.log10(max(m, 1e-6) / (1 - m))
-
-
 @functools.cache
 def _hnr_gpu_tables(device_str: str) -> tuple[torch.Tensor, torch.Tensor]:
-    win = torch.hann_window(_HNR_N, periodic=False, device=device_str)
-    wac = torch.fft.irfft(torch.fft.rfft(win, _HNR_FFT).abs().square(), _HNR_FFT)[: _HNR_HI + 1]
+    win = torch.hann_window(hnr.N, periodic=False, device=device_str)
+    wac = torch.fft.irfft(torch.fft.rfft(win, hnr.FFT).abs().square(), hnr.FFT)[: hnr.HI + 1]
     return win, wac / win.square().sum()
 
 
@@ -409,9 +375,9 @@ def hnr_db_batch(clips: list[np.ndarray], device: str, max_frames: int = 131_072
         cat = torch.from_numpy(np.concatenate(pending_frames, axis=0)).to(device, dtype=torch.float32)
         with torch.no_grad():
             cat = (cat - cat.mean(dim=1, keepdim=True)) * win
-            ac = torch.fft.irfft(torch.fft.rfft(cat, _HNR_FFT).abs().square(), _HNR_FFT)[:, : _HNR_HI + 1]
+            ac = torch.fft.irfft(torch.fft.rfft(cat, hnr.FFT).abs().square(), hnr.FFT)[:, : hnr.HI + 1]
             ac = ac / ac[:, :1].clamp(min=1e-12) / wac
-            peaks = ac[:, _HNR_LO:_HNR_HI].amax(dim=1).clamp(0.0, 0.999).cpu().numpy()
+            peaks = ac[:, hnr.LO:hnr.HI].amax(dim=1).clamp(0.0, 0.999).cpu().numpy()
         off = 0
         for idx, cnt in pending_meta:
             m = float(peaks[off : off + cnt].mean())
@@ -422,15 +388,13 @@ def hnr_db_batch(clips: list[np.ndarray], device: str, max_frames: int = 131_072
         total = 0
 
     for idx, clip in enumerate(clips):
-        if len(clip) < _HNR_N:
+        if len(clip) < hnr.N:
             continue
-        x32 = clip.astype(np.float32) if clip.dtype == np.int16 else np.asarray(clip, np.float32)
-        frames = np.lib.stride_tricks.sliding_window_view(x32, _HNR_N)[::_HNR_HOP]
-        energy = np.einsum("ij,ij->i", frames, frames)
+        frames, energy = hnr.frames(clip)
         peak = float(energy.max())
         if not peak > 0:
             continue
-        sel = np.ascontiguousarray(frames[energy >= peak * 0.0025])
+        sel = np.ascontiguousarray(frames[energy >= peak * hnr.LOUD])
         if total and total + len(sel) > max_frames:
             flush()
         pending_frames.append(sel)
@@ -452,5 +416,5 @@ def score(source: str | Path, output: np.ndarray, sample_rate: int, device: str 
     return {
         "speaker_sim": "" if source_embedding is None
         else round(float(source_embedding @ _embedding(cut, str(device))), 4),
-        "hnr_db": round(hnr_db(out), 2),
+        "hnr_db": round(hnr.hnr_db(out), 2),
     }

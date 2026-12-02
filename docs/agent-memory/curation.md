@@ -83,7 +83,7 @@ as the cache build decodes it (`audio/decode.py`):
     recording (2026-11-29): `speaker_sim` |diff| median 0.0075, p99 0.047 on 4,000 GigaSpeech 2
     rows, 1 voice-gate flip (of 10 under 0.25); viVoice median 0.0063, none. 1.34-1.42x on those
     corpora.
-- HNR (`voice_scores.hnr_db` / `hnr_db_batch`): exact power-of-two 1024-point FFT (`640 + 266 = 906
+- HNR (`audio/hnr.py`'s `hnr_db`, `voice_scores.hnr_db_batch`): exact power-of-two 1024-point FFT (`640 + 266 = 906
   <= 1024`, max diff 8e-6 dB vs 1280). Offloaded to GPU (`hnr_db_batch`) on CUDA so CPU workers on
   box 62513802 only decode/resample/speech-cut; run in CPU workers on MPS so Mac GPU stays
   dedicated to ResNet34. Skipped for `giga` and `pho` real recordings (`NEVER_TARGET`).

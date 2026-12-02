@@ -7,7 +7,7 @@ tranche's English targets, or the EN-VI dataset's Vietnamese); speeding up VieNe
 another TTS against it.
 Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tranche.md) · [Choice](#choice) ·
 [Which TTS voiced what](#which-tts-voiced-what) · [The check](#the-check) · [English](#english) ·
-[Vietnamese](#vietnamese) · [Running](#running) · [In production](#in-production) ·
+[Vietnamese](#vietnamese) · [The reference](#the-reference) · [Running](#running) · [In production](#in-production) ·
 [Optimizing VieNeu](#optimizing-vieneu)
 
 ## Choice
@@ -165,6 +165,28 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   and rejects those still broken or never heard (every train shard needs its part), and records the part in each
   shard's `source`; `cache.noisy` then fetches the same clips for a Vietnamese source
   ([sft-data-caches](sft-data-caches.md#builds), [noisy-source](noisy-source.md)).
+
+## The reference
+
+- A row's reference is its clip trimmed of silence at 30 dB, then its clearest 8 s: the 8 s with the highest HNR
+  (`audio/hnr.py`'s `clearest`, starts 0.5 s apart; `engine.reference`), a clip of 8 s or less whole. The SDK takes
+  the first 8 s, as every voicing before 2026-12-01 did (the Mac's MLX path still does: [vi-tts](vi-tts.md)).
+- Measured 2026-12-01 on the Mac (`/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/refwin.py`): 393
+  yodas_en rows of 10–16 s after the trim (2 a video at most), each voiced into Vietnamese by MLX VieNeu from
+  three references through the box's reference path (trim, quarter-second buckets, the denoiser under
+  `CLEAN_SPREAD_DB`), scored as the curation scores them (voice match against the whole recording, HNR) and by the
+  box's broken rule with Whisper large-v3-turbo standing in for Qwen3-ASR. Against the first 8 s, on the rows each
+  moved (paired, ± standard error):
+
+  | Reference | Rows moved | Output HNR | Voice match | Broken |
+  |---|---:|---:|---:|---:|
+  | clearest 8 s (highest HNR) | 73% | +0.25 ± 0.05 dB | +0.003 ± 0.004 | −1.8 ± 1.5 points |
+  | densest 8 s (most 25 ms frames within 30 dB of the loudest) | 56% | −0.03 ± 0.05 dB | +0.006 ± 0.004 | +1.4 ± 2.2 points |
+
+  On the clearest's moved rows, outputs under 2 dB HNR went from 1.1% to 0%, under 4 dB from 9.1% to 7.4%, voice
+  match under 0.25 from 3.9% to 1.8%. The plan's hope of a closer voice (upstream_3b_plan/01 §4) did not show; the
+  clarity did. `clearest` takes each frame's autocorrelation once (exactly `hnr_db` of each stretch, matching the
+  experiment's choice on all 393 rows), ~5 ms of a loader process a 16 s row.
 
 ## Running
 
