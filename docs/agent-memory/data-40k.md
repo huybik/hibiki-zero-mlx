@@ -163,9 +163,20 @@ What each stage changed for the plan (its section in brackets):
     GPU at 100% (PPID 1): kill it by the PID `nvidia-smi` lists before the retry starts.
   - `$HF_HOME/hub/blobs` (4.4 GB, `.huggingface-shared-blobs`) is huggingface_hub's shared blob store, holding the
     tranche dataset's cached parts: not a leftover; keep it.
-- Voicing's reference: each row's clearest 8 s rather than its first, if PR #250 is merged before voicing starts
-  ([tranche-tts](tranche-tts.md#the-reference) there: +0.25 dB output HNR on the long rows it moves, no change in
-  voice match or broken rows).
+- Voicing: `restart.sh voice` ([tranche-tts](tranche-tts.md#running)) from a checkout of main, once
+  RETRANSLATE_DONE: yodas, yodas_more, yodas2 and vietspeech into English, then yodas_en into Vietnamese.
+  - Each row is cloned from its clearest 8 s (PR #250, merged 2026-12-02;
+    [tranche-tts](tranche-tts.md#the-reference): +0.25 dB output HNR on the long rows it moves, no change in voice
+    match or broken rows).
+  - ~23.4k h of kept sources: ~39 h of the 5090 at the 602× measured on YODAS's English (yodas_en's Vietnamese not
+    yet timed).
+  - Disk: it reads ~400 GB of segments from the Hub (yodas_en 255, yodas2 75, yodas_more 51, vietspeech 19; yodas
+    0023–0079 from the box's copy) and writes ~17 GB per 1,000 h voiced (the pilot's en_audio, 38 kbps; both
+    languages' Opus at one bitrate), ~400 GB, against 202 GB free: each downloaded shard is deleted once read and
+    each written one once pushed, which needs ~3 MB/s to the Hub (the ingest pushed ~6).
+  - A row whose translation failed every try (lists of names said the same in both languages: in 184 of yodas_en's
+    first 265 shards and 13 of the Vietnamese sources') is left unvoiced; voice held such a shard back until
+    2026-12-02, which would have left most of yodas_en unvoiced.
 - Cleared 2026-12-01 (148 GB used of 350): the score env, the student and GRPO files, the ingest, synth and MT
   sweep worktrees, the ASR server's logs, the synth sample clips and the models the stages left use none of (DF
   Arena, Spectra, xls-r, WeSpeaker, YODAS3's index). Kept: the asr, cache, ingest, mt and vieneu envs, their

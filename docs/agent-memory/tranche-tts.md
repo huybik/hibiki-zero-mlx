@@ -122,7 +122,8 @@ gated on its `asr_en` (`filters.en_gate`).
 - Rows not voiced (`en_tries` 0, the other English columns null): those the cache build drops on the Vietnamese
   side alone (`filters.vi_gate` on asr_vi: language, CER over 0.15, a nghìn/triệu/tỷ the transcript lacks; 5.5%
   of GigaSpeech 2's rows), and those whose `text_en` is missing or has nothing speakable. So a shard waits for its
-  asr_vi (YODAS's from ingest) as for its text_en.
+  asr_vi (YODAS's from ingest) as for its text_en part, and a row translation has not filled when the part is
+  written (it failed every try) stays unvoiced: start a run once translation is done.
 - Still broken after the check: VoxCPM2 0.2–2.2% of PhoAudiobook's rows a shard, ~1.5% of viVoice's, 10.2–11.9%
   of GigaSpeech 2's at 3 tries; VieNeu 6.1–8.7% of YODAS's at 1. On GigaSpeech 2's shard 0, 2,007 of the 2,085
   broken rows fail on WER, 78 on pace; clips under 2 s break most (23%, against 7% from 3 to 8 s), where one
@@ -191,9 +192,12 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 ## Running
 
 - Env `/workspace/envs/vieneu` (`box/envs.sh vieneu`: torch 2.15 + cu134; with `asr` for the server):
-  `restart.sh voice` (YODAS, rerun as shards arrive) or `restart.sh voice-en-speech` (to the end). Stop a run by
-  its PID file (`/workspace/logs/voice.pid`, `voice-en-speech.pid`), never `pkill -f`: its spawned workers look
-  like vLLM's.
+  `restart.sh voice` (the 40k run's sources, [data-40k](data-40k.md#state), rerun as shards arrive) or
+  `restart.sh voice-en-speech` (to the end). Stop a run by its PID file (`/workspace/logs/voice.pid`,
+  `voice-en-speech.pid`), never `pkill -f`: its spawned workers look like vLLM's.
+- Disk: a shard the box has no copy of downloads beside the root (`voice.read_once`; plain HTTP, ~140 MB/s, Xet ~5)
+  and is deleted once read, and a written shard once pushed (`repo.Pushes(drop=True)`): the 40k run's inputs and
+  outputs are ~800 GB ([data-40k](data-40k.md#state)). Later stages read both from the Hub.
 - Loading and checking run in spawned processes: as threads their Python held the GIL and starved the GPU loop
   (GPU at 2%). Pools take shares of the container's quota (`cpu_budget()`, cgroup `cpu.max`, not `nproc`): the
   loader a quarter (`LOADER_SHARE`). One ASR API process featurizes ~11 requests/s, so the server runs a third of

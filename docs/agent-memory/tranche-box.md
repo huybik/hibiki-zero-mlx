@@ -239,7 +239,7 @@ quota's threads), training and validation caches and validation sets, set once b
 |---|---|---|
 | asr | the Qwen3-ASR server on :8100, in FP8, beside voice and YODAS's ingest | not needed after voice |
 | asr-ingest | the same server with 0.85 of the GPU and 512 sequences, for a box that only ingests YODAS ([tranche-yodas](tranche-yodas.md#for-a-box-that-only-ingests)); it stops `asr`, and `asr` stops it | the ingest ends |
-| voice | `voice.py run yodas`: en_audio for every YODAS shard with text_en and asr_vi, rerun as shards arrive ([tranche-tts](tranche-tts.md#running)) | it logs "0 shards to voice" |
+| voice | `voice.py run yodas yodas_more yodas2 vietspeech yodas_en`: the 40k run's en_audio and vi_audio for every shard with its translation and asr part, rerun as shards arrive ([tranche-tts](tranche-tts.md#running)) | it logs "0 shards to voice" |
 | voice-en-speech | `voice.py run en_speech`: the EN-VI dataset's Vietnamese heard, its broken rows voiced again ([tranche-tts](tranche-tts.md#vietnamese)) | it exits 0 after its last shard |
 | cache | every source's caches both ways in one pass ([tranche-cache](tranche-cache.md)) | every voiced shard has its caches on the Hub |
 | student-slices-5090, student-slices-decay-5090 | the slices student's Stage 1 and its decay ([student-slices](student-slices.md)) | its `--max-steps`, then `test_sets.sh` |

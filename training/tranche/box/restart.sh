@@ -53,8 +53,11 @@ case $job in
   # The scale-up: each reruns 30 s after a run that succeeds, as the ingest and translation bring
   # shards (a run takes the shards ready at its start); the first error stops the loop.
   # Voice reruns after a failure too (an ASR request timing out at 60 s ends a run about once a
-  # day: 2026-11-06, 2026-11-07 17:30 UTC+7), but stops after 3 in a row.
-  voice) cmd=(bash -c 'f=0; while (( f < 3 )); do if /workspace/envs/vieneu/bin/python -m training.tranche.voice run yodas; then f=0; else f=$((f+1)); echo "$(date -u "+%F %T") voice run failed ($f in a row)"; fi; sleep 30; done') ;;
+  # day: 2026-11-06, 2026-11-07 17:30 UTC+7), but stops after 3 in a row. The 40k run's sources (data-40k.md): the
+  # Vietnamese ones' English, then yodas_en's Vietnamese; start it once their translation is done (voice.py). Plain
+  # HTTP: the segments shards download on the loader's path, ~140 MB/s where Xet throttles to ~5.
+  voice) export HF_HUB_DISABLE_XET=1
+         cmd=(bash -c 'f=0; while (( f < 3 )); do if /workspace/envs/vieneu/bin/python -m training.tranche.voice run yodas yodas_more yodas2 vietspeech yodas_en; then f=0; else f=$((f+1)); echo "$(date -u "+%F %T") voice run failed ($f in a row)"; fi; sleep 30; done') ;;
   # The EN-VI dataset's Vietnamese heard, its broken rows voiced again (voice.py run en_speech), to the end: its parts go
   # to en_speech/vi_check/ of the tranche repo as it goes, and a rerun continues after a failure, but after 3 in a row
   # (a run that lasted 10 min counts as progress). Plain HTTP: each of its ~447 GB of shards downloads on the loader's
