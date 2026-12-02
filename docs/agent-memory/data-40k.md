@@ -154,8 +154,15 @@ What each stage changed for the plan (its section in brackets):
   - Armed 2026-12-01 22:15 UTC+7: `/workspace/gen40k/retranslate_pipes.sh` (log `/workspace/logs/retranslate.log`)
     waits for translate_all.sh to end with TRANSLATE_ALL_DONE (it does nothing otherwise), nulls the pipe rows
     (`gen40k/null_pipes.py`), runs translate_all.sh's stages again from `/workspace/wt-retranslate` (main 996ae85)
-    and pushes each part. ~110k rows, nearly all yodas_en, as single sampled rows: ~1 h. **Voicing waits for its
-    RETRANSLATE_DONE.**
+    and pushes each part. 70.6k rows (yodas_en 65,495 in 0000–0191, 1.84%), as single sampled rows: <1 h.
+    **Voicing waits for its RETRANSLATE_DONE.**
+  - yodas_en from shard 0192 on the fix, 2026-12-02 05:55 UTC+7: `/workspace/wt-translate` moved to 996ae85 and
+    translate.py stopped 1 min into a group (a group's rows are written only at its end), translate_all.sh's retry
+    resuming. 0192–0263: 1 pipe in 1.35M translations; 97.2% of window rows accepted (98.9% before), 69 rows/s
+    against 71: to ~12-02 16:45 UTC+7. A stopped translate.py leaves its `VLLM::EngineCore` running, holding the
+    GPU at 100% (PPID 1): kill it by the PID `nvidia-smi` lists before the retry starts.
+  - `$HF_HOME/hub/blobs` (4.4 GB, `.huggingface-shared-blobs`) is huggingface_hub's shared blob store, holding the
+    tranche dataset's cached parts: not a leftover; keep it.
 - Voicing's reference: each row's clearest 8 s rather than its first, if PR #250 is merged before voicing starts
   ([tranche-tts](tranche-tts.md#the-reference) there: +0.25 dB output HNR on the long rows it moves, no change in
   voice match or broken rows).
