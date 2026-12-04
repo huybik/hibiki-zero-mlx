@@ -11,6 +11,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
 import android.os.Handler
 import android.os.Looper
@@ -42,6 +43,7 @@ class AudioIO(context: Context, private val microphone: Boolean) {
     private val manager = context.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private var record: AudioRecord? = null
+    private val effects = mutableListOf<AudioEffect>()  // on the microphone
     private var track: AudioTrack? = null
     private var focus: AudioFocusRequest? = null
     private var micThread: Thread? = null
@@ -85,17 +87,17 @@ class AudioIO(context: Context, private val microphone: Boolean) {
                 ?.let { manager.setCommunicationDevice(it) }
             val rec = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setAudioFormat(format(AudioFormat.CHANNEL_IN_MONO)).setBufferSizeInBytes(Audio.FRAME * 4 * 8).build()
+            record = rec  // released by stop() if anything below fails
             check(rec.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not start." }
-            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
+            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.let { it.enabled = true; effects += it }
             // The level stage sets the level, as Speech Live turns Apple's gain control off.
-            if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId)?.enabled = false
-            record = rec
+            if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId)?.let { it.enabled = false; effects += it }
         }
         val t = AudioTrack.Builder().setAudioAttributes(attributes).setAudioFormat(format(AudioFormat.CHANNEL_OUT_MONO))
             .setBufferSizeInBytes(Audio.FRAME * 4 * 4).setTransferMode(AudioTrack.MODE_STREAM).build()
+        track = t
         t.setVolume(if (speaking) 1f else 0f)
         t.play()
-        track = t
         running = true
         playThread = Thread(::playLoop, "speaker").apply { start() }
         record?.let { rec ->
@@ -107,11 +109,14 @@ class AudioIO(context: Context, private val microphone: Boolean) {
 
     /** Stops listening; the translation already queued keeps playing. */
     fun stopMicrophone() {
-        if (!listening) return
-        listening = false
-        record?.stop()
-        micThread?.join()
-        micThread = null
+        if (listening) {
+            listening = false
+            record?.stop()
+            micThread?.join()
+            micThread = null
+        }
+        effects.forEach { it.release() }
+        effects.clear()
         record?.release()
         record = null
     }
@@ -119,6 +124,10 @@ class AudioIO(context: Context, private val microphone: Boolean) {
     fun stop() {
         stopMicrophone()
         running = false
+        track?.run {  // a write blocked on a long stretch of translation returns now
+            pause()
+            flush()
+        }
         playThread?.join()
         playThread = null
         track?.run {

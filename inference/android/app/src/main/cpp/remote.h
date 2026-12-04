@@ -152,10 +152,15 @@ struct Remote {
       AIBinder_decStrong(binder);
       throw std::runtime_error("the NPU process is not Speech Live's");
     }
-    call(LOAD, [&](AParcel* p) {
-      write_string(p, dir);
-      check(AParcel_writeInt32(p, process), "writing the process");
-    }, nullptr);
+    try {
+      call(LOAD, [&](AParcel* p) {
+        write_string(p, dir);
+        check(AParcel_writeInt32(p, process), "writing the process");
+      }, nullptr);
+    } catch (...) {  // no destructor runs for a constructor that throws
+      AIBinder_decStrong(binder);
+      throw;
+    }
   }
   ~Remote() {
     try {

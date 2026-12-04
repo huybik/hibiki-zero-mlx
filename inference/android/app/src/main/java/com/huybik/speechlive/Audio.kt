@@ -170,39 +170,42 @@ private fun decodeAudio(ex: MediaExtractor): FloatArray {
             }
         } else {
             val codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
-            val info = MediaCodec.BufferInfo()
-            var inDone = false
-            var outDone = false
-            while (!outDone) {
-                if (!inDone) {
-                    val i = codec.dequeueInputBuffer(10_000)
-                    if (i >= 0) {
-                        val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
-                        inDone = n < 0
-                        codec.queueInputBuffer(
-                            i, 0, max(n, 0), if (inDone) 0 else ex.sampleTime,
-                            if (inDone) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0,
-                        )
-                        ex.advance()
+            try {
+                codec.configure(format, null, null, 0)
+                codec.start()
+                val info = MediaCodec.BufferInfo()
+                var inDone = false
+                var outDone = false
+                while (!outDone) {
+                    if (!inDone) {
+                        val i = codec.dequeueInputBuffer(10_000)
+                        if (i >= 0) {
+                            val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
+                            inDone = n < 0
+                            codec.queueInputBuffer(
+                                i, 0, max(n, 0), if (inDone) 0 else ex.sampleTime,
+                                if (inDone) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0,
+                            )
+                            ex.advance()
+                        }
+                    }
+                    val o = codec.dequeueOutputBuffer(info, 10_000)
+                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        format = codec.outputFormat
+                    } else if (o >= 0) {
+                        val chunk = ByteArray(info.size)
+                        val b = codec.getOutputBuffer(o)!!
+                        b.position(info.offset)
+                        b.get(chunk)
+                        bytes.write(chunk)
+                        codec.releaseOutputBuffer(o, false)
+                        outDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     }
                 }
-                val o = codec.dequeueOutputBuffer(info, 10_000)
-                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    format = codec.outputFormat
-                } else if (o >= 0) {
-                    val chunk = ByteArray(info.size)
-                    val b = codec.getOutputBuffer(o)!!
-                    b.position(info.offset)
-                    b.get(chunk)
-                    bytes.write(chunk)
-                    codec.releaseOutputBuffer(o, false)
-                    outDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                }
+                codec.stop()
+            } finally {
+                codec.release()
             }
-            codec.stop()
-            codec.release()
         }
         val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
