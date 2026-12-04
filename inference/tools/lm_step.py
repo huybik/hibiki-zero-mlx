@@ -243,17 +243,23 @@ class Heads(nn.Module):
 
 
 class DepformerStep(nn.Module):
-    """All slices of a depformer in one Core ML call, with top-k Gumbel-max sampling and
-    inter-slice embedding lookups inside the graph using Neural-Engine-native ops only (no
-    `reduce_argmax` or `gather`, which would split the graph onto the CPU). A weight a slice
-    shares with the first slice of its weight set (the staging copies it to each) is held once.
+    """Slices `start` .. `stop` - 1 of a depformer (all of them by default) in one Core ML call,
+    with top-k Gumbel-max sampling and inter-slice embedding lookups inside the graph using
+    Neural-Engine-native ops only (no `reduce_argmax` or `gather`, which would split the graph onto
+    the CPU). A weight a slice shares with the chunk's first slice of its weight set (the staging
+    copies it to each) is held once.
 
-    hidden [1, dim]; emb [1, d] (slice 0's embedding of the sampled text token);
-    noise [dep_q, card] (fp16: temp * Gumbel(0, 1), or zeros for greedy temp = 0)
-    -> tokens [dep_q] (exact integers 0 .. card - 1 in fp16; requires card <= 2048).
+    hidden [1, dim]; emb [1, d] (slice `start`'s embedding of the token before it: slice 0's of the
+    sampled text, which the host reads, or the chunk before's `next_emb`); noise [n, card] (the
+    chunk's n codebooks; fp16: temp * Gumbel(0, 1), or zeros for greedy temp = 0); after the first
+    chunk, keys and values [layers, heads, start, head_dim] (the chunk before's `new_keys`,
+    `new_values`)
+    -> tokens [n] (exact integers 0 .. card - 1 in fp16; requires card <= 2048); before the last
+    chunk also new_keys, new_values [layers, heads, stop, head_dim] and next_emb [1, d].
     """
 
-    def __init__(self, cfg: Config, w: dict[str, torch.Tensor], top_k: int | None = None):
+    def __init__(self, cfg: Config, w: dict[str, torch.Tensor], top_k: int | None = None,
+                 start: int = 0, stop: int | None = None):
         super().__init__()
         if cfg.depformer is None:
             raise ValueError("DepformerStep requires a depformer")
@@ -261,46 +267,56 @@ class DepformerStep(nn.Module):
             raise ValueError(f"fp16 exact token indices require card <= 2048, got {cfg.card}")
         self.cfg = cfg
         self.slices = cfg.depformer.slices(cfg.dep_q)
+        self.start, self.stop = start, self.slices if stop is None else stop
+        self.last = self.stop == self.slices
         self.top_k = top_k if (top_k is not None and 0 < top_k < cfg.card) else None
         # Exact fp16 integers 1 .. card for tie-free one-hot selection and token readout.
         self.register_buffer("ids", torch.arange(1, cfg.card + 1, dtype=torch.float32).reshape(1, cfg.card))
         # (slice, weight name) -> the buffer holding it
         self.buffers_of: dict[tuple[int, str], str] = {}
         schedule = cfg.depformer.schedule
-        for k in range(self.slices):
+        for k in range(self.start, self.stop if self.last else self.stop + 1):
             prefix = f"depformer.slices.{k}."
-            first = schedule.index(schedule[k])
+            first = next(j for j in range(self.start, k + 1) if schedule[j] == schedule[k])
             for name, t in w.items():
                 if not name.startswith(prefix):
                     continue
                 key = name[len(prefix):]
                 if key == "emb.weight":
-                    if k > 0:
+                    if k > self.start:
                         # Generated tokens are in 0 .. card - 1 (never the padding row `card`),
                         # stored as [d, card] so `oh @ W.T` keeps its MIL weight name.
                         self.register_buffer(f"s{k}_emb_weight", t[: cfg.card].T.float().contiguous())
                         self.buffers_of[k, key] = f"s{k}_emb_weight"
                     continue
+                if k == self.stop:
+                    continue  # the next chunk's first slice: its input table only
                 if first < k and torch.equal(t, w[f"depformer.slices.{first}.{key}"]):
                     self.buffers_of[k, key] = self.buffers_of[first, key]
                     continue
                 self.buffers_of[k, key] = f"s{k}_{key.replace('.', '_')}"
                 self.register_buffer(self.buffers_of[k, key], t.float())
-            codebooks = cfg.depformer.parallel if k == self.slices - 1 else 1
-            if self._w(k, "linear_out.weight").shape[0] != codebooks * cfg.card:
+            if k == self.stop:
+                continue
+            if self._w(k, "linear_out.weight").shape[0] != self.codebooks(k) * cfg.card:
                 raise ValueError(f"slice {k}'s linear_out has {self._w(k, 'linear_out.weight').shape[0]} rows "
-                                 f"for {codebooks} codebooks of {cfg.card}")
+                                 f"for {self.codebooks(k)} codebooks of {cfg.card}")
+
+    def codebooks(self, k: int) -> int:
+        """How many codebooks slice k emits."""
+        return self.cfg.depformer.parallel if k == self.slices - 1 else 1
 
     def _w(self, k: int, name: str) -> torch.Tensor:
         return getattr(self, self.buffers_of[k, name])
 
-    def forward(self, hidden, emb, noise):
+    def forward(self, hidden, emb, noise, *past):
         d = self.cfg.depformer
         h, hd, card = d.heads, d.head_dim, self.cfg.card
-        past_k: list[torch.Tensor | None] = [None] * d.layers
-        past_v: list[torch.Tensor | None] = [None] * d.layers
+        # Each layer's keys and values of the frame's slices so far, [heads, slices, head_dim].
+        past_k: list[torch.Tensor | None] = list(past[0]) if past else [None] * d.layers
+        past_v: list[torch.Tensor | None] = list(past[1]) if past else [None] * d.layers
         tokens = []
-        for k in range(self.slices):
+        for k in range(self.start, self.stop):
             x = hidden @ self._w(k, "linear_in.weight").T + emb
             for i in range(d.layers):
                 p = f"transformer.layers.{i}."
@@ -317,12 +333,12 @@ class DepformerStep(nn.Module):
                 x = x + (F.silu(gate) * up) @ self._w(k, p + "gating.linear_out.weight").T
             x = F.layer_norm(x, (d.dim,), self._w(k, "norm.weight"), self._w(k, "norm.bias"), 1e-5)
             out = self._w(k, "linear_out.weight")
-            ncb = d.parallel if k == self.slices - 1 else 1
+            ncb = self.codebooks(k)
             # One matmul a codebook: the Neural Engine takes none as wide as several together.
             logits = torch.cat([x @ out[j * card : (j + 1) * card].T for j in range(ncb)], dim=0)
             # Center at max = 0 for peak fp16 precision around the top logits and safe -1e4 masking.
             logits = logits - logits.max(dim=-1, keepdim=True).values
-            nk = noise[k : k + ncb]
+            nk = noise[k - self.start : k - self.start + ncb]
             if self.top_k is not None:
                 vals, _ = torch.topk(logits, self.top_k, dim=-1)
                 thresh = vals[:, -1:]
@@ -337,7 +353,9 @@ class DepformerStep(nn.Module):
             if k < self.slices - 1:
                 oh = (scored >= winner).to(x.dtype)
                 emb = oh @ self._w(k + 1, "emb.weight").T
-        return torch.cat(tokens, dim=0)
+        if self.last:
+            return torch.cat(tokens, dim=0)
+        return torch.cat(tokens, dim=0), torch.stack(past_k), torch.stack(past_v), emb
 
 
 @dataclass

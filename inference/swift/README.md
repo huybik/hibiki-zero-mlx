@@ -19,8 +19,9 @@ HibikiBench/           iOS app that runs Bench on a phone
 The LM is exported from the bf16 staging: for the heads student two models a frame, the text
 sampled between them; for a depformer model (a slices student, the 3B) the trunk and one
 depformer model (`lm-depformer.mlmodelc`, every slice with in-graph top-k Gumbel-max sampling).
-The 3B's 28-layer trunk is two models of 14 layers, `lm-trunk-0` and `lm-trunk-1`, called in turn
-([lm-npu](../../docs/agent-memory/lm-npu.md)). From the repo root:
+The 3B's models are cut to load on the A15's Neural Engine: its 28-layer trunk is two models of 14
+layers, `lm-trunk-0` and `lm-trunk-1`, and its depformer three, slices 0-3, 4-7 and 8-15
+(`lm-depformer-0` .. `-2`), each called in turn ([lm-npu](../../docs/agent-memory/lm-npu.md#the-3b)). From the repo root:
 
 ```sh
 # ~15 min of k-means on one core at 6 bits

@@ -43,7 +43,7 @@ inference/ (Apple Silicon)
   Live; wider slices are on trial for its voice
   ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)). The whole 3B runs
   on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
-  the A15 cannot load it: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
+  on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
 - The teacher's next round has run its gates; the data gate failed on quiet clips and the full
   SFT waits for the user ([teacher-next](docs/agent-memory/teacher-next.md)). The YODAS pilot showed
   no gain; the user then chose ~40k h of real speech, half each language, by

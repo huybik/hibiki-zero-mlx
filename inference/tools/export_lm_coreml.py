@@ -10,7 +10,9 @@ named in `lm_coreml.trunk`), `lm-embeddings.bin` (the input tables in fp16, whic
 text_emb, then each audio_embs), the audio head, the tokenizer and Mimi checkpoint, and
 MODEL_DIR's `config.json` with `lm_coreml` in place of the MLX weights (`moshi_name`). The audio
 head is `lm-heads.mlmodelc` (the 16 parallel heads) or, for a depformer, `lm-depformer.mlmodelc`
-(all slices in one model, with in-graph top-k Gumbel-max sampling) and slice 0's table in
+(all slices in one model, with in-graph top-k Gumbel-max sampling; past DEPFORMER_CHUNK_LAYERS
+layers of its own weights chunks of slices, `lm-depformer-0.mlmodelc`, ..., named in `lm_coreml.depformer`, each
+passing the next its keys, values and input embedding) and slice 0's table in
 `lm-depformer-embeddings.bin`. Mimi's decoder comes from `export_mimi_coreml.py`, as for any model
 directory. `--bits N` palettizes every model's weights to N bits (k-means, one table per 16 output
 channels); without it weights stay fp16.
@@ -33,6 +35,25 @@ from inference.tools.coreml import convert, palettize, save_compiled
 # 6 bits) runs on the A15's Neural Engine, and iOS keeps a Neural Engine model to ~1 GB of weights
 # (Apple's ml-stable-diffusion splits its UNet for iOS for that), which the 3B's 28 layers pass.
 TRUNK_CHUNK_LAYERS = 14
+
+
+# The most depformer layers with their own weights (weight sets x layers) in one Core ML model.
+# On the A15 the 3B's slices 0-3 (4 sets x 6 layers) and 8-15 (one set used 8 times) load on the
+# Neural Engine, where its slices 0-7 (8 x 6) fall off it into the app's memory (1.8 GB, 71 ms a
+# call) and its whole depformer past the 4 GB limit; a student's (9 x 2) stays one model.
+DEPFORMER_CHUNK_LAYERS = 24
+
+
+def depformer_chunks(schedule: tuple[int, ...], layers: int) -> list[tuple[int, int]]:
+    """The depformer's slices (slice k uses weight set `schedule[k]`) cut in order into the
+    fewest chunks of at most DEPFORMER_CHUNK_LAYERS layers of their own: (start, stop) each."""
+    chunks, start, sets = [], 0, set()
+    for k, s in enumerate(schedule):
+        if sets and s not in sets and (len(sets) + 1) * layers > DEPFORMER_CHUNK_LAYERS:
+            chunks.append((start, k))
+            start, sets = k, set()
+        sets.add(s)
+    return chunks + [(start, len(schedule))]
 
 
 def trunk_chunks(layers: int) -> list[tuple[int, int]]:
@@ -63,18 +84,21 @@ def export_audio_head(
         return {}
     d = cfg.depformer
     ls.depformer_text_embeddings(w).tofile(out_dir / "lm-depformer-embeddings.bin")
-    dep = ls.DepformerStep(cfg, w, top_k=top_k)
-    model = convert(
-        dep,
-        {
+    chunks = depformer_chunks(d.schedule, d.layers)
+    names = ["lm-depformer"] if len(chunks) == 1 else [f"lm-depformer-{i}" for i in range(len(chunks))]
+    for name, (start, stop) in zip(names, chunks):
+        dep = ls.DepformerStep(cfg, w, top_k=top_k, start=start, stop=stop)
+        inputs = {
             "hidden": ((1, cfg.dim), np.float16),
             "emb": ((1, d.dim), np.float16),
-            "noise": ((cfg.dep_q, cfg.card), np.float16),
-        },
-        ["tokens"],
-    )
-    save_compiled(palettize(model, bits) if bits else model, out_dir / "lm-depformer.mlmodelc")
-    return {"depformer_top_k": dep.top_k}
+            "noise": ((sum(dep.codebooks(k) for k in range(start, stop)), cfg.card), np.float16),
+        }
+        if start:
+            inputs |= {n: ((d.layers, d.heads, start, d.head_dim), np.float16) for n in ("keys", "values")}
+        model = convert(dep, inputs, ["tokens"] if dep.last else ["tokens", "new_keys", "new_values", "next_emb"])
+        save_compiled(palettize(model, bits) if bits else model, out_dir / f"{name}.mlmodelc")
+        del model
+    return {"depformer_top_k": dep.top_k, "depformer": names}
 
 
 def main() -> None:

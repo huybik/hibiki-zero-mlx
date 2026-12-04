@@ -16,6 +16,8 @@ import Foundation
 ///     host:   emb = slice 0's table [the sampled text]  (lm-depformer-embeddings.bin);
 ///             noise = temp * Gumbel(0, 1) [dep_q, card]
 ///     depformer:  hidden, emb, noise -> tokens [dep_q]
+///             (or its chunks of slices in order, `lm_coreml.depformer`: each takes its
+///              codebooks' noise and the chunk before's keys, values and next_emb)
 ///
 /// The KV cache is a ring of `context` slots: frame t writes slot t mod context and sees the
 /// slots written so far, as `lm_step.Inputs.at` computes. A frame runs on a serial queue, so
@@ -24,17 +26,19 @@ final class NeuralLM {
     let cfg: HibikiConfig
     /// The trunk's chunks in order (most models have one).
     private let trunks: [MLModel]
-    /// The parallel heads; nil for a depformer model, which has `depformer`.
+    /// The parallel heads; nil for a depformer model, which has `depformers`.
     private let heads: MLModel?
-    /// The depformer (`lm-depformer.mlmodelc`); nil for the heads.
-    private let depformer: MLModel?
+    /// The depformer's chunks in order (most models have one, `lm-depformer.mlmodelc`); none
+    /// for the heads.
+    private let depformers: [MLModel]
     /// The depformer's input table (slice 0's) [text_card + 1, d], memory-mapped, and its row of
     /// the sampled text, the depformer's `emb`.
     private let depformerTable: Data?
     private let depformerEmb: MLMultiArray
-    /// Gumbel noise [dep_q, card] fp16 for `depformer` (zeros when temp == 0), filled from a
-    /// 65,536-entry quantile LUT (128 KB, pre-scaled by `temp`) using 4 lookups per 64-bit RNG step.
-    private let depformerNoise: MLMultiArray?
+    /// Each depformer chunk's Gumbel noise [its codebooks, card] fp16 (zeros when temp == 0),
+    /// filled from a 65,536-entry quantile LUT (128 KB, pre-scaled by `temp`) using 4 lookups per
+    /// 64-bit RNG step.
+    private let depformerNoise: [MLMultiArray]
     let gumbelLUT: [Float16]
     /// Each trunk chunk's KV cache; empty only while `reset` replaces them, so two never coexist
     /// (172 MB for a 14-layer trunk).
@@ -65,8 +69,10 @@ final class NeuralLM {
         }
         let isDepformer = cfg.hasDepformer
         heads = isDepformer ? nil : try MLModel(contentsOf: file("lm-heads.mlmodelc"), configuration: config)
-        depformer = isDepformer
-            ? try MLModel(contentsOf: file("lm-depformer.mlmodelc"), configuration: config) : nil
+        depformers = isDepformer
+            ? try cfg.lmCoreMLDepformer.map {
+                try MLModel(contentsOf: file("\($0).mlmodelc"), configuration: config)
+            } : []
         depformerTable = isDepformer
             ? try Data(contentsOf: file("lm-depformer-embeddings.bin"), options: .alwaysMapped) : nil
         states = trunks.map { $0.makeState() }
@@ -101,12 +107,25 @@ final class NeuralLM {
             inputs += [(heads, "hidden", [1, cfg.dim]), (heads, "text", [1, cfg.dim])]
             outputs += [(heads, "audio_logits", [cfg.depQ, cfg.card])]
         }
-        if let depformer {
+        // A chunk's codebooks are the rows of its noise; the next chunk takes its keys and values.
+        let codebooks = depformers.map {
+            $0.modelDescription.inputDescriptionsByName["noise"]?.multiArrayConstraint?.shape.first?.intValue ?? 0
+        }
+        for (i, depformer) in depformers.enumerated() {
             inputs += [
                 (depformer, "hidden", [1, cfg.dim]), (depformer, "emb", [1, d]),
-                (depformer, "noise", [cfg.depQ, cfg.card]),
+                (depformer, "noise", [codebooks[i], cfg.card]),
             ]
-            outputs += [(depformer, "tokens", [cfg.depQ])]
+            outputs += [(depformer, "tokens", [codebooks[i]])]
+            if depformer !== depformers.last {
+                let past = depformer.modelDescription.outputDescriptionsByName["new_keys"]?
+                    .multiArrayConstraint?.shape.map(\.intValue) ?? []
+                outputs += [(depformer, "new_values", past), (depformer, "next_emb", [1, d])]
+                inputs += [(depformers[i + 1], "keys", past), (depformers[i + 1], "values", past)]
+            }
+        }
+        if isDepformer, codebooks.reduce(0, +) != cfg.depQ {
+            throw HibikiError.unsupported("lm-depformer chunks of \(codebooks) codebooks for dep_q \(cfg.depQ)")
         }
         for (model, name, shape) in inputs + outputs {
             let description = model.modelDescription
@@ -127,15 +146,12 @@ final class NeuralLM {
         slot = try array([1], .int32)
         text = try array([1, cfg.dim], .float16)
         depformerEmb = try array([1, d], .float16)
-        if isDepformer {
-            let noise = try array([cfg.depQ, cfg.card], .float16)
+        depformerNoise = try codebooks.map { rows in
+            let noise = try array([rows, cfg.card], .float16)
             memset(noise.dataPointer, 0, noise.count * MemoryLayout<Float16>.size)
-            depformerNoise = noise
-            gumbelLUT = sampling.temp > 0 ? NeuralLM.gumbelTable(temp: sampling.temp) : []
-        } else {
-            depformerNoise = nil
-            gumbelLUT = []
+            return noise
         }
+        gumbelLUT = isDepformer && sampling.temp > 0 ? NeuralLM.gumbelTable(temp: sampling.temp) : []
         textSampler = Sampler(temp: sampling.tempText, topK: sampling.topKText)
         audioSampler = Sampler(temp: sampling.temp, topK: sampling.topK)
         closeMask()
@@ -211,17 +227,24 @@ final class NeuralLM {
             precondition(logits.count == cfg.depQ && logits[0].count == cfg.card)
             audioTokens = logits.map { audioSampler($0, using: &rng) }
         }
-        if let depformer, let depformerNoise {
+        if !depformers.isEmpty {
             copyRow(textToken, of: depformerTable!, width: cfg.depformerDim, into: depformerEmb)
-            if !gumbelLUT.isEmpty { fillGumbelNoise(into: depformerNoise) }
+            if !gumbelLUT.isEmpty { depformerNoise.forEach(fillGumbelNoise) }
             busy.host += lap()
-            let depOut = try depformer.prediction(
-                from: MLDictionaryFeatureProvider(dictionary: [
-                    "hidden": hidden, "emb": depformerEmb, "noise": depformerNoise,
-                ]))
+            var features: [String: Any] = ["hidden": hidden, "emb": depformerEmb]
+            for (depformer, noise) in zip(depformers, depformerNoise) {
+                features["noise"] = noise
+                let out = try depformer.prediction(from: MLDictionaryFeatureProvider(dictionary: features))
+                audioTokens += readTokens(out.featureValue(for: "tokens")!.multiArrayValue!, count: noise.shape[0].intValue)
+                if depformer !== depformers.last {
+                    features = [
+                        "hidden": hidden, "emb": out.featureValue(for: "next_emb")!.multiArrayValue!,
+                        "keys": out.featureValue(for: "new_keys")!.multiArrayValue!,
+                        "values": out.featureValue(for: "new_values")!.multiArrayValue!,
+                    ]
+                }
+            }
             busy.heads += lap()
-            let tokArray = depOut.featureValue(for: "tokens")!.multiArrayValue!
-            audioTokens = readTokens(tokArray, count: cfg.depQ)
         }
         precondition(audioTokens.count == cfg.depQ)
         busy.host += lap()

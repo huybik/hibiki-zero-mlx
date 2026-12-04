@@ -47,6 +47,10 @@ public struct HibikiConfig: Decodable {
     /// transformer in chunks of layers, the last with the text head. One, `lm-trunk`, where the
     /// export recorded none.
     public let lmCoreMLTrunk: [String]
+    /// The depformer's Core ML models in order (`lm_coreml.depformer`): chunks of its slices,
+    /// each handing the next its keys, values and input embedding. One, `lm-depformer`, where the
+    /// export recorded none.
+    public let lmCoreMLDepformer: [String]
     /// Whether `export_lm_coreml.py` wrote this directory (`lm_coreml`).
     let lmCoreML: Bool
 
@@ -68,9 +72,10 @@ public struct HibikiConfig: Decodable {
     private struct LMCoreMLRecord: Decodable {
         let depformerTopK: Int?
         let trunk: [String]?
+        let depformer: [String]?
         enum CodingKeys: String, CodingKey {
             case depformerTopK = "depformer_top_k"
-            case trunk
+            case trunk, depformer
         }
     }
 
@@ -94,6 +99,7 @@ public struct HibikiConfig: Decodable {
         let record = try c.decodeIfPresent(LMCoreMLRecord.self, forKey: .lmCoreML)
         lmCoreMLDepformerTopK = record?.depformerTopK
         lmCoreMLTrunk = record?.trunk ?? ["lm-trunk"]
+        lmCoreMLDepformer = record?.depformer ?? ["lm-depformer"]
     }
 
     /// A model directory's `config.json`, checked by `validate`.
@@ -113,7 +119,9 @@ public struct HibikiConfig: Decodable {
             throw HibikiError.unsupported("audio_heads \(audioHeads)")
         }
         if delays.count != nQ + 1 { throw HibikiError.unsupported("\(delays.count) delays") }
-        if lmCoreMLTrunk.isEmpty { throw HibikiError.unsupported("lm_coreml.trunk empty") }
+        if lmCoreMLTrunk.isEmpty || lmCoreMLDepformer.isEmpty {
+            throw HibikiError.unsupported("lm_coreml.trunk or lm_coreml.depformer empty")
+        }
     }
 
     /// Whether the audio comes from a depformer (`lm-depformer.mlmodelc`), not parallel heads.

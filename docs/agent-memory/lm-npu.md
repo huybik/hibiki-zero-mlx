@@ -14,6 +14,7 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
                                                       or lm-trunk-0, -1 …    the same in chunks of ≤ 14 layers (the 3B)
                                                          lm-heads.mlmodelc   16 codebook heads
                                                       or lm-depformer.mlmodelc  every depformer slice + top-k sampling
+                                                      or lm-depformer-0, -1 …   the same in chunks of slices (the 3B)
                                                          lm-depformer-embeddings.bin, lm-embeddings.bin
 ```
 
@@ -59,7 +60,9 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
   of `moshi_name`. Mimi's decoder comes from `export_mimi_coreml.py`
   ([README](../../inference/swift/README.md#core-ml-lm)). A `depformer_parallel` model exports
   `lm-depformer.mlmodelc` (`DepformerStep`, `depformer_top_k` recorded in `lm_coreml`) and slice
-  0's table in `lm-depformer-embeddings.bin`. `--bits` (4 or 6) palettizes weights over
+  0's table in `lm-depformer-embeddings.bin`; past 24 layers of distinct weight sets, chunks of
+  slices named in `lm_coreml.depformer`, each passing the next its keys, values and input
+  embedding ([The 3B](#the-3b)). `--bits` (4 or 6) palettizes weights over
   65,536 elements by k-means (every heads-student weight is over 1M; a 512-wide slice's are not, so
   the threshold was 1M until 2026-11-27), one table of 2^N entries per 16 output channels: trunk
   1,958 → 738 MB (491 MB at 4 bits), heads 134 → 51 MB. It takes ~15 min on one core. Compute plan
@@ -242,25 +245,37 @@ will run it on an iPhone 18 Pro (2026-12-04). Release `release/twoway_grpo1400_c
 with a card; on the Mac `weights/twoway_grpo1400/ane6`, its bf16 staging `bf16/`, the fp32
 release `weights/release/twoway_grpo1400/`). Records: `/Volumes/data/hibiki-zero-evals/mac/coreml-3b/`.
 
-- **Export** (6 bits, post-training: the 3B never trained against its tables): 31 min on the M4
-  Pro, one process, peak footprint 10.0 GB. `lm-trunk-0` 664 MB, `lm-trunk-1` 738 MB (the
-  students' trunk exactly), `lm-depformer` 749 MB (990M unique parameters of the staging's
-  1,759M; 3,435 ops). Every op of the three runs on the M4 Pro's Neural Engine.
+- **Export** (6 bits, post-training: the 3B never trained against its tables): ~33 min on the M4
+  Pro, one process, peak footprint 9.3 GB. `lm-trunk-0` 664 MB, `lm-trunk-1` 738 MB (the
+  students' trunk exactly), the depformer as `lm-depformer-0` .. `-2`, slices 0–3, 4–7 and 8–15:
+  324 + 324 + 102 MB (990M unique parameters of the staging's 1,759M; 8–15 share one weight set).
+  Every op runs on the M4 Pro's Neural Engine.
 - **fp16 is safe:** the residual streams peak at 76.5 (main) and 3.3 (depformer) over 4 FLEURS
   dev clips in MLX (`act_range.py`), under the 256 at which the RMS norm's square overflows.
 - **Speed, M4 Pro** (`plan_speed.py`, zero inputs, median of 50 calls): trunk 10.6 + 11.4 ms,
-  depformer 12.5 ms; through the Swift CLI a frame takes ~39 ms (trunk 23.4, depformer 12.9, host
-  3.2). The first load compiles for ~70 s; cold and warm runs peak at 1.25 and 1.17 GB.
+  the depformer as one model 12.5 ms; through the Swift CLI (1.6x real time) trunk 22.8,
+  depformer in three 13.7, host 3.5–5.8 ms. The first load compiles for ~70 s; cold and warm runs
+  peak at 1.25 and 1.17 GB.
 - **Gate** (first 20 FLEURS dev rows each way, seed 42; `swift_gate.py` and `gate.py`), chrF /
   BLEU / EOS / speaker_sim / HNR: Core ML through Swift VI→EN 48.13 / 17.52 / 16 of 20 / 0.43 /
   6.6 dB, EN→VI 36.49 / 16.27 / 16 of 20 / 0.30 / 8.3; the MLX 6-bit release 48.60 / 15.62 / 15 /
   0.49 / 5.3 and 38.06 / 17.39 / 16 / 0.30 / 7.4, the same within what 20 rows sampled by two
   runtimes can separate. Against the slices release on the same rows (chrF 49.01 / 34.69, sim
   0.37 / 0.16, HNR 4.3 / 6.1) the voice is the gain.
-- **The A15 cannot load it:** on the iPhone 13 Pro Max both Speech Live (no memory entitlement)
-  and HibikiBench (with it) were killed while loading, HibikiBench at its 4,096 MB
-  `per-process-limit` (JetsamEvent in `/Volumes/data/hibiki-zero-evals/iphone/coreml-3b/`). The
-  Mac's cold load peaks at 1.25 GB, so the load grows on iOS or on the A15 only.
+- **The A15 runs it at 123 ms a frame** (HibikiBench, 1 min paced at 12.5 frames/s; footprint
+  ~1 GB, thermal 2), too slow for the 80 ms frame. Each model's load and median call on zero inputs
+  (a scratch `--probe` mode, 2026-12-04): trunk chunks 36 s / 30.9 ms and 37 s / 29.8 ms, slices
+  0–3 19 s / 12.9 ms, 8–15 11 s / 24.0 ms, all at an app footprint under 40 MB. Slices 0–7 as one
+  model (8 weight sets x 6 layers, 618 MB) fell off the Neural Engine: 55 s, an 1.8 GB footprint
+  after load, 2.9 GB after calls, 70.7 ms. The whole depformer as one model got the app killed
+  while loading at its 4,096 MB `per-process-limit`. Size is not the limit (the 738 MB trunk
+  chunk loads); its own weights are: so `DEPFORMER_CHUNK_LAYERS` = 24 counts layers of distinct
+  weight sets. Records in `/Volumes/data/hibiki-zero-evals/iphone/coreml-3b/`.
+- **Dropping codebooks 8–15 is not a lever** (`gate_cb8.py`, MLX 6 bits: slices 0–7 only, their
+  input embeddings skipped, Mimi decoding 8 codebooks): the same 20 + 20 FLEURS rows scored chrF
+  51.24 / 37.76, HNR 6.5 / 8.6 dB (+1.2 dB paired), speaker_sim 0.42 / 0.24 (−0.07 / −0.06
+  paired, ~3 SE); on the user's mic clips (`listen_cb8/`) speaker_sim fell 0.08–0.20. It would take
+  ~24 ms off the A15's frame, still past 80 ms.
 
 ## Next
 
