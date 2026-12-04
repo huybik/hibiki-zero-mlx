@@ -194,28 +194,7 @@ Five sampled rows check the path and the tables; the box's test call compares mo
 
 ## Speech Live
 
-[onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge)'s `apps/ios` copies
-the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads release its
-download). Settings › Model lists every Hub folder in `release/` with a `config.json` and
-`mimi-decoder.mlmodelc` (#15, merged 2026-12-04), so a release pushed there shows up without an app
-update; a first run offers `student_heads_coreml6`. It copied `LM.swift` and `NeuralLM.swift` as
-they were before #219, since split into `HibikiConfig.swift`, `NeuralLM.swift` and
-`NeuralLM+Host.swift`: a re-sync copies all three. Its choices, measured on the heads release on the
-iPhone 13 Pro Max:
-
-- **Sampling as `lm_gen_config` says** (0.8 / top 250; the Mac app forces 0.4 / 25): 10 FLEURS dev
-  sentences each way, 2 reps in ABBA order, chrF tied (0.8 − 0.4 per sentence +0.7 ± 8.4, 95% −2.8
-  to +4.4); 0.8 ended 13 of 40 turns on its end of text against 6 and never left an EN→VI turn in
-  English (0.4 did twice), but wrote more junk words. Files:
-  `/Volumes/data/hibiki-zero-evals/mac/npu-agree/phone/speechlive-sampling-2026-11-25/`.
-- **The −20 dBFS level stage stays**: at +14 dB ([the level-stage test](exposure-bias-runs.md#the-level-stage-test))
-  EN→VI fell to 32.8 chrF over three runs against 38.6 (p ≈ 0.03), mostly mistranslation; VI→EN
-  37.4 against 39.0. On 870 s of noise alone the gate opened once and wrote nothing (`level-d27d931/`).
-- **Apple's voice processing** on the mic (`AudioIO`, `setVoiceProcessingEnabled`, gain control
-  off; the depformer student, 2026-11-15): while only the phone spoke, the mic's median was
-  −87 dBFS (the room −48, the clips −19), the gate opened on 2% of those frames and the phone's
-  voice started no turn; a clip played over it came through 7 dB quieter and still opened the
-  gate. Its cost to translation is unmeasured.
+The iPhone app that runs the students, its choices, voice gate and turn ending: [speech-live](speech-live.md).
 
 ## Checks
 

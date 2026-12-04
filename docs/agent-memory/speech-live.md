@@ -1,0 +1,162 @@
+# Speech Live
+
+Read when touching Speech Live, the iPhone app in
+[onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge) (`apps/ios/`), or judging
+how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
+level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
+[Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
+[Replay on the Mac](#replay-on-the-mac). Which student ships is in
+[phone-student](phone-student.md#which-student-ships); the runtime it copies in
+[swift-runtime](swift-runtime.md).
+
+## The app
+
+`apps/ios` copies the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads
+release its download). Settings › Model lists every Hub folder in `release/` with a `config.json` and
+`mimi-decoder.mlmodelc` (#15, merged 2026-12-04), so a release pushed there shows up without an app
+update; a first run offers `student_heads_coreml6`. It copied `LM.swift` and `NeuralLM.swift` as
+they were before #219, since split into `HibikiConfig.swift`, `NeuralLM.swift` and
+`NeuralLM+Host.swift`: a re-sync copies all three.
+The headphones mode, the voice gate's room margin and the sentence stop below are #18 (merged
+2026-12-04).
+
+The loop (`SpeechLive/`): `AudioIO` (mic and speaker) → `Listener` and `VoiceGate` (Silero VAD) →
+`Interpreter`, one turn per stretch of speech: a turn starts at the first frame the gate passes and
+its input ends when the gate closes (1.6 s, `hang`, after the last speech); then the source EOS and
+silence (the drain) until the model ends, and a fresh session for the next turn. `--file NAME` plays
+Documents/NAME through the same gate and loop (`-model NAME` picks a model for that launch,
+`-showDetails YES` saves the session's `.jsonl`); `--remote` takes start and stop from the Mac
+(`devicectl device notification post --name com.huybik.speechlive.start` or `.stop`).
+
+## Choices
+
+Measured on the heads release on the iPhone 13 Pro Max:
+
+- **Sampling as `lm_gen_config` says** (0.8 / top 250; the Mac app forces 0.4 / 25): 10 FLEURS dev
+  sentences each way, 2 reps in ABBA order, chrF tied (0.8 − 0.4 per sentence +0.7 ± 8.4, 95% −2.8
+  to +4.4); 0.8 ended 13 of 40 turns on its end of text against 6 and never left an EN→VI turn in
+  English (0.4 did twice), but wrote more junk words. Files:
+  `/Volumes/data/hibiki-zero-evals/mac/npu-agree/phone/speechlive-sampling-2026-11-25/`.
+- **The −20 dBFS level stage stays**: at +14 dB ([the level-stage test](exposure-bias-runs.md#the-level-stage-test))
+  EN→VI fell to 32.8 chrF over three runs against 38.6 (p ≈ 0.03), mostly mistranslation; VI→EN
+  37.4 against 39.0. On 870 s of noise alone the gate opened once and wrote nothing (`level-d27d931/`).
+- **Apple's voice processing** on the mic while the phone's speaker plays (`AudioIO`,
+  `setVoiceProcessingEnabled`, gain control off; the depformer student, 2026-11-15): while only the
+  phone spoke, the mic's median was −87 dBFS (the room −48, the clips −19), the gate opened on 2% of
+  those frames and the phone's voice started no turn; a clip played over it came through 7 dB quieter
+  and still opened the gate. Its cost to translation is unmeasured.
+
+## Voice gate
+
+Silero scores the levelled mic (threshold 0.5), and a frame counts as speech only where its raw peak
+stands 12 dB over the room (`VoiceGate.margin`). The room follows the quietest frame peaks from
+−40 dBFS: it rises at most 1.5 dB a second, 0.5 on frames that count as speech, and falls at most
+6 dB a second. Without the margin, other people's voices held the gate open: Silero hears them as
+speech, at any threshold. Each rate below was forced by a test the others failed; rerun all of them
+(`variants.py`) before changing one.
+
+- **Why** (2026-12-04, gate alone, 40 giga-heldout clips of 1.5–4 s at −8 dBFS peak, 2 s into a room
+  and 10 s after): steady held-out OpenSLR 28 rooms at −60, −42, −32 and −24 dBFS (frame-peak
+  median) never fooled the old gate (closes 1.64 s after the speech, no turn on the room alone);
+  six other giga voices at −32 did: 21 room-only turns (69 s heard), the speaker's turn closing only
+  when the track ended (p90 10 s). Threshold 0.95 still left 13; a 2-of-3-frames onset did nothing.
+- **Margin 12 dB**: babble room-only turns 21 → 3, the speaker's turn closes p90 1.62 s; no clip lost
+  at any level, nor with the speaker 12 dB quieter (−20 dBFS; babble then 6 room-only turns, the
+  turn closing p90 1.52 s). 14 dB lost clips in the loudest room once a 2-frame onset joined it;
+  8 and 10 left 23 and 7 babble turns. On the phone's 11 recorded mic sessions the turns stayed the
+  same 15; one started 0.7 s later, at the loud onset, where the old gate had opened on −45 dBFS
+  breath.
+- **The fall limit**: voice processing leaves dips near −70 dBFS between sounds, so a room level
+  that fell to them at once sat a median 29 dB under the room (frames −90 to −30 dBFS) in the
+  phone's 11 mic sessions, 7 dB with the limit. One talker at the next table (other giga clips with
+  0.3–1.5 s pauses over a −70 dBFS floor, frame peaks p50 −34, p90 −18 dBFS) held the speaker's turn
+  open to the track's end without it (p50 10 s), 1.6 s with it; the steady rooms and babble were
+  unchanged (babble room-only turns 3 → 0), the phone sessions kept their 15 turns. A talker that
+  near still opens turns of their own either way (45 with the limit): the gate cannot tell them
+  from the speaker by level. The dips are not single frames (runs of 14–20+ frames under the
+  session median − 15 dB are common), so a filter over short dips cannot replace the limit.
+- **The speech rise**: rising at the full 1.5 dB/s on the speaker's own frames, with the fall limit,
+  the room climbed to −18 dBFS through 60 s monologues of the test clips with 0.2 s pauses and cut
+  the speaker off after 29–38 s (42–60% of speech frames lost). Held still on speech instead, it
+  never rose under babble that Silero calls speech: six voices at −20 dBFS (frame-peak median) held
+  the gate open for a whole 79 s track, and clips in −24 dBFS babble closed p50 9.9 s after the
+  speech. At 0.5 dB/s: monologues one turn (≤ 23% of speech frames lost, the hang bridging them,
+  also over 3 minutes), babble-only tracks at −20/−24/−28 open 15.7/9.8/2.2 s at the start, clips
+  in −24 dBFS babble close p50 4.4 s, the −32 babble, steady rooms, the far speaker and the phone's
+  15 turns as before. 0.75 dB/s cut babble a little more but lost 39% of a noisy monologue's speech
+  frames; a rolling 10th percentile of 5–10 s of peaks missed 36 of 40 far-speaker clips in the
+  loud room. Babble louder than −28 dBFS still holds the gate at a session's start.
+- **The final gate and turn ending with the model** (slices release, seed 1; app → final): quiet
+  67.66 → 68.39, room 66.06 → 65.99, noisy 67.41 → 68.08, loud 64.93 → 65.39, babble 61.00 → 66.69
+  (words per reference word 1.23 → 1.01, room-only words 5.0 → 0 a clip), all five 65.39 → 66.92;
+  the next-table talker 41.57 → 56.39 (words per reference word 3.94 → 1.73; its phrases now make
+  turns of their own, 17 words a clip, where they filled the speaker's). The phone's recordings (3
+  seeds, 45 turns): slices 537 → 451 words (29 turns ended `sentence`), wide12k 541 → 499 (33).
+  Wide12k, quiet and babble, margin and sentence stop without the fall limit: 68.38 → 70.17 and
+  61.04 → 63.63, words after the speech's end 2.90 → 0.95 and 1.85 → 0.72 a clip. Files in
+  `results/{base,final}_slices`, `talker_*`, `pairs_final_slices`, `phone_final_*`, `{app,new}_wide`.
+- **The margin alone with the model** (slices release, seed 1, no fall limit yet): babble chrF 61.00 →
+  65.64, words per reference word 1.23 → 1.04, words of room-only turns 5.0 → 0.7 a clip; quiet, room,
+  noisy and loud moved ≤ 0.9 (one seed).
+
+## Ending a turn
+
+After the source EOS the drain stops at the model's text EOS, at 100 frames, after 62 frames once 12
+pass without a word (the Mac app's rule), or, since 2026-12-04, once 12 frames pass without a word
+after text that ends a sentence (`.?!`; logged `sentence`). The students finish a short turn's
+translation 1.5–3.5 s after the speech and seldom write the EOS, then invent new sentences after a
+pause ("…what are you doing? He backed. He asked me what you were about."): the user's report,
+"nói câu tiếng việt ngắn nó k stop, nói lung tung tiếp". The Mac app's count of the drain from the
+last speech, not the gate's close, changed nothing measurable.
+
+- **The pause**: on the phone's recordings (3 seeds, 45 turns), a speaker's next sentence started
+  0.5 and 0.9 s after a sentence's end (counted from the later of the end and the gate's close),
+  invented ones 1.0–2.8 s. 12 frames (0.96 s) cut 13 turns, each an invented tail as far as read; 6
+  frames also cut those two real sentences; stopping at the sentence's end at once cut "Dr. | To
+  Lam" and "14. | 0 billion".
+- **Two sentences in one turn** (each clip, a 0.5 s pause, one of the 16 shortest; 3 seeds, 120
+  turns): chrF 64.26 → 64.39 simulated, 3 turns cut, each an invented tail; 64.39 in the loop with
+  the final gate (words per reference word 1.02), so no real second sentence lost.
+- The simulation and the loop agree: the sentence stop simulated on the margin-12 run and the same
+  rules run in the loop both scored 66.59 chrF over the five conditions.
+- **What it cannot stop**: an invented sentence begun within 12 frames of a real one. The wide12k
+  student often does (on the 10.04 recording "…doing? +5 frames He returned, just over five
+  minutes…"); on the phone it wrote "Hello, are you fine? What are you doing? Thank you for coming
+  here." and stopped `quiet` at 72 frames. Two scaled stops were simulated and dropped: stopping 3
+  frames after a sentence once the turn has r words per second of speech cut a real sentence ("What
+  are you like today?", the 22.45 recording's "hôm nay bạn cảm thấy thế nào", at r 2.5 and 3) for
+  ≤ 30 words in all; stopping 3 frames after a sentence that ends 2–3.5 s after the last speech cut
+  ≤ 13 words. Only a student that writes its EOS ends these turns.
+
+## Headphones
+
+With headphones on (wired, or Bluetooth as A2DP; `.allowBluetoothA2DP`, never HFP), the translation
+plays in them and the iPhone's microphone listens (`setPreferredInput` the built-in mic, so a wired
+headset's mic is passed over); voice processing is off there, with no echo to remove, and on again
+when the route returns to the speaker. `AudioIO` restarts the engine on a route change only when
+voice processing no longer fits the route (a check on the input too could loop, a route refusing the
+iPhone mic restarting it on every notification), and on `AVAudioEngineConfigurationChange` only if
+the engine is stopped, so one device change restarts once. Headphones taken off mute the player on
+the notification's own thread until the restart turns voice processing back on; buffers a restart
+flushes do not count as played (`generation`). After Stop the microphone stays off through restarts.
+A restart stops the player node as well as the engine: the engine's stop leaves the node reporting
+it plays, so its `play()` did nothing and the translation stayed silent (reproduced on the Mac).
+Buffers are scheduled outside `lock`, since the node's stop waits on render callbacks that take it
+(a deadlock with the interpreter thread scheduling under it, also reproduced).
+
+Not yet run with headphones on the phone (2026-12-04). Known gaps: a Bluetooth speaker or car
+stereo plays as A2DP too, so it counts as headphones and voice processing goes off while it plays
+aloud; USB-C earbuds (`.usbAudio`) are not detected; a buffer scheduled during a restart plays
+uncounted, so the end of a session can close up to a lead early.
+
+## Replay on the Mac
+
+A scratch SwiftPM tool linking the app's `HibikiCore` and a copy of its `VoiceGate` runs the gate and
+`Interpreter`'s turn loop over WAVs and prints each turn's pieces with their frame (`--gate-only`,
+`--margin`, `--fall-db`, `--room-hold`, `--speech-rise-db`, `--sentence-stop`, `--drain-from speech`;
+the app's gate is `--margin 12 --fall-db 0.48 --room-hold --speech-rise-db 0.5`). Python drivers
+build the noisy, talker, loud-babble and monologue tracks, score chrF against giga-heldout's English
+(`evaluate.py`, which reuses a `results/NAME.jsonl` that exists: delete it after changing the gate),
+and compare gate variants on every track (`variants.py`). Scripts, inputs and results:
+`/Volumes/data/hibiki-zero-evals/mac/speechlive-gate-2026-12-04/`. A rule that stops a turn earlier
+only drops the text written after its stop, so cutting recorded pieces simulates it exactly.

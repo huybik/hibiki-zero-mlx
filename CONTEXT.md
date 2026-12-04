@@ -118,7 +118,8 @@ inference/ (Apple Silicon)
 | Vietnamese tokenizer swap | [vi-tokenizer](docs/agent-memory/vi-tokenizer.md) | `training/vi_tokenizer/` |
 | The 3B teacher's next round | [teacher-next](docs/agent-memory/teacher-next.md) | `restart.sh`, `grpo_launch.sh` |
 | **Phone students** | | |
-| Any phone student: which ships, cut, distillation, on-policy, 6-bit, export, Speech Live | [phone-student](docs/agent-memory/phone-student.md) | `student/{cut,palettize}.py` |
+| Any phone student: which ships, cut, distillation, on-policy, 6-bit, export | [phone-student](docs/agent-memory/phone-student.md) | `student/{cut,palettize}.py` |
+| Speech Live, the iPhone app: its voice gate, turn ending, headphones | [speech-live](docs/agent-memory/speech-live.md) | onevoice-ai-challenge `apps/ios/` |
 | The parallel-heads student and its runs | [student-heads](docs/agent-memory/student-heads.md) | `student/heads.py` |
 | The slices student: design, recipe, speed | [student-slices](docs/agent-memory/student-slices.md) | `student/slices.py`, `restart.sh` |
 | The slices runs, release, voice, wide slices | [slices-runs](docs/agent-memory/slices-runs.md) | `runs/both_slices_z` |

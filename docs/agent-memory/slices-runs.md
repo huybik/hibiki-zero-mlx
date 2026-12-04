@@ -213,7 +213,7 @@ within sampling noise.
 
 ## Speech Live
 
-The app ([phone-student](phone-student.md#speech-live)) counts a `depformer_parallel` folder complete
+The app ([speech-live](speech-live.md)) counts a `depformer_parallel` folder complete
 with `lm-depformer.mlmodelc` and `lm-depformer-embeddings.bin` (reading both mapped tables through at
 load). iPhone 13 Pro Max, `--file two-turns-vi.wav`, wired, thermal fair or nominal, two runs: 60 and
 58 ms a frame (p50; p90 67 / 62, max 95 / 84), the Core ML LM all of it, ≤ 0.6 s behind, first words

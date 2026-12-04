@@ -75,7 +75,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
   `release/student_heads_coreml6`, the slices student's `release/student_slices_coreml6`
   ([slices-runs](slices-runs.md#release)) or the 3B's `release/twoway_grpo1400_coreml6`
   ([lm-npu](lm-npu.md#the-3b)) and samples as `lm_gen_config` says
-  ([phone-student](phone-student.md#speech-live)). Its screen shares the GPU with
+  ([speech-live](speech-live.md)). Its screen shares the GPU with
   Mimi's encode, which a hot phone runs short of ([lm-npu](lm-npu.md#speed)).
 
 ## Parity
