@@ -22,13 +22,15 @@ training/ (CUDA boxes; the Mac voices and publishes the EN-VI dataset and can bu
 inference/ (Apple Silicon)
   checkpoint ─► tools/convert_mlx ─► weights/ ─► main.py, hibiki_mlx/ (MLX), macos/ app, tools/gate
   student ─► tools/export_lm_coreml, Mimi ─► tools/export_mimi_coreml ─► swift/ (Core ML LM, iOS)
+  student, teacher ─► onevoice-ai-challenge's ONNX + AI Hub w8/w4a16 build ─► android/ (Snapdragon NPU)
 ```
 
 - `training/` also holds `h100.sh`, shared `paths.py`, `hub.py`, `decode_attention.py`, `audio/`
   and `vi_tokenizer/`. Run modules from the repo root as `python -m training.<package>.<module>`;
   each docstring says what it does and how to run it.
 - `inference/`: `main.py`, `hibiki_mlx/` (its LM in `lm/`, vendored from moshi-mlx), `tools/`
-  (`python -m inference.tools.<tool>`), `macos/`, `swift/`.
+  (`python -m inference.tools.<tool>`), `macos/`, `swift/`, `android/` (Speech Live for Android,
+  a Gradle project).
 - `docs/`: the pod guide (`finetune.md`), the technical report, the vision, and these notes.
 - Gitignored: `weights/`, `data/` (pairs, caches), `runs/`, `translations/`.
 
@@ -104,6 +106,7 @@ inference/ (Apple Silicon)
 | Swift runtime, iOS bench app, on-device tests | [swift-runtime](docs/agent-memory/swift-runtime.md) | `inference/swift/` |
 | Mimi on the Neural Engine | [mimi-npu](docs/agent-memory/mimi-npu.md) | `tools/{mimi_step,export_mimi_coreml}.py` |
 | A student's LM or the 3B on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |
+| Speech Live for Android: the student and the 3B on Snapdragon NPUs | [android-app](docs/agent-memory/android-app.md) | `inference/android/` |
 | **Training** | | |
 | SFT trainer: streams, defaults, objective, schedules | [sft-training](docs/agent-memory/sft-training.md) | `training/finetune/` |
 | Launcher, checkpoints, resume, HF recovery sync | [sft-recovery](docs/agent-memory/sft-recovery.md) | `h100.sh`, `finetune/{checkpoints,hf_sync,run_files}.py` |
