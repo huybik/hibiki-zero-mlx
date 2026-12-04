@@ -1,13 +1,15 @@
 import CoreML
 import Foundation
 
-/// A phone student's LM in Core ML, on the Neural Engine by default: the models
+/// A Hibiki-Zero LM in Core ML, on the Neural Engine by default: the models
 /// `inference/tools/export_lm_coreml.py` writes from `lm_step.py`. The audio comes from the
-/// parallel heads (`lm-heads.mlmodelc`) or a `depformer_parallel` model's depformer
-/// (`lm-depformer.mlmodelc`, one call for all slices with in-graph top-k Gumbel-max sampling).
+/// parallel heads (`lm-heads.mlmodelc`) or the depformer (`lm-depformer.mlmodelc`, one call for
+/// all slices with in-graph top-k Gumbel-max sampling).
 ///
 ///     host:   x = text_emb[text] + sum of audio_embs[q][audio q]     (lm-embeddings.bin, fp16)
 ///     trunk:  x, cos, sin, mask, slot -> hidden, text_logits        (KV cache: Core ML state)
+///             (or its chunks in order, `lm_coreml.trunk`, each with its own cache: those
+///              before the last return the residual stream, the next one's x)
 ///     host:   text token sampled
 ///     heads:  hidden, text_emb[sampled text] -> audio_logits [dep_q, card]; sampled
 ///   or:
@@ -20,10 +22,11 @@ import Foundation
 /// `start` returns at once and the caller's codec work overlaps it.
 final class NeuralLM {
     let cfg: HibikiConfig
-    private let trunk: MLModel
-    /// The parallel heads; nil for a depformer_parallel model, which has `depformer`.
+    /// The trunk's chunks in order (most models have one).
+    private let trunks: [MLModel]
+    /// The parallel heads; nil for a depformer model, which has `depformer`.
     private let heads: MLModel?
-    /// A depformer_parallel model's depformer (`lm-depformer.mlmodelc`); nil for the heads.
+    /// The depformer (`lm-depformer.mlmodelc`); nil for the heads.
     private let depformer: MLModel?
     /// The depformer's input table (slice 0's) [text_card + 1, d], memory-mapped, and its row of
     /// the sampled text, the depformer's `emb`.
@@ -33,8 +36,9 @@ final class NeuralLM {
     /// 65,536-entry quantile LUT (128 KB, pre-scaled by `temp`) using 4 lookups per 64-bit RNG step.
     private let depformerNoise: MLMultiArray?
     let gumbelLUT: [Float16]
-    /// The KV cache; nil only while `reset` replaces it, so two never coexist (172 MB each).
-    private var state: MLState?
+    /// Each trunk chunk's KV cache; empty only while `reset` replaces them, so two never coexist
+    /// (172 MB for a 14-layer trunk).
+    private var states: [MLState] = []
     /// The input tables, memory-mapped: text_emb [text_card + 1, dim], then each audio_embs
     /// [card + 1, dim].
     let tables: Data
@@ -56,14 +60,16 @@ final class NeuralLM {
         let file = directory.modelFile
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits
-        trunk = try MLModel(contentsOf: file("lm-trunk.mlmodelc"), configuration: config)
-        let isDepformer = cfg.audioHeads == "depformer_parallel"
+        trunks = try cfg.lmCoreMLTrunk.map {
+            try MLModel(contentsOf: file("\($0).mlmodelc"), configuration: config)
+        }
+        let isDepformer = cfg.hasDepformer
         heads = isDepformer ? nil : try MLModel(contentsOf: file("lm-heads.mlmodelc"), configuration: config)
         depformer = isDepformer
             ? try MLModel(contentsOf: file("lm-depformer.mlmodelc"), configuration: config) : nil
         depformerTable = isDepformer
             ? try Data(contentsOf: file("lm-depformer-embeddings.bin"), options: .alwaysMapped) : nil
-        state = trunk.makeState()
+        states = trunks.map { $0.makeState() }
         tables = try Data(contentsOf: file("lm-embeddings.bin"), options: .alwaysMapped)
         let rows = cfg.textCard + 1 + cfg.nQ * (cfg.card + 1)
         guard tables.count == rows * cfg.dim * MemoryLayout<Float16>.size else {
@@ -80,13 +86,17 @@ final class NeuralLM {
             throw HibikiError.unsupported("lm-depformer top_k \(baked) for lm_gen_config top_k \(sampling.topK)")
         }
         let half = cfg.dim / cfg.numHeads / 2
-        var inputs: [(MLModel, String, [Int])] = [
-            (trunk, "x", [1, cfg.dim]), (trunk, "cos", [1, half]), (trunk, "sin", [1, half]),
-            (trunk, "mask", [1, cfg.context]), (trunk, "slot", [1]),
-        ]
-        var outputs: [(MLModel, String, [Int])] = [
-            (trunk, "hidden", [1, cfg.dim]), (trunk, "text_logits", [1, cfg.textCard]),
-        ]
+        var inputs: [(MLModel, String, [Int])] = []
+        var outputs: [(MLModel, String, [Int])] = []
+        for trunk in trunks {
+            inputs += [
+                (trunk, "x", [1, cfg.dim]), (trunk, "cos", [1, half]), (trunk, "sin", [1, half]),
+                (trunk, "mask", [1, cfg.context]), (trunk, "slot", [1]),
+            ]
+            outputs += trunk === trunks.last
+                ? [(trunk, "hidden", [1, cfg.dim]), (trunk, "text_logits", [1, cfg.textCard])]
+                : [(trunk, "residual", [1, cfg.dim])]
+        }
         if let heads {
             inputs += [(heads, "hidden", [1, cfg.dim]), (heads, "text", [1, cfg.dim])]
             outputs += [(heads, "audio_logits", [cfg.depQ, cfg.card])]
@@ -135,8 +145,8 @@ final class NeuralLM {
     func reset() {
         queue.sync {
             frame = 0
-            state = nil
-            state = trunk.makeState()
+            states = []
+            states = trunks.map { $0.makeState() }
             closeMask()
         }
     }
@@ -178,10 +188,15 @@ final class NeuralLM {
         }
         fillTrunkInputs(text: textIn, audio: audioIn)
         busy.host += lap()
-        let out = try trunk.prediction(
-            from: MLDictionaryFeatureProvider(dictionary: [
-                "x": x, "cos": cos, "sin": sin, "mask": mask, "slot": slot,
-            ]), using: state!)
+        var input = x
+        var out: MLFeatureProvider!
+        for (trunk, state) in zip(trunks, states) {
+            out = try trunk.prediction(
+                from: MLDictionaryFeatureProvider(dictionary: [
+                    "x": input, "cos": cos, "sin": sin, "mask": mask, "slot": slot,
+                ]), using: state)
+            if trunk !== trunks.last { input = out.featureValue(for: "residual")!.multiArrayValue! }
+        }
         busy.trunk += lap()
         let hidden = out.featureValue(for: "hidden")!.multiArrayValue!
         let textToken = textSampler(rows(out.featureValue(for: "text_logits")!.multiArrayValue!)[0], using: &rng)

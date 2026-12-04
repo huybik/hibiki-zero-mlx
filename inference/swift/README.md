@@ -1,11 +1,11 @@
 # Swift runtime
 
-Hibiki-Zero's phone students in Swift, for macOS and iOS: the LM runs as Core ML, on the Neural
-Engine by default, beside it Mimi encodes in MLX on the GPU and decodes on the Neural Engine. It
-runs the model directories `inference/tools/export_lm_coreml.py` writes (`lm_coreml` in
-`config.json`: the parallel-heads student, or a `depformer_parallel` slices student), plus Mimi's
-decoder as a compiled Core ML model (`mimi-decoder.mlmodelc`, below). MLX models (upstream's 3B,
-the two-way model) run in Python ([mlx-inference](../../docs/agent-memory/mlx-inference.md)).
+Hibiki-Zero in Swift, for macOS and iOS: the LM runs as Core ML, on the Neural Engine by default,
+beside it Mimi encodes in MLX on the GPU and decodes on the Neural Engine. It runs the model
+directories `inference/tools/export_lm_coreml.py` writes (`lm_coreml` in `config.json`: the
+parallel-heads student, a `depformer_parallel` slices student, or the two-way 3B), plus Mimi's
+decoder as a compiled Core ML model (`mimi-decoder.mlmodelc`, below). MLX models run in Python
+([mlx-inference](../../docs/agent-memory/mlx-inference.md)).
 
 ```text
 Package.swift          SwiftPM package, mlx-swift pinned
@@ -17,8 +17,9 @@ HibikiBench/           iOS app that runs Bench on a phone
 ## Core ML LM
 
 The LM is exported from the bf16 staging: for the heads student two models a frame, the text
-sampled between them; for a `depformer_parallel` model the trunk and one depformer model
-(`lm-depformer.mlmodelc`, every slice with in-graph top-k Gumbel-max sampling)
+sampled between them; for a depformer model (a slices student, the 3B) the trunk and one
+depformer model (`lm-depformer.mlmodelc`, every slice with in-graph top-k Gumbel-max sampling).
+The 3B's 28-layer trunk is two models of 14 layers, `lm-trunk-0` and `lm-trunk-1`, called in turn
 ([lm-npu](../../docs/agent-memory/lm-npu.md)). From the repo root:
 
 ```sh
