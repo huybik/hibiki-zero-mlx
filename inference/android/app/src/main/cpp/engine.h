@@ -7,6 +7,7 @@
 // scripts/export_phone_host.py writes beside the host files.
 #pragma once
 
+#include <android/log.h>
 #include <dirent.h>
 
 #include <algorithm>
@@ -405,7 +406,14 @@ struct Engine {
                                                      {"htp_performance_mode", "burst"}};
     so.AppendExecutionProvider("QNN", qnn);
     auto load = [&](const std::string& n) {
-      graphs.emplace_back(new Graph(env, dir, n, so));
+      auto t0 = std::chrono::steady_clock::now();
+      try {
+        graphs.emplace_back(new Graph(env, dir, n, so));
+      } catch (const Ort::Exception& e) {
+        throw std::runtime_error(n + ": " + e.what());
+      }
+      __android_log_print(ANDROID_LOG_INFO, "SpeechLive", "loaded %s in %.0f ms", n.c_str(),
+                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       return graphs.back().get();
     };
     enc_g = load("mimi_encoder_cb16");

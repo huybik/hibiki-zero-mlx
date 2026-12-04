@@ -35,21 +35,16 @@ shows up too.
 | Snapdragon 8 Elite Gen 5 | SM8850 | `anquachdev/connect-hibiki-zero-vi` `snapdragon/8-elite-gen5` | `snapdragon/host` |
 
 The graphs come from onevoice-ai-challenge's build ([scripts/README.md](https://github.com/anthoai97/onevoice-ai-challenge/blob/main/scripts/README.md#build-the-8-bit-phone-graphs),
-commit `abea4df`), unchanged: the 3B exported to ONNX in 7 graphs (5 temporal parts, 2 depformer
-chunks for the first 8 audio codebooks) and Mimi's encoder (16 codebooks) and decoder (8),
-calibrated on 9 real Vietnamese and English clips, quantized to w8a16 and compiled on
-[Qualcomm AI Hub](https://workbench.aihub.qualcomm.com/) with QAIRT 2.50. A new chip needs only
-its compile: the AI Hub device (`qai-hub list-devices`) and an output folder, for example the
-8 Gen 1's:
+commit `abea4df`): the 3B exported to ONNX in 7 graphs (5 temporal parts, 2 depformer chunks for
+the first 8 audio codebooks) and Mimi's encoder (16 codebooks) and decoder (8), calibrated on 9
+real Vietnamese and English clips, quantized to w8a16 and compiled on
+[Qualcomm AI Hub](https://workbench.aihub.qualcomm.com/) with QAIRT 2.50 (pass
+`--qairt_version 2.50` to every compile and link: AI Hub's default binaries do not load on the
+app's 2.50 runtime).
 
-```sh
-python scripts/aihub_profile.py --graphs mimi_encoder_cb16 mimi_decoder_cb8 --precision fp16 \
-  --devices "Samsung Galaxy S22 (Family)"
-python scripts/aihub_phone_build.py --device "Samsung Galaxy S22 (Family)" --out build/phone_8gen1
-```
-
-Upload `build/phone_<chip>/` to the Hub beside the others and add its row to
-`ModelStore.releases`.
+The 8 Gen 1's NPU (HTP v69) cannot multiply two 16-bit activations, so its graphs first go
+through `v69_attention.py`, which runs attention's two MatMuls in fp16. Its 9 graphs need 3.7 GB
+of NPU memory and one process maps about 2 GB, so the 8 Gen 1 does not load the model yet.
 
 ## Build and install
 

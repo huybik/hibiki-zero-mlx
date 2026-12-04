@@ -84,8 +84,6 @@ mimi_step.py (PyTorch, fp32 exact) ─► export_mimi_coreml.py ─► mimi-deco
 
 ## Qualcomm
 
-- Android has no MLX, so a Qualcomm phone needs another runtime for the LM too (ExecuTorch with
-  the QNN backend, or ONNX Runtime with the QNN execution provider). `mimi_step.py` is the
-  pilot of that path: the same module goes to ONNX and then QNN. Check every layer against fp32
-  on the target before trusting it, as the Neural Engine's encoder showed; Qualcomm AI Hub
-  compiles and profiles on hosted Snapdragon phones.
+- The Android app runs the two-way 3B and Mimi on the Hexagon NPU through ONNX Runtime's QNN
+  execution provider, from onevoice-ai-challenge's ONNX graphs (Mimi's encoder and decoder in
+  fp16, the LM in w8a16), compiled on Qualcomm AI Hub → [android-app](android-app.md).
