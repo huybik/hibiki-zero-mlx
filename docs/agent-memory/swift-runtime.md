@@ -33,11 +33,12 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
     Python's `hibiki_mlx/level.py`, equal sample for sample; `reset` starts its stream again;
     [sft-evaluation](sft-evaluation.md#input-level)).
 - Only a directory `export_lm_coreml.py` wrote runs: `HibikiConfig.validate` refuses a
-  `config.json` without `lm_coreml`, or whose `audio_heads` is not `parallel` or
-  `depformer_parallel`. `config.json` must also name `tokenizer_name` and `lm_gen_config`, which
-  sets the samplers. MLX LMs (upstream's 3B, the two-way model) run in Python
+  `config.json` without `lm_coreml`, or whose `audio_heads` is neither absent (moshi's depformer,
+  the 3B) nor `parallel` or `depformer_parallel`. `config.json` must also name `tokenizer_name`
+  and `lm_gen_config`, which sets the samplers. MLX LMs run in Python
   ([mlx-inference](mlx-inference.md)): on the A15's GPU the 3B misses the 80 ms frame even cut
-  down ([Device test](#device-test)).
+  down ([Device test](#device-test)); the two-way 3B runs here as Core ML
+  ([lm-npu](lm-npu.md#the-3b)).
 - `Translator.Output.text` is what the frame's token completes: `TextDecoder` assembles UTF-8
   from byte-fallback pieces (`<0xE1>`, type BYTE) across frames, as `TextDecoder` in
   `hibiki_mlx/text.py` does, an invalid sequence as U+FFFD; `flush` returns the rest. Fed the same
@@ -71,8 +72,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
 - Speech Live, the iPhone app in [onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge)
   (`apps/ios/`), copies `HibikiCore` by hand, adding `Translator.mlxMemoryMB()` and keeping the
   −20 dBFS level stage (+14 dB cost the phone EN→VI). It downloads the heads student's Core ML
-  `release/student_heads_coreml6` or the slices student's `release/student_slices_coreml6`
-  ([slices-runs](slices-runs.md#release)) and samples as `lm_gen_config` says
+  `release/student_heads_coreml6`, the slices student's `release/student_slices_coreml6`
+  ([slices-runs](slices-runs.md#release)) or the 3B's `release/twoway_grpo1400_coreml6`
+  ([lm-npu](lm-npu.md#the-3b)) and samples as `lm_gen_config` says
   ([phone-student](phone-student.md#speech-live)). Its screen shares the GPU with
   Mimi's encode, which a hot phone runs short of ([lm-npu](lm-npu.md#speed)).
 

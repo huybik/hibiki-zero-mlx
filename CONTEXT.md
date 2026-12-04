@@ -1,6 +1,6 @@
 # Hibiki MLX — project context
 
-Last verified: 2026-11-29
+Last verified: 2026-12-04
 
 ## Purpose
 
@@ -41,7 +41,9 @@ inference/ (Apple Silicon)
   conversational English in English ([two-way](docs/agent-memory/two-way.md#wrong-language)).
 - The phone runs the slices student, 6-bit Core ML (`release/student_slices_coreml6/`), in Speech
   Live; wider slices are on trial for its voice
-  ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)).
+  ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)). The whole 3B runs
+  on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
+  on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
 - The teacher's next round has run its gates; the data gate failed on quiet clips and the full
   SFT waits for the user ([teacher-next](docs/agent-memory/teacher-next.md)). The YODAS pilot showed
   no gain; the user then chose ~40k h of real speech, half each language, by
@@ -101,7 +103,7 @@ inference/ (Apple Silicon)
 | MLX runtime, conversion, quantization, gate, macOS app | [mlx-inference](docs/agent-memory/mlx-inference.md) | `inference/` but `swift/` |
 | Swift runtime, iOS bench app, on-device tests | [swift-runtime](docs/agent-memory/swift-runtime.md) | `inference/swift/` |
 | Mimi on the Neural Engine | [mimi-npu](docs/agent-memory/mimi-npu.md) | `tools/{mimi_step,export_mimi_coreml}.py` |
-| A student's LM on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |
+| A student's LM or the 3B on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |
 | **Training** | | |
 | SFT trainer: streams, defaults, objective, schedules | [sft-training](docs/agent-memory/sft-training.md) | `training/finetune/` |
 | Launcher, checkpoints, resume, HF recovery sync | [sft-recovery](docs/agent-memory/sft-recovery.md) | `h100.sh`, `finetune/{checkpoints,hf_sync,run_files}.py` |
@@ -148,7 +150,8 @@ inference/ (Apple Silicon)
 - Upstream model: https://huggingface.co/kyutai/hibiki-zero-3b-pytorch-bf16
 - Run recovery repo (`HIBIKI_HF_REPO`): https://huggingface.co/huybik/hibiki-zero-vi-full-sft;
   its `release/twoway_grpo1400/` is the shipping two-way model, and `release/student_heads_coreml6/`
-  and `release/student_slices_coreml6/` the phone students in Core ML, each with a card.
+  and `release/student_slices_coreml6/` the phone students in Core ML, and
+  `release/twoway_grpo1400_coreml6/` the 3B in Core ML, each with a card.
 - Training caches: https://huggingface.co/datasets/huybik/hibiki-zero-vi-full-sft
 - EN-VI speech and text pairs: https://huggingface.co/datasets/anquachdev/common-vi-en
 - Real-Vietnamese tranche: https://huggingface.co/datasets/anquachdev/en-vi-speech-20k (gated,
