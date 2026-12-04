@@ -120,7 +120,8 @@ What each stage changed for the plan (its section in brackets):
     `/workspace/logs/synth.log`). The host lost its network 23:35–23:54 UTC+7 and the run stopped on a download;
     `/workspace/gen40k/synth_all.sh` now reruns a failed try (20 at most, each skips what is written), as a
     multi-day job's script should. That failure's traceback printed `HF_TOKEN_AN` from aria2c's command line:
-    scrubbed from the log; `yodas.download` now gives it on aria2c's stdin, and the user was told to rotate it.
+    scrubbed from the log; `yodas.download` now gives it on aria2c's stdin. Not rotated: the user keeps it while it
+    still works (2026-12-04: "dont need rotation if can still access"), so voicing does not wait for a new one.
   - Its shards first came every ~20 s with the cutters and the GPU half idle: the main process inflated each
     shard's one gzip stream and handed ~2 GB of WAV to the cutters, a full core. Now the fetch inflates it to a
     plain tar (zlib, ~7 s, two shards ahead, `yodas.FETCHES`) and each cutter reads its own video by offset
