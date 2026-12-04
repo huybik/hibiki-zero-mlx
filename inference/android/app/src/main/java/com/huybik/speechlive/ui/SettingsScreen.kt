@@ -59,7 +59,10 @@ private val SHEET = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
 @Composable
 fun SettingsScreen(store: ModelStore, session: LiveSession, onDone: () -> Unit) {
     BackHandler(onBack = onDone)
-    LaunchedEffect(Unit) { store.refresh() }
+    LaunchedEffect(Unit) {
+        store.refresh()
+        store.loadReleases()
+    }
     var removing by remember { mutableStateOf<ModelStore.Model?>(null) }
     val version = LocalContext.current.let { it.packageManager.getPackageInfo(it.packageName, 0).versionName ?: "" }
     Box(Modifier.fillMaxSize().padding(top = 10.dp).background(Color(0xFF0B0E18), SHEET)) {
@@ -78,16 +81,17 @@ fun SettingsScreen(store: ModelStore, session: LiveSession, onDone: () -> Unit) 
                 Section(
                     header = "Model",
                     footer = when {
-                        store.forThisPhone.isEmpty() ->
-                            "No model is built for this phone's chip (${store.soc}) yet. Models run on " +
-                                ModelStore.releases.joinToString { it.chip } + "."
-                        store.forThisPhone.any { r -> store.models.none { it.name == r.name } } ->
+                        store.chip == null ->
+                            "No model is built for this phone's chip (${store.soc}). Models run on " +
+                                ModelStore.chips.values.joinToString { it.name } + "."
+                        store.releasesError != null -> store.releasesError
+                        store.releases.any { r -> store.models.none { it.name == r.name } } ->
                             "Keep Speech Live open while a model downloads; Wi-Fi is best."
                         else -> null
                     },
                 ) {
-                    val rows = store.forThisPhone.map { r -> r to store.models.firstOrNull { it.name == r.name } } +
-                        store.models.filter { m -> store.forThisPhone.none { it.name == m.name } }.map { null to it }  // copied in over USB
+                    val rows = store.releases.map { r -> r to store.models.firstOrNull { it.name == r.name } } +
+                        store.models.filter { m -> store.releases.none { it.name == m.name } }.map { null to it }  // copied in over USB
                     rows.forEachIndexed { i, (release, model) ->
                         if (i > 0) RowDivider()
                         if (model != null) ModelRow(store, session, model) { removing = it } else ReleaseRow(store, release!!)
@@ -100,7 +104,7 @@ fun SettingsScreen(store: ModelStore, session: LiveSession, onDone: () -> Unit) 
                     ToggleRow("Show performance details", session.showDetails) { session.showDetails = it }
                 }
                 Section(footer = "Speech and translations stay on this phone. The network is used only to download models.") {
-                    InfoRow("Model", "Hibiki-Zero 3B, Vietnamese ⇄ English")
+                    InfoRow("Model", "Hibiki-Zero, Vietnamese ⇄ English")
                     RowDivider()
                     InfoRow("Licence", "CC BY-NC-SA 4.0")
                     RowDivider()

@@ -26,10 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,13 +45,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huybik.speechlive.LiveSession
 import com.huybik.speechlive.ModelStore
+import com.huybik.speechlive.Release
 import com.huybik.speechlive.progressText
 
-/** First run: the model is not on the phone yet. Download it, or copy a model folder in. */
+/** First run: no model is on the phone yet. Choose one to download, or copy a model folder in. */
 @Composable
 fun SetupScreen(store: ModelStore, session: LiveSession) {
     Column(Modifier.fillMaxSize().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -79,30 +83,42 @@ fun SetupScreen(store: ModelStore, session: LiveSession) {
 
 @Composable
 private fun Card(store: ModelStore) {
+    LaunchedEffect(Unit) { store.loadReleases() }
     // A download started in Settings shows here too, if its model was the last one removed.
     val download = store.downloads.entries.firstOrNull()
-    val release = ModelStore.releases.firstOrNull { it.name == download?.key } ?: store.forThisPhone.firstOrNull()
     Column(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(RoundedCornerShape(30.dp)).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         AnimatedContent(download?.value, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "download") { state ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                val chip = store.chip
                 when {
-                    release == null -> Text(
-                        "There is no model for this phone's chip (${store.soc}) yet. Speech Live runs on " +
-                            ModelStore.releases.joinToString { it.chip } + ".",
+                    chip == null -> Text(
+                        "There is no model for this phone's chip (${store.soc}). Speech Live runs on " +
+                            ModelStore.chips.values.joinToString { it.name } + ".",
                         color = Theme.muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                     )
                     state is ModelStore.Download.Running -> Progress(store, state)
-                    state is ModelStore.Download.Failed -> {
-                        Text(state.message, color = Theme.coral, fontSize = 13.sp, textAlign = TextAlign.Center)
-                        DownloadButton("Try Again") { store.startDownload(release) }
-                    }
                     else -> {
-                        DownloadButton("Download the Model · ${release.size}") { store.startDownload(release) }
-                        Text("One time, built for ${release.chip}. Keep Speech Live open while it downloads; Wi-Fi is best.",
-                            color = Theme.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                        if (state is ModelStore.Download.Failed) {
+                            Text(state.message, color = Theme.coral, fontSize = 13.sp, textAlign = TextAlign.Center)
+                        }
+                        val error = store.releasesError
+                        when {
+                            store.releases.isNotEmpty() -> {
+                                Text("Choose a model to download", color = Theme.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Column { store.releases.forEach { ReleaseButton(it) { store.startDownload(it) } } }
+                                Text("One time, built for ${chip.name}. Keep Speech Live open while it downloads; Wi-Fi is best.",
+                                    color = Theme.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                            }
+                            error != null -> {
+                                Text(error, color = Theme.coral, fontSize = 13.sp, textAlign = TextAlign.Center)
+                                Text("Try Again", color = Theme.mint, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { store.loadReleases() })
+                            }
+                            else -> CircularProgressIndicator(color = Theme.mint)
+                        }
                     }
                 }
             }
@@ -117,17 +133,18 @@ private fun Card(store: ModelStore) {
     }
 }
 
+/** A model's row: its name and size; a tap downloads it. */
 @Composable
-private fun DownloadButton(title: String, onClick: () -> Unit) {
+private fun ReleaseButton(release: Release, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().press(interaction).clip(CircleShape).background(Theme.accent)
-            .clickable(interaction, null, onClick = onClick).padding(vertical = 16.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().press(interaction).clickable(interaction, null, onClick = onClick).padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(Icons.Filled.DownloadForOffline, null, tint = Theme.ink)
-        Spacer(Modifier.width(8.dp))
-        Text(title, color = Theme.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(release.name, color = Theme.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(release.size, color = Theme.muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Icon(Icons.Filled.DownloadForOffline, "Download", tint = Theme.mint)
     }
 }
 

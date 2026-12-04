@@ -4,8 +4,10 @@
 v69 cannot multiply two 16-bit activations (the link fails: "incorrect Value 69, expected >= 73"),
 which attention's q·kᵀ and p·v do. This drops the quantize/dequantize pair after every MatMul whose
 inputs are both activations, so those MatMuls run in fp16, and after the reshapes and transposes
-that follow one, since the converter carries an encoding back through them onto the MatMul (p·v's
-output projection runs in fp16 too). Everything else stays w8a16.
+that follow one, since the converter carries an encoding back through them onto the MatMul. The op
+that then takes a float input (p·v's output projection) gets its float weight straight from the
+initializer: through its quantize/dequantize pair the converter makes the weight a graph input.
+Everything else stays w8a16.
 
   python v69_attention.py build/onnx_q/temporal_p0/model.onnx build/onnx_q_v69/temporal_p0.onnx
 
@@ -20,15 +22,18 @@ from pathlib import Path
 import onnx
 
 MOVES = {"Reshape", "Transpose", "Squeeze", "Unsqueeze", "Flatten"}
+QDQ = {"QuantizeLinear", "DequantizeLinear"}
 
 
 def main(src: str, dst: str):
     m = onnx.load(src)
     g = m.graph
+    nodes = list(g.node)  # node identity below is these objects'
     init = {i.name for i in g.initializer}
-    prod = {o: n for n in g.node for o in n.output}
+    outputs = {o.name for o in g.output}
+    prod = {o: n for n in nodes for o in n.output}
     cons = defaultdict(list)
-    for n in g.node:
+    for n in nodes:
         for i in n.input:
             cons[i].append(n)
 
@@ -36,35 +41,53 @@ def main(src: str, dst: str):
         p = prod.get(t)
         if p is None:
             return t in init
-        if p.op_type == "Constant":
-            return True
-        return p.op_type in ("QuantizeLinear", "DequantizeLinear") and weight(p.input[0])
+        return p.op_type == "Constant" or (p.op_type in QDQ and weight(p.input[0]))
 
-    drop = set()
+    def rewire(c, old, new):
+        for k, x in enumerate(c.input):
+            if x == old:
+                c.input[k] = new
+        cons[new].append(c)
+
+    drop = set()  # id() of dropped nodes
 
     def unquantize(t):  # drop the quantize/dequantize pair after t, and after the moves that follow
         (q,) = cons[t]
         assert q.op_type == "QuantizeLinear", (t, q.op_type)
-        drop.add(q.name)
+        drop.add(id(q))
         for dq in cons[q.output[0]]:
             assert dq.op_type == "DequantizeLinear", (t, dq.op_type)
-            drop.add(dq.name)
+            drop.add(id(dq))
             for c in cons[dq.output[0]]:
-                for k, x in enumerate(c.input):
-                    if x == dq.output[0]:
-                        c.input[k] = t
-                cons[t].append(c)
-        cons[t] = [c for c in cons[t] if c.name not in drop]
+                rewire(c, dq.output[0], t)
+        cons[t] = [c for c in cons[t] if id(c) not in drop]
         for c in list(cons[t]):
             if c.op_type in MOVES:
                 unquantize(c.output[0])
+            else:  # a float input: its weights in float too
+                for x in list(c.input):
+                    p = prod.get(x)
+                    if p is not None and p.op_type == "DequantizeLinear" and weight(x):
+                        source = prod.get(p.input[0])
+                        if source is not None and source.op_type == "QuantizeLinear":  # a float weight
+                            rewire(c, x, source.input[0])
 
-    matmuls = [n for n in g.node if n.op_type == "MatMul" and not any(weight(i) for i in n.input)]
+    matmuls = [n for n in nodes if n.op_type == "MatMul" and not any(weight(i) for i in n.input)]
     for n in matmuls:
         unquantize(n.output[0])
-    kept = [n for n in g.node if n.name not in drop]
+    # quantize/dequantize nodes nothing reads any more
+    while True:
+        used = {i for n in nodes if id(n) not in drop for i in n.input} | outputs
+        dead = [n for n in nodes if id(n) not in drop and n.op_type in QDQ and not any(o in used for o in n.output)]
+        if not dead:
+            break
+        drop.update(id(n) for n in dead)
     del g.node[:]
-    g.node.extend(kept)
+    g.node.extend(n for n in nodes if id(n) not in drop)
+    read = {i for n in g.node for i in n.input} | outputs
+    kept = [i for i in g.initializer if i.name in read]  # the dropped nodes' scales and zero points go
+    del g.initializer[:]
+    g.initializer.extend(kept)
     out_dir = Path(dst)
     out_dir.mkdir(parents=True, exist_ok=True)
     onnx.save(m, str(out_dir / "model.onnx"), save_as_external_data=True, location="model.data")

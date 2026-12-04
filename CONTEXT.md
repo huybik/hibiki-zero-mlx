@@ -22,7 +22,7 @@ training/ (CUDA boxes; the Mac voices and publishes the EN-VI dataset and can bu
 inference/ (Apple Silicon)
   checkpoint ─► tools/convert_mlx ─► weights/ ─► main.py, hibiki_mlx/ (MLX), macos/ app, tools/gate
   student ─► tools/export_lm_coreml, Mimi ─► tools/export_mimi_coreml ─► swift/ (Core ML LM, iOS)
-  teacher ─► onevoice-ai-challenge's ONNX + AI Hub w8a16 build ─► android/ (Snapdragon NPU, Android)
+  student, teacher ─► onevoice-ai-challenge's ONNX + AI Hub w8/w4a16 build ─► android/ (Snapdragon NPU)
 ```
 
 - `training/` also holds `h100.sh`, shared `paths.py`, `hub.py`, `decode_attention.py`, `audio/`

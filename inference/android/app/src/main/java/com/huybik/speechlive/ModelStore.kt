@@ -10,28 +10,41 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
+/** A Snapdragon chip the graphs are built for: its folder in each release, and its name. */
+class Chip(val folder: String, val name: String)
+
 /**
- * A model the app downloads from Hugging Face: the graphs one Snapdragon chip runs (QNN context
- * binaries, compiled for that chip's NPU) and the host files every chip shares. On the phone it is
- * the folder `Android/data/com.huybik.speechlive/files/models/<name>` with `graphs/` and `host/`.
+ * A model the app downloads: the folder `release/<name>` in [ModelStore.REPO] with its host files
+ * (`host/`: the embedding tables, the vocabulary, the stream's start and model.json, which
+ * describes it to the engine) and its graphs per chip (`<chip folder>/`: QNN context binaries,
+ * compiled for that chip's NPU), [bytes] for this phone's chip. On the phone it is the folder
+ * `Android/data/com.huybik.speechlive/files/models/<name>` with `graphs/` and `host/`.
  */
-data class Release(
-    val name: String,
-    /** The chip as people know it. */
-    val chip: String,
-    /** Build.SOC_MODEL values of the phones the graphs run on. */
-    val socs: Set<String>,
-    val repo: String,
-    val graphs: String,
-    val host: String,
-    val size: String,
-)
+data class Release(val name: String, val bytes: Long) {
+    val size: String get() = gb(bytes)
+}
+
+/** host/model.json as the app reads it: the model's graphs, and which process runs each. */
+class ModelSpec(val processes: List<List<String>>) {
+    val graphs: List<String> get() = processes.flatten()
+
+    companion object {
+        /** The folder's spec, or null if it has none (yet). */
+        fun read(dir: File): ModelSpec? {
+            val file = File(dir, "host/model.json")
+            if (!file.isFile) return null
+            val p = JSONObject(file.readText()).getJSONArray("processes")
+            return ModelSpec((0 until p.length()).map { i -> p.getJSONArray(i).let { a -> (0 until a.length()).map(a::getString) } })
+        }
+    }
+}
 
 /** The models on this phone, and their download. */
 class ModelStore(context: Context) {
@@ -45,44 +58,30 @@ class ModelStore(context: Context) {
     }
 
     companion object {
-        /** The two-way 3B (huybik/hibiki-zero-vi-full-sft release/twoway_grpo1400), 8-bit weights. */
-        val releases = listOf(
-            Release(
-                "twoway_grpo1400_8gen1", "Snapdragon 8 Gen 1", setOf("SM8450"), "huybik/hibiki-zero-vi-full-sft",
-                "release/twoway_grpo1400_qnn/8-gen1", "release/twoway_grpo1400_qnn/host", "3.5 GB",
-            ),
-            Release(
-                "twoway_grpo1400_8gen3", "Snapdragon 8 Gen 3", setOf("SM8650"), "anquachdev/connect-hibiki-zero-vi",
-                "snapdragon/8-gen3", "snapdragon/host", "3.5 GB",
-            ),
-            Release(
-                "twoway_grpo1400_8elite", "Snapdragon 8 Elite", setOf("SM8750"), "anquachdev/connect-hibiki-zero-vi",
-                "snapdragon/8-elite", "snapdragon/host", "3.5 GB",
-            ),
-            Release(
-                "twoway_grpo1400_8elitegen5", "Snapdragon 8 Elite Gen 5", setOf("SM8850"), "anquachdev/connect-hibiki-zero-vi",
-                "snapdragon/8-elite-gen5", "snapdragon/host", "3.5 GB",
-            ),
+        const val REPO = "huybik/hibiki-zero-vi-full-sft"
+
+        /** By Build.SOC_MODEL: the chips the graphs are built for. */
+        val chips = mapOf(
+            "SM8450" to Chip("8-gen1", "Snapdragon 8 Gen 1"),
+            "SM8650" to Chip("8-gen3", "Snapdragon 8 Gen 3"),
+            "SM8750" to Chip("8-elite", "Snapdragon 8 Elite"),
+            "SM8850" to Chip("8-elite-gen5", "Snapdragon 8 Elite Gen 5"),
         )
 
-        val GRAPHS = listOf(
-            "mimi_encoder_cb16", "mimi_decoder_cb8", "temporal_p0", "temporal_p1", "temporal_p2", "temporal_p3",
-            "temporal_p4", "depformer_s0_4", "depformer_s4_8",
-        )
-        val HOST = listOf("emb_audio.f16", "emb_text.f16", "emb_dep_text.f16", "prefix.bin", "vocab.txt")
+        val HOST = listOf("model.json", "emb_audio.f16", "emb_text.f16", "emb_dep_text.f16", "prefix.bin", "vocab.txt")
 
         /** Every file the engine reads, or null if any is missing. */
         fun requiredFiles(dir: File): List<File>? {
-            val files = GRAPHS.flatMap { listOf(File(dir, "graphs/$it/model.onnx"), File(dir, "graphs/$it/model.bin")) } +
+            val spec = ModelSpec.read(dir) ?: return null
+            val files = spec.graphs.flatMap { listOf(File(dir, "graphs/$it/model.onnx"), File(dir, "graphs/$it/model.bin")) } +
                 HOST.map { File(dir, "host/$it") }
             return if (files.all { it.isFile }) files else null
         }
     }
 
-    /** This phone's chip, as Android names it (e.g. SM8450). */
+    /** This phone's chip, as Android names it (e.g. SM8450), and the graphs' chip it is, if any. */
     val soc: String = Build.SOC_MODEL
-    /** The releases built for this phone's chip. */
-    val forThisPhone = releases.filter { soc in it.socs }
+    val chip: Chip? = chips[soc]
 
     /** Android/data/<app>/files/models: model folders can be copied in over USB too. */
     val root = File(context.getExternalFilesDir(null), "models").apply { mkdirs() }
@@ -94,6 +93,12 @@ class ModelStore(context: Context) {
         private set
     /** The download under way or failed: one at a time. */
     val downloads = mutableStateMapOf<String, Download>()
+    /** The Hub's releases for this phone's chip, from [loadReleases]; empty until it succeeds. */
+    var releases by mutableStateOf<List<Release>>(emptyList())
+        private set
+    /** Why the last [loadReleases] failed, if it did. */
+    var releasesError by mutableStateOf<String?>(null)
+        private set
     var selectedName by mutableStateOf(prefs.getString("model", null))
         private set
     val selected: Model? get() = models.firstOrNull { it.name == selectedName }
@@ -116,6 +121,31 @@ class ModelStore(context: Context) {
         if (selected == null) select(models.firstOrNull()?.name)
     }
 
+    /**
+     * Reads the releases from the Hub's listing of `release/`: the folders with `host/model.json`
+     * and graphs for this phone's chip, so a model pushed there appears without an app update.
+     */
+    fun loadReleases() {
+        val chip = chip ?: return
+        thread(name = "releases") {
+            val result = runCatching {
+                val bytes = HashMap<String, Long>()
+                val parts = HashMap<String, MutableSet<String>>()
+                for (file in listFiles("release")) {
+                    val path = file.path.split("/")  // release/<name>/<part>/...
+                    if (path.size < 4 || (path[2] != "host" && path[2] != chip.folder)) continue
+                    bytes[path[1]] = (bytes[path[1]] ?: 0) + file.size
+                    parts.getOrPut(path[1]) { mutableSetOf() }.add(if (path[2] == "host") "host/${path[3]}" else path[2])
+                }
+                parts.filterValues { "host/model.json" in it && chip.folder in it }.keys.sorted().map { Release(it, bytes.getValue(it)) }
+            }
+            main.post {
+                result.onSuccess { releases = it; releasesError = null }
+                    .onFailure { releasesError = it.message ?: it.toString() }
+            }
+        }
+    }
+
     fun delete(model: Model) {
         model.dir.deleteRecursively()
         refresh()
@@ -125,7 +155,7 @@ class ModelStore(context: Context) {
         if (downloader != null) return
         downloads.clear()
         downloads[release.name] = Download.Running(0, 0)
-        val d = Downloader(release, File(root, release.name))
+        val d = Downloader(release, chip!!, File(root, release.name))
         downloader = d
         thread(name = "download") {
             val result: Download? = try {
@@ -162,23 +192,17 @@ fun progressText(done: Long, total: Long) = if (total > 0) "${gb(done)} of ${gb(
  * Downloads a release's files one after another into its model folder, each to a temporary file
  * first and moved in place when complete, so a folder counts as a model only once every file is in.
  */
-private class Downloader(private val release: Release, private val folder: File) {
+private class Downloader(private val release: Release, private val chip: Chip, private val folder: File) {
     class RemoteFile(val url: String, val local: File, val size: Long)
 
     @Volatile var cancelled = false
 
-    /** The release's files and sizes, from the Hub's tree listing. */
-    fun list(): List<RemoteFile> = listOf(release.graphs to "graphs", release.host to "host").flatMap { (path, into) ->
-        val listing = JSONArray(get("https://huggingface.co/api/models/${release.repo}/tree/main/$path?recursive=1"))
-        (0 until listing.length()).map { listing.getJSONObject(it) }
-            .filter { it.getString("type") == "file" && !it.getString("path").endsWith("README.md") }
-            .map {
-                val remote = it.getString("path")
-                RemoteFile(
-                    "https://huggingface.co/${release.repo}/resolve/main/$remote",
-                    File(folder, "$into/${remote.removePrefix("$path/")}"), it.getLong("size"),
-                )
-            }
+    /** The release's host files and this chip's graphs, with their sizes. */
+    fun list(): List<RemoteFile> = listOf("host" to "host", chip.folder to "graphs").flatMap { (part, into) ->
+        val path = "release/${release.name}/$part"
+        listFiles(path).map {
+            RemoteFile("https://huggingface.co/${ModelStore.REPO}/resolve/main/${it.path}", File(folder, "$into/${it.path.removePrefix("$path/")}"), it.size)
+        }
     }
 
     fun has(file: RemoteFile) = file.local.isFile && file.local.length() == file.size
@@ -216,12 +240,33 @@ private class Downloader(private val release: Release, private val folder: File)
             progress(done)
         }
     }
+}
 
-    private fun get(url: String): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 30_000
-        conn.readTimeout = 60_000
-        if (conn.responseCode != 200) throw IOException("The model list could not be read. Check the connection and try again.")
-        return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+private class HubFile(val path: String, val size: Long)
+
+/**
+ * The files and sizes under [path] in [ModelStore.REPO], from the Hub's tree listing, page by page
+ * (its `Link` header names the next).
+ */
+private fun listFiles(path: String): List<HubFile> {
+    val files = ArrayList<HubFile>()
+    var next: String? = "https://huggingface.co/api/models/${ModelStore.REPO}/tree/main/$path?recursive=1"
+    while (next != null) {
+        val listing = try {
+            val conn = URL(next).openConnection() as HttpURLConnection
+            conn.connectTimeout = 30_000
+            conn.readTimeout = 60_000
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            next = conn.getHeaderField("Link")?.split(",")?.firstOrNull { "rel=\"next\"" in it }
+                ?.substringAfter("<")?.substringBefore(">")
+            JSONArray(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+        } catch (e: IOException) {
+            throw IOException("The model list could not be read. Check the connection and try again.", e)
+        }
+        for (i in 0 until listing.length()) {
+            val f = listing.getJSONObject(i)
+            if (f.getString("type") == "file" && !f.getString("path").endsWith("README.md")) files.add(HubFile(f.getString("path"), f.getLong("size")))
+        }
     }
+    return files
 }

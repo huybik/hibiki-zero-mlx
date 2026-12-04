@@ -50,13 +50,17 @@ import com.huybik.speechlive.ui.SpeechLiveTheme
 import com.huybik.speechlive.ui.Theme
 import java.io.File
 
-/** The model store and the session live as long as the process, across activity restarts. */
+/**
+ * The model store and the session live as long as the app's process, across activity restarts.
+ * The NPU helper processes ([NpuService]) run only the engine.
+ */
 class App : Application() {
     lateinit var store: ModelStore
     lateinit var session: LiveSession
 
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName() != packageName) return
         store = ModelStore(this)
         session = LiveSession(this, applicationInfo.nativeLibraryDir)
     }

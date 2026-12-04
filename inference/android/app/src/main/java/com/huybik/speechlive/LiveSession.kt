@@ -107,6 +107,7 @@ class LiveSession(private val context: Context, private val libDir: String) {
     private val speaker = AtomicReference<AudioIO?>(null)
     private val interpreter = Interpreter(
         libDir,
+        NpuProcesses(context),
         onEvent = { event -> main.post { handle(event) } },
         onAudio = { pcm -> speaker.get()?.play(pcm) },
         onTurnAudioEnd = { speaker.get()?.endTurn() },

@@ -21,6 +21,7 @@ import kotlin.concurrent.withLock
  */
 class Interpreter(
     private val libDir: String,
+    private val processes: NpuProcesses,
     private val onEvent: (Event) -> Unit,
     private val onAudio: (FloatArray) -> Unit,
     private val onTurnAudioEnd: () -> Unit,
@@ -120,6 +121,7 @@ class Interpreter(
                 Message.Unload -> {
                     vocabulary = null
                     Engine.unload()
+                    processes.stop()
                 }
                 is Message.Begin -> log = m.log
                 is Message.Frame -> hear(m.frame, m.at)
@@ -131,7 +133,7 @@ class Interpreter(
                 }
                 Message.Cancel -> {
                     if (inTurn) {
-                        Engine.reset()
+                        resetModel()
                         endTurn("cancel")
                     }
                     flags.withLock { cancelled = false }
@@ -144,12 +146,15 @@ class Interpreter(
 
     private fun loadModel(dir: File) {
         vocabulary = null
+        Engine.unload()  // the old model's helper processes stop with it
         try {
+            val spec = ModelSpec.read(dir) ?: throw IllegalStateException("host/model.json is missing or unreadable")
             val v = Vocabulary(File(dir, "host/vocab.txt"))
-            Engine.load(dir.path, libDir)
+            Engine.load(dir.path, libDir, processes.start(spec.processes.size - 1))
             vocabulary = v
             onEvent(Event.Loaded(dir.name))
         } catch (e: Throwable) {
+            processes.stop()
             onEvent(Event.Failed("The model in ${dir.name} did not load: ${e.message}"))
         }
     }
@@ -189,7 +194,7 @@ class Interpreter(
         turn.drained = drained
         addText(decoder!!.flush())
         onTurnAudioEnd()
-        Engine.reset()
+        resetModel()
         endTurn(if (done) "eos" else if (drained >= MAX_DRAIN) "limit" else "quiet")
     }
 
@@ -219,8 +224,8 @@ class Interpreter(
         val token = try {
             run()
         } catch (e: Throwable) {
-            Engine.reset()
             onEvent(Event.Failed("The translation stopped: ${e.message}"))
+            resetModel()
             endTurn("error")
             return
         }
@@ -244,6 +249,15 @@ class Interpreter(
         times.addLast(ms)
         if (times.size > 50) times.removeFirst()
         if (times.size % 5 == 0 || times.size < 50) onEvent(Event.Stats(times.average(), inbox.count))
+    }
+
+    /** The stream's start for the next turn. It fails only if a helper process stopped: reported. */
+    private fun resetModel() {
+        try {
+            Engine.reset()
+        } catch (e: Throwable) {
+            onEvent(Event.Failed("The translation stopped: ${e.message}"))
+        }
     }
 
     private companion object {

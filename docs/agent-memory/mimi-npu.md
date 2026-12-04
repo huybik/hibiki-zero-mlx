@@ -84,6 +84,7 @@ mimi_step.py (PyTorch, fp32 exact) ─► export_mimi_coreml.py ─► mimi-deco
 
 ## Qualcomm
 
-- The Android app runs the two-way 3B and Mimi on the Hexagon NPU through ONNX Runtime's QNN
-  execution provider, from onevoice-ai-challenge's ONNX graphs (Mimi's encoder and decoder in
-  fp16, the LM in w8a16), compiled on Qualcomm AI Hub → [android-app](android-app.md).
+- The Android app runs the depformer student or the two-way 3B, and Mimi, on the Hexagon NPU
+  through ONNX Runtime's QNN execution provider, from onevoice-ai-challenge's ONNX graphs (Mimi's
+  encoder and decoder in fp16, the LM in w8a16 or w4a16), compiled on Qualcomm AI Hub →
+  [android-app](android-app.md).

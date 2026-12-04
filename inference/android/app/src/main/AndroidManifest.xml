@@ -21,5 +21,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- helper processes for models whose graphs do not fit one process's share of the NPU -->
+        <service android:name=".NpuService1" android:process=":npu1" android:exported="false" />
+        <service android:name=".NpuService2" android:process=":npu2" android:exported="false" />
     </application>
 </manifest>
