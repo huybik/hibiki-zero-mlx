@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Make an AI Hub w8a16 QDQ graph linkable for HTP v69 (Snapdragon 8 Gen 1).
+"""Make an AI Hub QDQ graph (w8a16 or w4a16) linkable for HTP v69 (Snapdragon 8 Gen 1).
 
 v69 cannot multiply two 16-bit activations (the link fails: "incorrect Value 69, expected >= 73"),
 which attention's q·kᵀ and p·v do. This drops the quantize/dequantize pair after every MatMul whose
@@ -7,12 +7,11 @@ inputs are both activations, so those MatMuls run in fp16, and after the reshape
 that follow one, since the converter carries an encoding back through them onto the MatMul. The op
 that then takes a float input (p·v's output projection) gets its float weight straight from the
 initializer: through its quantize/dequantize pair the converter makes the weight a graph input.
-Everything else stays w8a16.
+Everything else keeps its quantization.
 
   python v69_attention.py build/onnx_q/temporal_p0/model.onnx build/onnx_q_v69/temporal_p0.onnx
 
-Run in onevoice-ai-challenge with its environment, after `lm_quant.py quantize`; upload the output
-folder to AI Hub and compile it as `aihub_phone_build.py` does.
+build_8gen1.py runs it on each LM graph before the compile.
 """
 
 import sys

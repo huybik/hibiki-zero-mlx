@@ -45,6 +45,7 @@ JNIEXPORT void JNICALL Java_com_huybik_speechlive_Engine_load(JNIEnv* env, jobje
 JNIEXPORT void JNICALL Java_com_huybik_speechlive_Engine_unload(JNIEnv*, jobject) { g_engine.reset(); }
 
 JNIEXPORT void JNICALL Java_com_huybik_speechlive_Engine_reset(JNIEnv* env, jobject) {
+  if (!g_engine) return throw_java(env, std::runtime_error("no model is loaded"));
   try {
     g_engine->reset();
   } catch (const std::exception& e) {
@@ -56,6 +57,10 @@ JNIEXPORT void JNICALL Java_com_huybik_speechlive_Engine_reset(JNIEnv* env, jobj
 // codec out, CPU work). Returns the text token, or -1 while the model's delays fill.
 JNIEXPORT jint JNICALL Java_com_huybik_speechlive_Engine_step(JNIEnv* env, jobject, jfloatArray pcm, jboolean eos,
                                                               jfloatArray out, jfloatArray stages) {
+  if (!g_engine) {
+    throw_java(env, std::runtime_error("no model is loaded"));
+    return -1;
+  }
   jfloat* in = env->GetFloatArrayElements(pcm, nullptr);
   jfloat* o = env->GetFloatArrayElements(out, nullptr);
   int32_t text = -1;
