@@ -196,7 +196,9 @@ Five sampled rows check the path and the tables; the box's test call compares mo
 
 [onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge)'s `apps/ios` copies
 the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads release its
-download) and lists the releases in Settings › Model. It copied `LM.swift` and `NeuralLM.swift` as
+download). Settings › Model lists every Hub folder in `release/` with a `config.json` and
+`mimi-decoder.mlmodelc` (#15, merged 2026-12-04), so a release pushed there shows up without an app
+update; a first run offers `student_heads_coreml6`. It copied `LM.swift` and `NeuralLM.swift` as
 they were before #219, since split into `HibikiConfig.swift`, `NeuralLM.swift` and
 `NeuralLM+Host.swift`: a re-sync copies all three. Its choices, measured on the heads release on the
 iPhone 13 Pro Max:

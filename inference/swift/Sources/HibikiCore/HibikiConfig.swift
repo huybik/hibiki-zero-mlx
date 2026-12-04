@@ -39,10 +39,18 @@ public struct HibikiConfig: Decodable {
     public let lmGenConfig: LmGenConfig
     /// "parallel" for the parallel-heads student, whose 16 codebooks come from linear heads in
     /// the depformer's place; "depformer_parallel" for a depformer whose last slice emits the
-    /// last codebooks at once.
+    /// last codebooks at once; nil for moshi's depformer, a slice a codebook (the 3B).
     public let audioHeads: String?
     /// Top-k baked into `lm-depformer.mlmodelc` (nil for full-vocab sampling).
     public let lmCoreMLDepformerTopK: Int?
+    /// The trunk's Core ML models in order (`lm_coreml.trunk`, without `.mlmodelc`): the main
+    /// transformer in chunks of layers, the last with the text head. One, `lm-trunk`, where the
+    /// export recorded none.
+    public let lmCoreMLTrunk: [String]
+    /// The depformer's Core ML models in order (`lm_coreml.depformer`): chunks of its slices,
+    /// each handing the next its keys, values and input embedding. One, `lm-depformer`, where the
+    /// export recorded none.
+    public let lmCoreMLDepformer: [String]
     /// Whether `export_lm_coreml.py` wrote this directory (`lm_coreml`).
     let lmCoreML: Bool
 
@@ -63,8 +71,11 @@ public struct HibikiConfig: Decodable {
 
     private struct LMCoreMLRecord: Decodable {
         let depformerTopK: Int?
+        let trunk: [String]?
+        let depformer: [String]?
         enum CodingKeys: String, CodingKey {
             case depformerTopK = "depformer_top_k"
+            case trunk, depformer
         }
     }
 
@@ -85,7 +96,10 @@ public struct HibikiConfig: Decodable {
         lmGenConfig = try c.decode(LmGenConfig.self, forKey: .lmGenConfig)
         audioHeads = try c.decodeIfPresent(String.self, forKey: .audioHeads)
         lmCoreML = c.contains(.lmCoreML)
-        lmCoreMLDepformerTopK = (try? c.decodeIfPresent(LMCoreMLRecord.self, forKey: .lmCoreML))?.depformerTopK
+        let record = try c.decodeIfPresent(LMCoreMLRecord.self, forKey: .lmCoreML)
+        lmCoreMLDepformerTopK = record?.depformerTopK
+        lmCoreMLTrunk = record?.trunk ?? ["lm-trunk"]
+        lmCoreMLDepformer = record?.depformer ?? ["lm-depformer"]
     }
 
     /// A model directory's `config.json`, checked by `validate`.
@@ -101,11 +115,17 @@ public struct HibikiConfig: Decodable {
         guard lmCoreML else {
             throw HibikiError.unsupported("no lm_coreml: export the LM with export_lm_coreml.py")
         }
-        guard let audioHeads, ["parallel", "depformer_parallel"].contains(audioHeads) else {
-            throw HibikiError.unsupported("audio_heads \(audioHeads ?? "missing")")
+        if let audioHeads, !["parallel", "depformer_parallel"].contains(audioHeads) {
+            throw HibikiError.unsupported("audio_heads \(audioHeads)")
         }
         if delays.count != nQ + 1 { throw HibikiError.unsupported("\(delays.count) delays") }
+        if lmCoreMLTrunk.isEmpty || lmCoreMLDepformer.isEmpty {
+            throw HibikiError.unsupported("lm_coreml.trunk or lm_coreml.depformer empty")
+        }
     }
+
+    /// Whether the audio comes from a depformer (`lm-depformer.mlmodelc`), not parallel heads.
+    var hasDepformer: Bool { audioHeads != "parallel" }
 
     var audioDelays: [Int] { Array(delays.dropFirst()) }  // delays[0] is the text stream's
     var audioPaddingToken: Int { card }  // audio vocabulary is card + 1

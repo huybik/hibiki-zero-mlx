@@ -1,11 +1,11 @@
 # Swift runtime
 
-Hibiki-Zero's phone students in Swift, for macOS and iOS: the LM runs as Core ML, on the Neural
-Engine by default, beside it Mimi encodes in MLX on the GPU and decodes on the Neural Engine. It
-runs the model directories `inference/tools/export_lm_coreml.py` writes (`lm_coreml` in
-`config.json`: the parallel-heads student, or a `depformer_parallel` slices student), plus Mimi's
-decoder as a compiled Core ML model (`mimi-decoder.mlmodelc`, below). MLX models (upstream's 3B,
-the two-way model) run in Python ([mlx-inference](../../docs/agent-memory/mlx-inference.md)).
+Hibiki-Zero in Swift, for macOS and iOS: the LM runs as Core ML, on the Neural Engine by default,
+beside it Mimi encodes in MLX on the GPU and decodes on the Neural Engine. It runs the model
+directories `inference/tools/export_lm_coreml.py` writes (`lm_coreml` in `config.json`: the
+parallel-heads student, a `depformer_parallel` slices student, or the two-way 3B), plus Mimi's
+decoder as a compiled Core ML model (`mimi-decoder.mlmodelc`, below). MLX models run in Python
+([mlx-inference](../../docs/agent-memory/mlx-inference.md)).
 
 ```text
 Package.swift          SwiftPM package, mlx-swift pinned
@@ -17,9 +17,11 @@ HibikiBench/           iOS app that runs Bench on a phone
 ## Core ML LM
 
 The LM is exported from the bf16 staging: for the heads student two models a frame, the text
-sampled between them; for a `depformer_parallel` model the trunk and one depformer model
-(`lm-depformer.mlmodelc`, every slice with in-graph top-k Gumbel-max sampling)
-([lm-npu](../../docs/agent-memory/lm-npu.md)). From the repo root:
+sampled between them; for a depformer model (a slices student, the 3B) the trunk and one
+depformer model (`lm-depformer.mlmodelc`, every slice with in-graph top-k Gumbel-max sampling).
+The 3B's models are cut to load on the A15's Neural Engine: its 28-layer trunk is two models of 14
+layers, `lm-trunk-0` and `lm-trunk-1`, and its depformer three, slices 0-3, 4-7 and 8-15
+(`lm-depformer-0` .. `-2`), each called in turn ([lm-npu](../../docs/agent-memory/lm-npu.md#the-3b)). From the repo root:
 
 ```sh
 # ~15 min of k-means on one core at 6 bits
