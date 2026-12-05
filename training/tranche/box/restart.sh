@@ -196,10 +196,10 @@ case $job in
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
   # The cold-start rate probe (docs/upstream_3b_plan/02 2): three peaks, each 5% warmup then cosine to 0 over 8,000
-  # updates, one seed, so every arm trains the same streams. On a subset whose mix is the full run's but for GigaSpeech
-  # 2: the tranche's PhoAudiobook and viVoice both ways (PhoAudiobook's en-vi only as the pair: the curation trains
-  # none of its rows) and round 4e's first 200 en_speech shards (box/en_speech_sub.txt) both ways, hard-linked from the
-  # full folders into data/cache/probe/ (a box fetches those shards first).
+  # updates, one seed, so every arm trains the same streams. Real speech in, voiced speech out (upstream-sft.md#data):
+  # VI->EN the tranche's PhoAudiobook and viVoice, EN->VI round 4e's first 200 en_speech shards (box/en_speech_sub.txt),
+  # the full run's mix but for GigaSpeech 2; the other direction of each only times them (--pair-cache-dir). The
+  # en_speech shards are hard-linked from the full folders into data/cache/probe/ (a box fetches them first).
   upstream-probe-a|upstream-probe-b|upstream-probe-c)
        case $job in *-a) lr=2.25e-6;; *-b) lr=5e-6;; *-c) lr=1e-5;; esac
        P=data/cache/probe
@@ -212,7 +212,7 @@ case $job in
          mv $P.tmp $P
        fi
        cmd=(./training/h100.sh run upstream_probe_${job##*-}
-            --cache-dir $T/pho $T/vivoice $P/vi-en $T/en-vi/vivoice-noisy $P/en-vi --pair-cache-dir $T/en-vi/pho
+            --cache-dir $T/pho $T/vivoice $P/en-vi --pair-cache-dir $T/en-vi/pho $T/en-vi/vivoice-noisy $P/vi-en
             "${up[@]}" --lr $lr --schedule cosine --warmup-fraction 0.05 --max-steps 8000
             --save-every 4000 --val-every 4000 --seed 53) ;;
   *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-probe-a|upstream-probe-b|upstream-probe-c|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
