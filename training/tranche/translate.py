@@ -2,9 +2,9 @@
 """Tranche text translation on the box in vLLM, in this process, on the GPU
 ([tranche-translate](../../docs/agent-memory/tranche-translate.md)).
 
-Runs `Qwen4-35B-A3B` (`RadixArk/Qwen4-35B-A3B-NVFP4` on <64 GiB GPUs such as the RTX 5090,
-`Qwen/Qwen4-35B-A3B-FP8` on >=64 GiB GPUs) for both `--direction vi-en` (`text_en`) and `--direction en-vi`
-(`text_vi`).
+Runs `Qwen4-35B-A3B` in NVFP4 (`RadixArk/Qwen4-35B-A3B-NVFP4`) on any GPU, in the same 30.9 GiB of it (an RTX
+5090's 0.97; a bigger card's rest stays free for other jobs under MPS), for both `--direction vi-en` (`text_en`)
+and `--direction en-vi` (`text_vi`).
 
 Reads each segments shard's `id`, `doc` and `text` from local disk or the tranche repo on the Hub
 (no audio), packs consecutive same-doc rows into numbered windows (default `--window 8`, terse
@@ -43,10 +43,12 @@ from training.tranche.filters import NON_LATIN, VI_LETTERS, broken
 from training.tranche.repo import REPO, ROOT, SOURCES
 
 # One model both ways, Qwen4-35B-A3B: the Qwen3.5/3.6-35B-A3B backbone (30 GDN + 10 sparse-attention layers,
-# 256 experts, 3B active) with a 20B n-gram table vLLM keeps in pinned host memory. Under 64 GiB, RadixArk's
-# NVFP4 build: routed experts NVFP4 W4A4, the rest BF16 (22.1 GiB on the GPU), the n-gram table FP8 (19.1 GiB).
-MODEL = ("Qwen/Qwen4-35B-A3B-FP8", "4d35041fcd017a5608bd83bb65388757919d029c")
-MODEL_FP4 = ("RadixArk/Qwen4-35B-A3B-NVFP4", "7d83fac3c8f038eebf69d6373e332853fb5001a7")
+# 256 experts, 3B active) with a 20B n-gram table vLLM keeps in pinned host memory. NVFP4 on every GPU (user,
+# 2026-12-05), RadixArk's build: routed experts NVFP4 W4A4, the rest BF16 (22.1 GiB on the GPU), the n-gram table
+# FP8 (19.1 GiB).
+MODEL = ("RadixArk/Qwen4-35B-A3B-NVFP4", "7d83fac3c8f038eebf69d6373e332853fb5001a7")
+# The engine's GPU memory on any card: an RTX 5090's 0.97. A bigger card's rest stays free for other jobs (MPS).
+GPU_MEMORY_GIB = 30.9
 DIRECTIONS = ("vi-en", "en-vi")
 
 # Winning 5090 sweep defaults on Qwen3.8-27B (`w8_terse`, 2026-11-28): 51.5 r/s YODAS (+65% vs K=1), 138.0 r/s
@@ -364,19 +366,20 @@ def engine(
     quantization: str | None = None,
     max_model_len: int = 2048,
     max_num_seqs: int | None = None,
-    max_num_batched_tokens: int | None = None,
-    kv_cache_dtype: str | None = None,
-    mamba_ssm_cache_dtype: str | None = None,
-    coarse_cudagraph: bool | None = None,
+    max_num_batched_tokens: int = 6144,
+    kv_cache_dtype: str = "fp8",
+    mamba_ssm_cache_dtype: str = "bfloat16",
+    coarse_cudagraph: bool = True,
     async_scheduling: bool = True,
 ):
-    """Build the in-process vLLM engine for `Qwen4-35B-A3B`, its language model only.
+    """Build the in-process vLLM engine for `Qwen4-35B-A3B` in NVFP4, its language model only, on any GPU.
 
-    On <64 GiB GPUs (an RTX 5090's 32 GB) it loads `RadixArk/Qwen4-35B-A3B-NVFP4` (22.1 GiB on the GPU, its
-    n-gram table's 19.1 GiB in pinned host memory) with `gpu_memory_utilization=0.97`, `max_num_seqs=512`
+    It loads `RadixArk/Qwen4-35B-A3B-NVFP4` (22.1 GiB on the GPU, its n-gram table's 19.1 GiB in pinned host
+    memory) into `GPU_MEMORY_GIB` of the card unless `gpu_memory` sets its share, with `max_num_seqs=512`
     (stepping down while Mamba cache blocks run short), `max_num_batched_tokens=6144`,
     `mamba_ssm_cache_dtype="bfloat16"`, an FP8 KV cache (vLLM refuses Qwen4's NVFP4 KV on SM120) and 14 coarse
-    CUDA graph sizes. The sparse-attention indexer's cache is FP8 on every GPU, as vLLM's Qwen4 recipe runs it.
+    CUDA graph sizes; the sparse-attention indexer's cache is FP8, as vLLM's Qwen4 recipe runs it. GPUs without
+    FP4 tensor cores (Hopper) run the experts on vLLM's 16-bit-activation kernels (Marlin); FP8 caches need SM89+.
     Prefix caching stays off: a hybrid block spans more tokens than the shared instruction, so it never hits.
     """
     # Force single-threaded OpenMP inside EngineCore so Torch does not spin-wait across host cores.
@@ -389,14 +392,13 @@ def engine(
     from vllm import LLM
     from vllm.platforms import current_platform
 
-    fp4 = current_platform.get_device_total_memory() < 64 * 2**30
     if model is None:
-        repo, revision = MODEL_FP4 if fp4 else MODEL
+        repo, revision = MODEL
         model_path = snapshot_download(repo, revision=revision)
     else:
         model_path = model if Path(model).exists() else snapshot_download(model)
+    share = gpu_memory or min(0.97, GPU_MEMORY_GIB * 2**30 / current_platform.get_device_total_memory())
 
-    use_coarse_cg = fp4 if coarse_cudagraph is None else coarse_cudagraph
     seq_candidates = [max_num_seqs] if max_num_seqs else [512, 384, 320, 256, 192]
 
     last_err: Exception | None = None
@@ -404,21 +406,21 @@ def engine(
         kwargs: dict[str, object] = {
             "model": model_path,
             "trust_remote_code": True,  # Qwen4's own tokenizer and chat encoder
-            "quantization": quantization,  # None: the checkpoint's (ModelOpt mixed NVFP4/FP8, or block FP8)
+            "quantization": quantization,  # None: the checkpoint's own (ModelOpt mixed NVFP4 and FP8)
             "dtype": "bfloat16",
-            "gpu_memory_utilization": gpu_memory or (0.97 if fp4 else 0.90),
+            "gpu_memory_utilization": share,
             "max_model_len": max_model_len,
             "max_num_seqs": seqs,
-            "max_num_batched_tokens": max_num_batched_tokens or (6144 if fp4 else 16384),
-            "kv_cache_dtype": kv_cache_dtype or ("fp8" if fp4 else "auto"),
-            "mamba_ssm_cache_dtype": mamba_ssm_cache_dtype or ("bfloat16" if fp4 else "auto"),
+            "max_num_batched_tokens": max_num_batched_tokens,
+            "kv_cache_dtype": kv_cache_dtype,
+            "mamba_ssm_cache_dtype": mamba_ssm_cache_dtype,
             "attention_config": {"indexer_kv_dtype": "fp8"},
             "language_model_only": True,
             "enable_prefix_caching": False,
             "async_scheduling": async_scheduling,
             "disable_log_stats": True,
         }
-        if use_coarse_cg:
+        if coarse_cudagraph:
             sizes = [s for s in COARSE_CUDAGRAPH_SIZES if s <= seqs]
             if seqs not in sizes:
                 sizes.append(seqs)
@@ -616,8 +618,8 @@ def main() -> None:
     parser.add_argument("--shards", type=lambda s: slice(*(int(n) if n else None for n in s.split(":"))),
                         default=slice(None), help="a slice of the source's segments shards, e.g. 0:1")
     parser.add_argument("--gpu-memory", type=float,
-                        help="the engine's share of the GPU, with voice and the ASR server stopped "
-                             "(default 0.90, 5090/FP4 0.97)")
+                        help=f"the engine's share of the GPU (default {GPU_MEMORY_GIB} GiB of it: an RTX 5090's 0.97, "
+                             "a bigger card's rest free for other jobs under MPS)")
     parser.add_argument("--group", type=int, default=GROUP,
                         help=f"shards translated together per batch (default {GROUP})")
     parser.add_argument("--window", type=int, default=DEFAULT_WINDOW,
@@ -635,21 +637,21 @@ def main() -> None:
     parser.add_argument("--pack-independent", action=argparse.BooleanOptionalAction, default=None,
                         help="pack unrelated singletons into numbered windows (default True for vivoice and vietspeech)")
     parser.add_argument("--model", type=str,
-                        help="override HF repo or local checkpoint path (default Qwen4-35B-A3B NVFP4/FP8)")
+                        help="override HF repo or local checkpoint path (default Qwen4-35B-A3B NVFP4)")
     parser.add_argument("--quantization", type=str,
                         help="override vLLM quantization (default: the checkpoint's own)")
     parser.add_argument("--max-model-len", type=int, default=None,
                         help="vLLM max_model_len (default 2048 for windows, 1024 for single-row)")
     parser.add_argument("--max-num-seqs", type=int,
                         help="vLLM max_num_seqs (default 512, stepping down while Mamba cache blocks run short)")
-    parser.add_argument("--max-num-batched-tokens", type=int, default=None,
-                        help="vLLM max_num_batched_tokens (default 6144 on 5090, 16384 on >=64 GiB)")
-    parser.add_argument("--kv-cache-dtype", choices=("auto", "fp8", "fp8_e4m3", "fp8_e5m2"),
-                        help="vLLM full-attention KV cache dtype (default fp8 on 5090, auto on >=64 GiB)")
+    parser.add_argument("--max-num-batched-tokens", type=int, default=6144,
+                        help="vLLM max_num_batched_tokens (default 6144)")
+    parser.add_argument("--kv-cache-dtype", choices=("auto", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4"), default="fp8",
+                        help="vLLM sparse-attention KV cache dtype (default fp8; nvfp4 runs on SM89-SM10x, not SM120)")
     parser.add_argument("--mamba-ssm-cache-dtype", choices=("auto", "float32", "bfloat16", "float16"),
-                        help="vLLM Gated DeltaNet SSM state cache dtype (default bfloat16 on 5090, auto on >=64 GiB)")
-    parser.add_argument("--coarse-cudagraph", action=argparse.BooleanOptionalAction, default=None,
-                        help="capture 14 coarse CUDA graph sizes instead of 51 (default True on 5090)")
+                        default="bfloat16", help="vLLM Gated DeltaNet SSM state cache dtype (default bfloat16)")
+    parser.add_argument("--coarse-cudagraph", action=argparse.BooleanOptionalAction, default=True,
+                        help="capture 14 coarse CUDA graph sizes instead of 51 (default True)")
     parser.add_argument("--no-async-scheduling", action="store_true",
                         help="disable vLLM V1 async CPU-GPU scheduling overlap")
     args = parser.parse_args()
