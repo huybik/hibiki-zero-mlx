@@ -138,6 +138,11 @@ ram"). The kernel profile is in [sft-speed](sft-speed.md#measurements). Steps 10
 
 Vast 64159564 (rented by the user 2026-12-05): an H100 SXM 80 GB at 700 W, Washington US, $1.83/h with its 350 GiB
 disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease ends 2026-12-07 23:00 UTC+7.**
+- Destroy it when the SFT and its GRPO are done (user, 2026-12-06: "can destroy the box after training and grpo
+  done"): first the plan's test sets ([03_grpo_and_eval](../upstream_3b_plan/03_grpo_and_eval.md#3-full-evaluation--ship-gates))
+  on GRPO's best, the SFT's best and `grpo1400` in one `eval.py` call, seed 43; the records copied to
+  `/Volumes/data/hibiki-zero-evals/box-64159564/`; every weight checked on the Hub by SHA-256; then
+  `vastai destroy instance 64159564 -y`.
 - Its line is a cable ISP's (Charter, 66.189.182.26), not a datacenter's: ~9.3 MB/s down in all however many
   connections (8 or 32 alike), one connection 2–4 MB/s from the Hub, CloudFront or OVH and under 1 from Hetzner,
   openslr or Cloudflare with the line idle (2026-12-05). Not the MTU: a smaller `TCP_MAXSEG` changed nothing
