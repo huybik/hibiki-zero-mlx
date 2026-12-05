@@ -152,9 +152,9 @@ Current transcript defects that propagate into MT and TTS:
 
 ## 5. Add Semantic MT Quality Estimation and Spoken-Simultaneous Rules
 
-Translation is now unified on `Qwen3.8-27B` for both directions
-([tranche-translate](agent-memory/tranche-translate.md)), which already fixed `Index-Translate`'s
-EN→VI spoken-digit failures and literal sense errors. However, `bad()` in
+Translation is now unified on one model for both directions, `Qwen4-35B-A3B`
+([tranche-translate](agent-memory/tranche-translate.md)); its predecessor `Qwen3.8-27B` already fixed
+`Index-Translate`'s EN→VI spoken-digit failures and literal sense errors. However, `bad()` in
 [translate.py](../training/tranche/translate.py) still checks only surface heuristics (empty,
 non-Latin script, `[`, source-language echo, and upper character bound). It misses:
 

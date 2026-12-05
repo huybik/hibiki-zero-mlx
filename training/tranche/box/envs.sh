@@ -70,14 +70,15 @@ print('cache:', torch.__version__, torch.version.cuda, 'triton:', triton.__versi
 }
 
 mt() {
-  # vLLM in process.
+  # vLLM in process, a build of its main branch: no release has Qwen4 yet. Its wheel is built for CUDA 13.2, so torch
+  # comes from PyTorch's cu132 index.
+  local vllm=e83a7cd0880af59aeac496be5c75aa9d4c1d53f4
   mk mt 3.12
-  $UV pip install -q -p $E/mt vllm==0.34.0 pyarrow av==15.1.0
-  # FlashInfer's prebuilt kernels for the flashinfer and CUDA vLLM brought: without them the first run compiles its
-  # kernels itself (an FP8 MoE took about an hour).
-  local fi
-  fi=$($E/mt/bin/python -c "import flashinfer, torch; print(flashinfer.__version__, 'cu' + torch.version.cuda.replace('.', ''))")
-  $UV pip install -q -p $E/mt "flashinfer-jit-cache==${fi% *}+${fi#* }" --index-url "https://flashinfer.ai/whl/${fi#* }"
+  $UV pip install -q -p $E/mt vllm==0.35.0rc1.dev275+ge83a7cd08 pyarrow av==15.1.0 --torch-backend=cu132 \
+    --extra-index-url https://wheels.vllm.ai/$vllm
+  # FlashInfer's prebuilt kernels (its cubins, and the jit cache for this CUDA: cu130's under 13.2): without them the
+  # first run compiles its kernels itself (an FP8 MoE took about an hour).
+  $E/mt/bin/vllm download-kernels
   $E/mt/bin/python -c "import torch, vllm; print('mt:', torch.__version__, torch.version.cuda, vllm.__version__)"
 }
 

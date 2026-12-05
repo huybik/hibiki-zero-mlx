@@ -85,7 +85,7 @@ Before translation/voicing (or before training via `curation.parquet`):
 ## 4. Translation, TTS diversity, and pre-cache quality gates
 
 Before building caches for the 12.3M new rows:
-- **Translation (`Qwen3.8-27B`):**
+- **Translation (`Qwen4-35B-A3B`):**
   - Keep packed document-order context (`w8_terse`) in both directions.
   - Add a **minimum length-ratio check** in `translate.py:bad()` to catch silent clause drops.
   - Score translations with a batched reference-free **MT-QE** model (e.g., COMETKiwi / MetricX-QE)

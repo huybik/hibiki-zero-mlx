@@ -2,8 +2,8 @@
 """Tranche text translation on the box in vLLM, in this process, on the GPU
 ([tranche-translate](../../docs/agent-memory/tranche-translate.md)).
 
-Runs `Qwen3.8-27B` (`nvidia/Qwen3.8-27B-NVFP4-QAD` on <64 GiB Blackwell GPUs, `Qwen/Qwen3.8-27B`
-quantized to FP8 on >=64 GiB GPUs) for both `--direction vi-en` (`text_en`) and `--direction en-vi`
+Runs `Qwen4-35B-A3B` (`RadixArk/Qwen4-35B-A3B-NVFP4` on <64 GiB GPUs such as the RTX 5090,
+`Qwen/Qwen4-35B-A3B-FP8` on >=64 GiB GPUs) for both `--direction vi-en` (`text_en`) and `--direction en-vi`
 (`text_vi`).
 
 Reads each segments shard's `id`, `doc` and `text` from local disk or the tranche repo on the Hub
@@ -42,15 +42,14 @@ from training.tranche.clean import dropped
 from training.tranche.filters import NON_LATIN, VI_LETTERS, broken
 from training.tranche.repo import REPO, ROOT, SOURCES
 
-# Single model for both VI->EN and EN->VI (qwen-bakeoff + q38-5090opt 2026-11-28):
-# Dense 27B hybrid (48 GDN linear-attn + 16 full-attn layers, 17.21 GiB in native Blackwell NVFP4
-# W4A4 + FP8 W8A8): top BLEU both ways, 99.0-100% numbered-window adherence, and TTS digit-to-word
-# expansion on EN->VI (17/20 vs 0/20 on Index-Translate).
-MODEL = ("Qwen/Qwen3.8-27B", "37561816e66b5b9153b1b64c10968c18c1e6f4a0")
-MODEL_FP4 = ("nvidia/Qwen3.8-27B-NVFP4-QAD", "cd46ab575a5a687f0bc3e54251016fc2cc1a6aef")
+# One model both ways, Qwen4-35B-A3B: the Qwen3.5/3.6-35B-A3B backbone (30 GDN + 10 sparse-attention layers,
+# 256 experts, 3B active) with a 20B n-gram table vLLM keeps in pinned host memory. Under 64 GiB, RadixArk's
+# NVFP4 build: routed experts NVFP4 W4A4, the rest BF16 (22.1 GiB on the GPU), the n-gram table FP8 (19.1 GiB).
+MODEL = ("Qwen/Qwen4-35B-A3B-FP8", "4d35041fcd017a5608bd83bb65388757919d029c")
+MODEL_FP4 = ("RadixArk/Qwen4-35B-A3B-NVFP4", "7d83fac3c8f038eebf69d6373e332853fb5001a7")
 DIRECTIONS = ("vi-en", "en-vi")
 
-# Winning 5090 sweep defaults (`w8_terse`, 2026-11-28): 51.5 r/s YODAS (+65% vs K=1), 138.0 r/s
+# Winning 5090 sweep defaults on Qwen3.8-27B (`w8_terse`, 2026-11-28): 51.5 r/s YODAS (+65% vs K=1), 138.0 r/s
 # Arch50 (+87% vs K=1, 70.26/45.48 chrF/BLEU), 46.6 r/s mixed en_speech_val (63.87/44.65).
 DEFAULT_WINDOW = 8
 MAX_WINDOW_CHARS = 2_400
@@ -64,8 +63,9 @@ CONTEXT_ROWS = 2
 GROUP = 12  # shards translated together to keep the 5090 batch saturated across shard tails
 MAX_FAILED, MIN_ROWS = 0.01, 5_000
 
-# 13 CUDA graph buckets vs vLLM's 51 default graphs: cuts capture 10s/0.96 GiB -> 3s/0.38 GiB,
-# expanding KV+Mamba cache by +61% (217 -> 350 blocks, 5.53 -> 8.91 GiB) on a 32 GB RTX 5090.
+# Coarse CUDA graph buckets, those up to max_num_seqs, vs vLLM's 51 default graphs: on Qwen3.8-27B (13 up to 384)
+# they cut capture 10s/0.96 GiB -> 3s/0.38 GiB, expanding its KV+Mamba cache by +61% (217 -> 350 blocks,
+# 5.53 -> 8.91 GiB) on a 32 GB RTX 5090.
 COARSE_CUDAGRAPH_SIZES = (1, 2, 4, 8, 16, 32, 64, 96, 128, 192, 256, 320, 384, 512)
 
 # --- Prompts -----------------------------------------------------------------------------------
@@ -357,16 +357,6 @@ def pack_windows(
     return doc_windows, indep_windows, leftover_singles
 
 
-def _supported_engine_args() -> set[str]:
-    try:
-        from dataclasses import fields
-        from vllm.engine.arg_utils import EngineArgs
-
-        return {f.name for f in fields(EngineArgs)}
-    except Exception:
-        return set()
-
-
 def engine(
     gpu_memory: float | None = None,
     *,
@@ -380,22 +370,20 @@ def engine(
     coarse_cudagraph: bool | None = None,
     async_scheduling: bool = True,
 ):
-    """Build the in-process vLLM engine for `Qwen3.8-27B`.
+    """Build the in-process vLLM engine for `Qwen4-35B-A3B`, its language model only.
 
-    On <64 GiB Blackwell GPUs (RTX 5090, 32 GB), loads `nvidia/Qwen3.8-27B-NVFP4-QAD` (17.21 GiB,
-    307 NVFP4 W4A4 + 94 FP8 W8A8 layers) with `gpu_memory_utilization=0.97`, `max_num_seqs=384`
-    (with automatic step-down if Mamba blocks are tighter), `max_num_batched_tokens=6144`,
-    `mamba_ssm_cache_dtype="bfloat16"`, `kv_cache_dtype="fp8"`, and 13 coarse CUDA graph capture
-    sizes (reclaiming ~1.6 GiB into 350 KV+Mamba blocks = 8.91 GiB, +61% over default), and its FP8 layers
-    on vLLM's CUTLASS kernel (+2–3% over FlashInfer's).
-    Prefix caching stays off: hybrid 832-token blocks never hit a short instruction prefix.
+    On <64 GiB GPUs (an RTX 5090's 32 GB) it loads `RadixArk/Qwen4-35B-A3B-NVFP4` (22.1 GiB on the GPU, its
+    n-gram table's 19.1 GiB in pinned host memory) with `gpu_memory_utilization=0.97`, `max_num_seqs=512`
+    (stepping down while Mamba cache blocks run short), `max_num_batched_tokens=6144`,
+    `mamba_ssm_cache_dtype="bfloat16"`, an FP8 KV cache (vLLM refuses Qwen4's NVFP4 KV on SM120) and 14 coarse
+    CUDA graph sizes. The sparse-attention indexer's cache is FP8 on every GPU, as vLLM's Qwen4 recipe runs it.
+    Prefix caching stays off: a hybrid block spans more tokens than the shared instruction, so it never hits.
     """
     # Force single-threaded OpenMP inside EngineCore so Torch does not spin-wait across host cores.
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
     os.environ.setdefault("VLLM_HAS_FLASHINFER_CUBIN", "1")
-    os.environ.setdefault("TOKENIZERS_PARALLELISM", "true")
 
     from huggingface_hub import snapshot_download
     from vllm import LLM
@@ -405,51 +393,36 @@ def engine(
     if model is None:
         repo, revision = MODEL_FP4 if fp4 else MODEL
         model_path = snapshot_download(repo, revision=revision)
-        quant = quantization if quantization is not None else (None if fp4 else "fp8")
     else:
         model_path = model if Path(model).exists() else snapshot_download(model)
-        quant = quantization
 
-    supported = _supported_engine_args()
-    gpu_memory = gpu_memory or (0.97 if fp4 else 0.90)
-    batched_tokens = max_num_batched_tokens or (6144 if fp4 else 16384)
-    kv_cache = kv_cache_dtype or ("fp8" if fp4 else "auto")
-    ssm_cache = mamba_ssm_cache_dtype or ("bfloat16" if fp4 else "auto")
     use_coarse_cg = fp4 if coarse_cudagraph is None else coarse_cudagraph
-
-    default_seqs = 384 if fp4 else 512
-    seq_candidates = [max_num_seqs] if max_num_seqs else [s for s in (default_seqs, 320, 256, 192) if s <= default_seqs]
+    seq_candidates = [max_num_seqs] if max_num_seqs else [512, 384, 320, 256, 192]
 
     last_err: Exception | None = None
     for seqs in seq_candidates:
         kwargs: dict[str, object] = {
             "model": model_path,
-            "quantization": quant,
-            "gpu_memory_utilization": gpu_memory,
+            "trust_remote_code": True,  # Qwen4's own tokenizer and chat encoder
+            "quantization": quantization,  # None: the checkpoint's (ModelOpt mixed NVFP4/FP8, or block FP8)
+            "dtype": "bfloat16",
+            "gpu_memory_utilization": gpu_memory or (0.97 if fp4 else 0.90),
             "max_model_len": max_model_len,
             "max_num_seqs": seqs,
-            "max_num_batched_tokens": batched_tokens,
+            "max_num_batched_tokens": max_num_batched_tokens or (6144 if fp4 else 16384),
+            "kv_cache_dtype": kv_cache_dtype or ("fp8" if fp4 else "auto"),
+            "mamba_ssm_cache_dtype": mamba_ssm_cache_dtype or ("bfloat16" if fp4 else "auto"),
+            "attention_config": {"indexer_kv_dtype": "fp8"},
+            "language_model_only": True,
             "enable_prefix_caching": False,
+            "async_scheduling": async_scheduling,
+            "disable_log_stats": True,
         }
-        if "disable_log_stats" in supported:
-            kwargs["disable_log_stats"] = True
-        if "language_model_only" in supported:
-            kwargs["language_model_only"] = True
-        else:
-            kwargs["limit_mm_per_prompt"] = {"image": 0, "video": 0}
-        if kv_cache != "auto" and "kv_cache_dtype" in supported:
-            kwargs["kv_cache_dtype"] = kv_cache
-        if ssm_cache != "auto" and "mamba_ssm_cache_dtype" in supported:
-            kwargs["mamba_ssm_cache_dtype"] = ssm_cache
-        if async_scheduling and "async_scheduling" in supported:
-            kwargs["async_scheduling"] = True
-        if use_coarse_cg and "compilation_config" in supported:
+        if use_coarse_cg:
             sizes = [s for s in COARSE_CUDAGRAPH_SIZES if s <= seqs]
             if seqs not in sizes:
                 sizes.append(seqs)
             kwargs["compilation_config"] = {"cudagraph_capture_sizes": sizes}
-        if fp4:
-            kwargs["kernel_config"] = {"linear_backend_per_quant": {"fp8_w8a8": "cutlass"}}
         try:
             return LLM(**kwargs)
         except Exception as exc:
@@ -461,27 +434,14 @@ def engine(
 
 
 def _generate(llm, tokenizer, contents: list[str], params: list) -> list:
-    """Pre-render non-thinking chat template and run the parallel Rust batch tokenizer into
-    `TokensPrompt` (falling back to `llm.chat` if unavailable)."""
-    if hasattr(llm, "generate") and hasattr(tokenizer, "apply_chat_template") and callable(tokenizer):
-        try:
-            from vllm.inputs import TokensPrompt
+    """One generate call over `contents`, each a user turn that Qwen4's own chat encoder tokenizes with
+    thinking off, in one batch (as vLLM's `qwen4` renderer does: tokenizing the rendered text can give other
+    ids)."""
+    from vllm.inputs import TokensPrompt
 
-            rendered = [
-                tokenizer.apply_chat_template(
-                    [{"role": "user", "content": content}],
-                    tokenize=False,
-                    add_generation_prompt=True,
-                    enable_thinking=False,
-                )
-                for content in contents
-            ]
-            token_ids = tokenizer(rendered, add_special_tokens=False)["input_ids"]
-            return llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in token_ids], params, use_tqdm=False)
-        except Exception:
-            pass
-    return llm.chat([[{"role": "user", "content": content}] for content in contents],
-                    params, use_tqdm=False, chat_template_kwargs={"enable_thinking": False})
+    token_ids = tokenizer.apply_chat_template([[{"role": "user", "content": content}] for content in contents],
+                                              add_generation_prompt=True, tokenize=True, reasoning_effort="off")
+    return llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in token_ids], params, use_tqdm=False)
 
 
 def _ban_tokens(tokenizer, src_text: str, reply, strict: bool,
@@ -649,7 +609,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", choices=sorted(SOURCES))
     parser.add_argument("--direction", choices=DIRECTIONS, default="vi-en",
-                        help="translation direction (default vi-en -> text_en; en-vi -> text_vi; both on Qwen3.8-27B)")
+                        help="translation direction (default vi-en -> text_en; en-vi -> text_vi; "
+                             "both on Qwen4-35B-A3B)")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--shards", type=lambda s: slice(*(int(n) if n else None for n in s.split(":"))),
                         default=slice(None), help="a slice of the source's segments shards, e.g. 0:1")
@@ -673,13 +634,13 @@ def main() -> None:
     parser.add_argument("--pack-independent", action=argparse.BooleanOptionalAction, default=None,
                         help="pack unrelated singletons into numbered windows (default True for vivoice and vietspeech)")
     parser.add_argument("--model", type=str,
-                        help="override HF repo or local checkpoint path (default Qwen3.8-27B NVFP4/FP8)")
+                        help="override HF repo or local checkpoint path (default Qwen4-35B-A3B NVFP4/FP8)")
     parser.add_argument("--quantization", type=str,
-                        help="override vLLM quantization (default: None for NVFP4, 'fp8' for BF16 base)")
+                        help="override vLLM quantization (default: the checkpoint's own)")
     parser.add_argument("--max-model-len", type=int, default=None,
                         help="vLLM max_model_len (default 2048 for windows, 1024 for single-row)")
     parser.add_argument("--max-num-seqs", type=int,
-                        help="vLLM max_num_seqs (default 384 on 5090 with automatic step-down, 512 on >=64 GiB)")
+                        help="vLLM max_num_seqs (default 512, stepping down while Mamba cache blocks run short)")
     parser.add_argument("--max-num-batched-tokens", type=int, default=None,
                         help="vLLM max_num_batched_tokens (default 6144 on 5090, 16384 on >=64 GiB)")
     parser.add_argument("--kv-cache-dtype", choices=("auto", "fp8", "fp8_e4m3", "fp8_e5m2"),
@@ -687,7 +648,7 @@ def main() -> None:
     parser.add_argument("--mamba-ssm-cache-dtype", choices=("auto", "float32", "bfloat16", "float16"),
                         help="vLLM Gated DeltaNet SSM state cache dtype (default bfloat16 on 5090, auto on >=64 GiB)")
     parser.add_argument("--coarse-cudagraph", action=argparse.BooleanOptionalAction, default=None,
-                        help="capture 13 coarse CUDA graph sizes instead of 51 (default True on 5090)")
+                        help="capture 14 coarse CUDA graph sizes instead of 51 (default True on 5090)")
     parser.add_argument("--no-async-scheduling", action="store_true",
                         help="disable vLLM V1 async CPU-GPU scheduling overlap")
     args = parser.parse_args()
@@ -710,7 +671,7 @@ def main() -> None:
     out = args.root / args.source / col
     out.mkdir(parents=True, exist_ok=True)
     lock_file = exclusive(out / "translate.lock", f"another translate run is writing {out}")  # noqa: F841
-    log(f"{args.source} ({args.direction}): {len(shards)} shards, Qwen3.8-27B, "
+    log(f"{args.source} ({args.direction}): {len(shards)} shards, Qwen4-35B-A3B, "
         f"window={args.window}, pack_indep={pack_indep}, group={args.group}, {repo}@{sha[:7]} -> {out}")
 
     def read(path: str) -> tuple[str, list[str], list[str], list[str], list[str | None], dict[str, str]]:
