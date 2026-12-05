@@ -13,6 +13,9 @@ The experiments are in [exposure-bias](exposure-bias.md#experiments), the data i
 
 ## Decision
 
+Not run: the user chose a restart from upstream's 3B on the curated data instead (2026-12-05,
+[upstream-sft](upstream-sft.md)); its judging, left-out list and Mimi findings below still hold.
+
 Planned 2026-11-23; its gates are run ([Order](#order)), the full SFT is not started (user:
 "let's finetune the teacher a bit on new data", then "if not a quick sft, what you recommend?",
 "keep it at 4,608 frame update on h100", "ok note everything down for future plan"):

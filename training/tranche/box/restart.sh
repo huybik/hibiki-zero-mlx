@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
+# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|upstream-probe-a|upstream-probe-b|upstream-probe-c|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
 # Logs: /workspace/logs/<job>.log, PID files /workspace/logs/<job>.pid. Never pkill -f: the jobs spawn
 # workers that look like vLLM processes.
 set -euo pipefail
@@ -20,10 +20,30 @@ stop $job
 # The container's CPU quota (cgroup cpu.max), not nproc (the host's cores): threads and pools follow it.
 read -r q per < /sys/fs/cgroup/cpu.max; if [[ $q == max ]]; then N=$(nproc); else N=$(( q / per )); fi
 ASR_SNAP=/workspace/.hf_home/hub/models--Qwen--Qwen3-ASR-1.7B/snapshots/7278e1e70fe206f11671096ffdd38061171dd6e5
-# The slices student's jobs (student-slices.md, slices-runs.md) share their env, their training and validation
-# caches (the tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
-if [[ $job == student-slices-* ]]; then
+# The training jobs' env: the run recovery repo, the CPU quota's threads.
+if [[ $job == student-slices-* || $job == upstream-* ]]; then
   export HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft OMP_NUM_THREADS=$N MAX_JOBS=$N TORCHINDUCTOR_COMPILE_THREADS=$N
+fi
+# The 3B from upstream on the curated data (upstream-sft.md, docs/upstream_3b_plan/02_sft_recipe.md): its start (the
+# upstream weights on the Vietnamese tokenizer swap), the curation, the rooms (--room-share 0.5 from update 0, the bank
+# fetched here, not inside the run), the validation caches both ways and the 11 sets of the two-way runs.
+if [[ $job == upstream-* ]]; then
+  T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors
+  [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
+    --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
+    --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json --out $W
+  .venv/bin/python -c 'from pathlib import Path; from training.audio.augment import fetch_bank; print(fetch_bank(Path("data/rirs_noises")))'
+  up=(--model-weight $W --curation data/curation/curation.parquet --room-share 0.5
+      --val-cache-dir data/cache/en-vi-grounded-v2/validation data/cache/en-vi/en-vi-grounded-v2/validation
+      --eval-pairs $E/fleurs-vi/dev.jsonl $E/fleurs-en/dev.jsonl $E/multimed-vi/select.jsonl
+                   $E/en-vi-val/cv27.jsonl $E/en-vi-val/libriheavy.jsonl $E/en-vi-val-noisy/cv27.jsonl
+                   $E/en-vi-val-noisy/libriheavy.jsonl $E/en-vi-val-en/cv27.jsonl $E/en-vi-val-en/libriheavy.jsonl
+                   $E/en-vi-val-en-noisy/cv27.jsonl $E/en-vi-val-en-noisy/libriheavy.jsonl
+      --eval-batch-size 64 --keep-checkpoints 1)
+fi
+# The slices student's jobs (student-slices.md, slices-runs.md) share their training and validation caches (the
+# tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
+if [[ $job == student-slices-* ]]; then
   T=/workspace/tranche/repo/cache E=data/eval V=data/cache/en-vi/en-vi-grounded-v2
   data=(--cache-dir $T/pho $T/vivoice $T/giga data/cache/en_speech_sub/en-vi-grounded-v2-noisy/train
         $T/en-vi/pho $T/en-vi/vivoice $T/en-vi/giga $V/train
@@ -175,7 +195,27 @@ case $job in
             --schedule decay --warmup-fraction 0 --max-steps 8000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
-  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
+  # The cold-start rate probe (docs/upstream_3b_plan/02 2): three peaks, each 5% warmup then cosine to 0 over 8,000
+  # updates, one seed, so every arm trains the same streams. On a subset whose mix is the full run's but for GigaSpeech
+  # 2: the tranche's PhoAudiobook and viVoice both ways (PhoAudiobook's en-vi only as the pair: the curation trains
+  # none of its rows) and round 4e's first 200 en_speech shards (box/en_speech_sub.txt) both ways, hard-linked from the
+  # full folders into data/cache/probe/ (a box fetches those shards first).
+  upstream-probe-a|upstream-probe-b|upstream-probe-c)
+       case $job in *-a) lr=2.25e-6;; *-b) lr=5e-6;; *-c) lr=1e-5;; esac
+       P=data/cache/probe
+       if [[ ! -d $P ]]; then
+         rm -rf $P.tmp; mkdir -p $P.tmp/vi-en $P.tmp/en-vi
+         for s in $(head -200 training/tranche/box/en_speech_sub.txt); do
+           ln data/cache/en-vi-grounded-v2-noisy/train/$s $P.tmp/vi-en/
+           ln data/cache/en-vi/en-vi-grounded-v2-noisy/train/$s $P.tmp/en-vi/
+         done
+         mv $P.tmp $P
+       fi
+       cmd=(./training/h100.sh run upstream_probe_${job##*-}
+            --cache-dir $T/pho $T/vivoice $P/vi-en $T/en-vi/vivoice-noisy $P/en-vi --pair-cache-dir $T/en-vi/pho
+            "${up[@]}" --lr $lr --schedule cosine --warmup-fraction 0.05 --max-steps 8000
+            --save-every 4000 --val-every 4000 --seed 53) ;;
+  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-probe-a|upstream-probe-b|upstream-probe-c|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
 esac
 echo "$(date -u "+%F %T") restart $job" >> $L/$job.log
 setsid "${cmd[@]}" >> $L/$job.log 2>&1 < /dev/null &

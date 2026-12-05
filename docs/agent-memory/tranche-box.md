@@ -6,8 +6,9 @@ Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#op
 
 ## State
 
-**No box** since 2026-12-02 20:10 UTC+7: the next job, the 40k run's voicing ([data-40k](data-40k.md#state)),
-starts on a new one from [Bring-up](#bring-up); everything it reads is on the Hub.
+**Box 64159564** (an H100 SXM, from 2026-12-05, lease to 12-07 23:00 UTC+7) runs the 3B from upstream
+([upstream-sft](upstream-sft.md#box)). The 40k run's voicing ([data-40k](data-40k.md#state)) waits for a 5090
+of its own, from [Bring-up](#bring-up); everything it reads is on the Hub.
 - Price offers with their disk: `vastai search offers '<query>' --storage 350` (without `--storage`,
   `dph_total` counts a few GB). A 350 GB disk adds $0.04–0.26/h by host, and traffic, the Hub's included,
   bills $2.7–12.3 a TB by host: the 40k voicing moves ~0.9 TB (2026-12-02 offers).
@@ -161,7 +162,9 @@ one expires; everything a job writes goes to the Hub as it runs, so a new box re
 3. `cp training/tranche/box/*.sh /workspace/`; `/workspace/envs.sh [env ...]` builds, side by side, the `ingest`
    (YODAS's ingest), `vieneu` (voice.py and its engine, `vieneu/`), `asr` (the Qwen3-ASR server), `cache` (the cache builds, free-threaded
    3.14; installs Rust for safetensors) and `mt` (translate.py) envs, all without arguments, and downloads their models
-   at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet crawled at ~5 MB/s; HTTP ~140).
+   at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet crawled at ~5 MB/s; HTTP ~140),
+   but on a line under ~10 MB/s keep Xet: its compressed chunks carry the cache shards in 0.71 of their bytes
+   ([upstream-sft](upstream-sft.md#box)). Measure the line first: total `rx_bytes` over 30 s with the fetch running.
 4. The jobs read the tranche repos' parts locally under `/workspace/tranche/repo/<source>/<part>/`
    and fall back to the Hub (`repo.part_file`), so voice and the cache build need no download first.
 
@@ -250,6 +253,7 @@ quota's threads), training and validation caches and validation sets, set once b
 | voice | `voice.py run yodas yodas_more yodas2 vietspeech yodas_en`: the 40k run's en_audio and vi_audio for every shard with its translation and asr part, rerun as shards arrive ([tranche-tts](tranche-tts.md#running)) | it logs "0 shards to voice" |
 | voice-en-speech | `voice.py run en_speech`: the EN-VI dataset's Vietnamese heard, its broken rows voiced again ([tranche-tts](tranche-tts.md#vietnamese)) | it exits 0 after its last shard |
 | cache | every source's caches both ways in one pass ([tranche-cache](tranche-cache.md)) | every voiced shard has its caches on the Hub |
+| upstream-probe-a, -b, -c | the 3B from upstream: the cold-start rate probe's three arms ([upstream-sft](upstream-sft.md#probe)) | its `--max-steps` |
 | student-slices-5090, student-slices-decay-5090 | the slices student's Stage 1 and its decay ([student-slices](student-slices.md)) | its `--max-steps`, then `test_sets.sh` |
 | student-slices-refit-5090, student-slices-pal6-5090 | the slices' refit on the on-policy trunk and its 6-bit finish ([slices-runs](slices-runs.md#refit)) | the same |
 | student-slices-wide-5090, student-slices-wide-warm-5090, and their `-decay-5090` | the wide slices, from random or the teacher's depformer, then their decays ([student-slices](student-slices.md#training)) | the same |
