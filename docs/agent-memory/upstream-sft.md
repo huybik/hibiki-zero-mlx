@@ -227,8 +227,18 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   |---|---:|---:|---:|---:|---:|---|---|
   | 0 | 38.12 | 40.04 | 37.30 | 51.40 | 68.23 | 5.2 / 3.0 s | no (update 0) |
   | 200 | 38.20 | 40.31 | 37.63 | 51.48 | 67.71 | 2.7 / 0.8 s | yes, FLEURS mean 38.97 |
+  | 400 | 38.56 | 39.90 | 38.30 | 51.89 | 67.41 | 2.0 / 0.6 s | yes, FLEURS mean 39.10 |
 
-  ~8 s an update (the plan said ~22), 200 updates and their evaluation in ~70 min; evaluations take ~190 s.
+  ~8 s an update (the plan said ~22), 200 updates and their evaluation in ~70 min; evaluations take ~190 s. By 400
+  FLEURS-vi's length ratio rose (1.23 → 1.33) and its BLEU fell (10.88 → 9.36) at an even chrF; FLEURS-en's EOS share
+  fell (377 → 353 of 392), as in the shipped run ([grpo](grpo.md#running)).
+- Disk under GRPO: a pair is 37.6 GB (fp32 model 12.5, optimizer 25.1), saved every 20 updates (`--save-every 20`,
+  a resume key), and `hf_sync` holds an evaluation's pair until its upload ends: the 200 pair had not finished in 75
+  min at ~2 MB/s out. Held pair, a promoted best apart from it, the newest pair and the one being written need ~117
+  GiB, against 107 free at the start: the save at 440 would have filled the disk. 05:50 UTC+7: deleted
+  `runs/upstream_stable/trainer_step108000.pt` (12.5 GB; on the Hub, same size) and
+  `weights/hibiki-pytorch-77f82164@110.safetensors` (upstream's weight; nothing running reads it, but `h100.sh`'s
+  preflight does: fetch it again before any start or resume on this box). The worst case keeps ~8 GiB free.
 - 20:24 UTC+7: stopped after the step-54,000 pair and resumed on 715a55e5 with `--patience 2 --min-gain 0.3` (user:
   "change early stop to less than 0.3 for two consecutive vals"): `run_config.json` `patience` 2, `min_gain` 0.3,
   `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
