@@ -51,7 +51,7 @@ inference/ (Apple Silicon)
 - The teacher's next round has run its gates; the data gate failed on quiet clips and the full
   SFT waits for the user ([teacher-next](docs/agent-memory/teacher-next.md)). The YODAS pilot showed
   no gain; the user then chose ~40k h of real speech, half each language, by
-  `docs/data_50k_quality_plan.md`, generated on the box ([data-40k](docs/agent-memory/data-40k.md)).
+  `docs/upstream_3b_plan/01_data_and_curation.md`, generated on the box ([data-40k](docs/agent-memory/data-40k.md)).
 
 ## Essential invariants
 

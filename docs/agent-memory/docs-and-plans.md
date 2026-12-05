@@ -25,17 +25,12 @@ commands against `training/h100.sh` and the modules' `--help` when either change
 - [docs/vision/vision.md](../vision/vision.md) is the product vision (Track A: add Vietnamese;
   Track B: make it phone-fast). `docs/vision/build_pdf.sh` (Pandoc plus headless Chrome) builds
   the gitignored `docs/vision/vision.pdf`.
-- [docs/data_50k_quality_cut.md](../data_50k_quality_cut.md) writes up, for the user, the cut of
-  the current data by their 50k data-quality plan (`docs/data_50k_quality_plan.md`, theirs, not
-  tracked); its hours are as of its date, the current ones in [curation](curation.md#results).
-- [docs/data_40k_generation.md](../data_40k_generation.md) is the user's record of the 40k-hour generation as of
-  its date: sources, pipeline changes, checks, the run, open decisions. The run's current state is
-  [data-40k](data-40k.md)'s.
 - [docs/upstream_3b_plan/README.md](../upstream_3b_plan/README.md) splits the clean-start plan
   on the ~40k-hour dataset into six docs: overview and architecture decision (`README.md`),
-  asymmetric data/curation (`01_data_and_curation.md`), cold-start WSD SFT (`02_sft_recipe.md`),
-  anchored GRPO and ship gates (`03_grpo_and_eval.md`), phone student re-architecture and
-  clean-start distillation (`04_phone_student.md`), and running the 3B directly on phone
-  (`05_3b_on_phone.md`).
+  unified data plan, existing curation cut and 40k pipeline status (`01_data_and_curation.md`,
+  replacing the earlier `data_50k_quality_plan.md`, `data_50k_quality_cut.md` and
+  `data_40k_generation.md`), cold-start WSD SFT (`02_sft_recipe.md`), anchored GRPO and ship gates
+  (`03_grpo_and_eval.md`), phone student re-architecture and clean-start distillation
+  (`04_phone_student.md`), and running the 3B directly on phone (`05_3b_on_phone.md`).
 - All are written for readers outside the project; their numbers are as of their writing, so
   take current results from the agent memory. No built PDFs or other binaries are tracked.

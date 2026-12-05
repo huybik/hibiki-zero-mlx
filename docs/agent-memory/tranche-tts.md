@@ -185,7 +185,7 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   | densest 8 s (most 25 ms frames within 30 dB of the loudest) | 56% | −0.03 ± 0.05 dB | +0.006 ± 0.004 | +1.4 ± 2.2 points |
 
   On the clearest's moved rows, outputs under 2 dB HNR went from 1.1% to 0%, under 4 dB from 9.1% to 7.4%, voice
-  match under 0.25 from 3.9% to 1.8%. The plan's hope of a closer voice (upstream_3b_plan/01 §4) did not show; the
+  match under 0.25 from 3.9% to 1.8%. The plan's hope of a closer voice (upstream_3b_plan/01 §5.1) did not show; the
   clarity did. `clearest` takes each frame's autocorrelation once (exactly `hnr_db` of each stretch, matching the
   experiment's choice on all 393 rows), ~5 ms of a loader process a 16 s row.
 

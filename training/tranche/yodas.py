@@ -48,7 +48,7 @@ from training.tranche.repo import log
 RATE = 24_000  # Mimi's rate: the rows are stored at it
 # Rows are cut to these lengths: 16 s keeps a row's English (~1.2x the Vietnamese, VieNeu ~12% slower) under the
 # trainer's 280 frames, where 22.4 s lost 18.8% of the pilot's VieNeu rows, and leaves long rows room for their delay
-# (data_50k_quality_plan, 3).
+# (docs/upstream_3b_plan/01_data_and_curation.md, §4.1).
 ROW_S = (5.0, 16.0)
 SHORT_S = 2.0  # a run shorter than a row, a turn on its own between pauses or tags, is kept whole from this long (plan, 2)
 # Whole short runs are ~1% of a tar's hours (YODAS3 en 0000: 0.42 of 40.4 h), so this share of the cuts in a longer run
