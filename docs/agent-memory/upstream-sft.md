@@ -135,5 +135,8 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   a 74.0 GiB peak in 207 s. At step 40 `fleurs-en/dev/repeat` scored chrF 28.7 (upstream writes English) and
   `fleurs-vi/dev/repeat` 9.1: the Vietnamese repeat is what the toggle has to learn.
 - `restart.sh upstream-stable` (lr 3e-6, round 4's for 8,192 frames, the trainer's default by the square-root rule)
-  waits for the en_speech folders (2,100 of 3,665 files at 11:50) and the noise bank (`/workspace/bringup/bank.sh`
-  resumes `rirs_noises.zip`, which aria2c left at ~5 MB at 09:19).
+  waits for the en_speech folders (2,200 of 3,665 files at 11:54) and the noise bank; `/workspace/bringup/launch.sh`
+  starts it once all 10 folders are packed and `data/rirs_noises/rirs_noises.zip` is in place (log
+  `/workspace/logs/launch.log`). The openslr mirrors gave this line 0-11 KB/s (aria2c had left ~6 MB at 09:19), so
+  the bank came from the Mac's copy (`/Volumes/data/datasets/rirs_noises/`, its SHA-256 the one `augment.py` pins) by
+  rsync at ~1.3 MB/s.
