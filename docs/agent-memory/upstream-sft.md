@@ -226,6 +226,9 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   | Update | Mean 10 | FLEURS-vi | FLEURS-en | `fleurs-vi/dev/repeat` | `fleurs-en/dev/repeat` | End offset | Promoted |
   |---|---:|---:|---:|---:|---:|---|---|
   | 0 | 38.12 | 40.04 | 37.30 | 51.40 | 68.23 | 5.2 / 3.0 s | no (update 0) |
+  | 200 | 38.20 | 40.31 | 37.63 | 51.48 | 67.71 | 2.7 / 0.8 s | yes, FLEURS mean 38.97 |
+
+  ~8 s an update (the plan said ~22), 200 updates and their evaluation in ~70 min; evaluations take ~190 s.
 - 20:24 UTC+7: stopped after the step-54,000 pair and resumed on 715a55e5 with `--patience 2 --min-gain 0.3` (user:
   "change early stop to less than 0.3 for two consecutive vals"): `run_config.json` `patience` 2, `min_gain` 0.3,
   `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
