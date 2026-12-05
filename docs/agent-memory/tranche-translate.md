@@ -8,9 +8,10 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [real-vi-tranche](real-vi-tranche.md#p
 ## Running
 
 `training/tranche/translate.py`, in `/workspace/envs/mt` (`box/envs.sh mt`), translates in vLLM in its own process
-using a single model for both directions: **`Qwen4-35B-A3B`** (Apache-2.0, 2026-12-03;
-`RadixArk/Qwen4-35B-A3B-NVFP4`@`7d83fac` on <64 GiB GPUs such as the RTX 5090, `Qwen/Qwen4-35B-A3B-FP8`@`4d35041`
-on ≥64 GiB GPUs; user, 2026-12-05: "use the new qwen 4 35b instead of qwen 3.8 27b", optimized for the 5090).
+using a single model for both directions: **`Qwen4-35B-A3B`** in NVFP4 (Apache-2.0, 2026-12-03;
+`RadixArk/Qwen4-35B-A3B-NVFP4`@`7d83fac`) on any GPU, in the same 30.9 GiB of it (`GPU_MEMORY_GIB`, an RTX 5090's
+0.97). User, 2026-12-05: "use the new qwen 4 35b instead of qwen 3.8 27b", optimized for the 5090; "use nvfp4 or
+fp4 only, on anycard, if memory free we just run something else with mps".
 `--direction vi-en` (default) writes `<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `--direction
 en-vi` uses the spoken-Vietnamese TTS prompt with the quality gate flipped and writes
 `<root>/<source>/text_vi/<shard>.parquet` (`id`, `text_vi`).
@@ -18,9 +19,11 @@ en-vi` uses the spoken-Vietnamese TTS prompt with the quality gate flipped and w
 - `envs.sh mt` installs vLLM's main-branch wheel @`e83a7cd` (`0.35.0rc1.dev275`; no release has Qwen4, whose MoE
   landed in vllm#71659) with torch 2.14.0+cu132 (the wheel's CUDA), then `vllm download-kernels`: FlashInfer's
   cubins and its jit cache, cu130's under CUDA 13.2 (FlashInfer publishes none for 13.2 and picks it itself).
-- It takes the GPU memory voice and the ASR server hold, so translation and voice take turns: stop voice and
-  the ASR server, run `translate.py <source> --shards FIRST:` over the pushed shards, `ingest push <source>
-  --part text_en` (or `text_vi`), then restart them. Twelve shards (`GROUP = 12`, `--group`) go into each
+- On a 5090 it takes the GPU memory voice and the ASR server hold, so translation and voice take turns: stop voice
+  and the ASR server, run `translate.py <source> --shards FIRST:` over the pushed shards, `ingest push <source>
+  --part text_en` (or `text_vi`), then restart them. A bigger card keeps the rest of its memory for other jobs
+  beside it, under MPS like asr and voice ([tranche-box](tranche-box.md#jobs)); `--gpu-memory` sets another share.
+  Twelve shards (`GROUP = 12`, `--group`) go into each
   generate call to keep the 5090 batch saturated across shard tails, while the next group is read in parallel.
 - The model: the Qwen3.5/3.6-35B-A3B backbone (40 layers: 30 GDN and 10 sparse-attention, whose indexer keeps 2,048
   tokens, all of ours; 256 experts, 8 routed + 1 shared, 3B active) with 4-stream hyper-connections and a 10M-row
@@ -32,18 +35,18 @@ en-vi` uses the spoken-Vietnamese TTS prompt with the quality gate flipped and w
   The code `trust_remote_code` runs from it is Qwen's (diffed 2026-12-05: `processing_qwen4.py` the same; the
   tokenizer Qwen's of 12-03, before a logging and training-label change, the same ids for our prompts).
   Pin a new revision only after diffing its `*.py` against Qwen's.
-- 5090 (`fp4`, <64 GiB via NVML) defaults, set 2026-12-05 without a card, unmeasured on Qwen4: from the 35B-A3B
-  that ran there (Index-Translate, 20.9 GiB, 512 seqs at 0.95, [below](#prior-index-translate-35b-a3b-baselines-before-2026-11-28))
-  and the 27B's sweep. `gpu_memory_utilization=0.97`, `max_num_seqs=512` (stepping down 384, 320, 256, 192 while
+- Defaults, set 2026-12-05 for the 5090 without a card, unmeasured on Qwen4, the same on every card: from the
+  35B-A3B that ran there (Index-Translate, 20.9 GiB, 512 seqs at 0.95, [below](#prior-index-translate-35b-a3b-baselines-before-2026-11-28))
+  and the 27B's sweep. `gpu_memory_utilization` 30.9 GiB's share, `max_num_seqs=512` (stepping down 384, 320, 256, 192 while
   vLLM finds too few Mamba cache blocks), `max_num_batched_tokens=6144`, `max_model_len=2048` (`1024` if `--window
   1`), `mamba_ssm_cache_dtype=bfloat16` (the config's float32 halved), `kv_cache_dtype=fp8` (vLLM's sparse attention
   refuses NVFP4 KV, the format Qwen trained, on SM12x; vllm#71847 found FP8 KV the roomier on the 5090 anyway: 59,941
-  tokens against 56,880), `attention_config.indexer_kv_dtype=fp8` (auto is bf16; vLLM's recipes set fp8),
+  tokens against 56,880; `--kv-cache-dtype nvfp4` on SM89–SM10x cards), `attention_config.indexer_kv_dtype=fp8` (auto is bf16; vLLM's recipes set fp8),
   `dtype=bfloat16`, `trust_remote_code=True` (Qwen4's tokenizer), `language_model_only=True`,
   `async_scheduling=True`, `enable_prefix_caching=False` (a hybrid block spans more tokens than the instruction),
   `OMP/OPENBLAS/MKL_NUM_THREADS=1`, and 14 coarse CUDA graph sizes (`1..512`; on the 27B they cut capture from 10 s
-  / 0.96 GiB to 3 s / 0.38 GiB). ≥64 GiB cards run the FP8 checkpoint at `0.90`, `512` seqs, `16384` batched
-  tokens, `auto` caches.
+  / 0.96 GiB to 3 s / 0.38 GiB). GPUs without FP4 tensor cores (Hopper) run the experts on vLLM's
+  16-bit-activation kernels (Marlin), slower than FP8 there; the FP8 caches need SM89+.
 - Prompts go in as token ids from Qwen4's own chat encoder (`apply_chat_template(..., tokenize=True,
   enable_thinking=False)`, one batched call, ~5,700 prompts/s on the Mac), as vLLM's `qwen4` renderer does: it
   tells control tokens from text, so tokenizing the rendered text can give other ids. Qwen4 reads
