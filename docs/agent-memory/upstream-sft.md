@@ -140,3 +140,8 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   `/workspace/logs/launch.log`). The openslr mirrors gave this line 0-11 KB/s (aria2c had left ~6 MB at 09:19), so
   the bank came from the Mac's copy (`/Volumes/data/datasets/rirs_noises/`, its SHA-256 the one `augment.py` pins) by
   rsync at ~1.3 MB/s.
+- 13:04 UTC+7: `upstream-stable` started itself (`runs/upstream_stable`, Hub prefix `upstream_stable`): 6,261,053
+  rows, 13,134 source hours with the repeat rows (EN→VI 156,244 of vivoice, 333 h, 4.5%; VI→EN 90,021, 256 h, 5.0%),
+  963,093 streams, 101,305 updates, warmup to 5,065. 0.39–0.41 s a step; a pair is 18.8 GB (bf16 model 6.3, AdamW
+  12.5). hf_sync uploads only the validation steps' pairs (every 9,000) and the promoted best, so the line's upload
+  rate shows at the first validation.
