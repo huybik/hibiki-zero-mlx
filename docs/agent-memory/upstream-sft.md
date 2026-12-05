@@ -209,7 +209,7 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
   `/workspace/bench/upstream_stable_54000_orig/`. 54,000 is the first validation without a gain, so the run ends at
   63,000 (~21:40 UTC+7) unless its mean reaches 35.33, and GRPO starts on its best.
-- 20:33 UTC+7: the box's checkout moved to 0f0033ce (validation's voice scores beside the next batch's generation,
-  [sft-evaluation](sft-evaluation.md#checkpoint-selection)) for GRPO.
 - 21:39 UTC+7: stopped after the step-63,000 pair and resumed on 0f0033ce (`run_id.json`'s commit and `run.json`
-  alone), so its validations from 72,000 overlap their scoring.
+  alone) for its overlapped scoring, which crashed the 72,000 validation (CUDA graph capture,
+  [sft-evaluation](sft-evaluation.md#checkpoint-selection)). 22:47: resumed from the 72,000 pair on 715a55e5
+  again, its validation rerun first; the box's checkout is 715a55e5, so GRPO starts there too.

@@ -47,14 +47,13 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
   sorted by `duration_s`, in bf16 batches of 64 by default, and `eval.py`
   passes every row of every `--pairs` file in one call, so given the trainer's `--eval-pairs` in
   order and its `--seed`, `eval.py` builds the trainer's batches; device numerics still differ.
-- A batch's voice scores and writing (`generate_batch`'s `finish`) run on a thread, on CUDA on a
-  stream of their own, beside the next batch's generation (user, 2026-12-05: "change now"): inline,
-  row by row, they left the H100 ~15% busy for ~4 s of every ~11.5 s batch of 256 in
-  `upstream_stable`'s validation. On their own stream their syncs wait for their own kernels; on the
-  default one each would wait behind the generation queued ahead. Tested on the box beside the SFT
-  (`overlap_test.py`, a stand-in generation of matmuls with a sync each step, 256 FLEURS-en clips in
-  batches of 64): records equal to the inline pass's, generation 14.9 s against 15.1, 18.8 s in all
-  against 21.1; only the last batch's scoring stays exposed. MPS keeps one thread.
+- A batch's voice scores and writing run between batches, row by row, on the CPU and in small kernels: ~4 s
+  of every ~11.5 s batch of 256 on the H100 at ~15% busy (`upstream_stable`, 2026-12-05). They can't move to a
+  thread beside the next batch's generation: moshi captures its CUDA graphs (`moshi/utils/compile.py`) in
+  global mode as a batch's generation starts, and another thread's CUDA calls then invalidate the capture.
+  Tried on their own CUDA stream (0f0033ce, reverted): `upstream_stable` crashed in its 72,000 validation
+  with "operation failed due to a previous error during capture"; a stand-in generation of plain matmuls
+  had passed. A lever there must keep the GPU to the generation's thread while it captures.
   A set's score depends on the rows it shares batches with (batches are reseeded by index, and a
   row that never ends generates until its batch does), so FLEURS chrF from mixed batches does not
   compare with FLEURS scored alone: compare checkpoints under one `--pairs` list, seed and batch
