@@ -208,6 +208,6 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
   `/workspace/bench/upstream_stable_54000_orig/`. 54,000 is the first validation without a gain, so the run ends at
   63,000 (~21:40 UTC+7) unless its mean reaches 35.33, and GRPO starts on its best.
-- 20:55 UTC+7: the box's checkout moved to 0f0033ce (validation's voice scores beside the next batch's generation,
+- 20:33 UTC+7: the box's checkout moved to 0f0033ce (validation's voice scores beside the next batch's generation,
   [sft-evaluation](sft-evaluation.md#checkpoint-selection)) for GRPO; the SFT runs on 715a55e5's loaded code, so a
   restart of it needs `run_id.json`'s commit moved too.
