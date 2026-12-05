@@ -434,13 +434,14 @@ def engine(
 
 
 def _generate(llm, tokenizer, contents: list[str], params: list) -> list:
-    """One generate call over `contents`, each a user turn that Qwen4's own chat encoder tokenizes with
-    thinking off, in one batch (as vLLM's `qwen4` renderer does: tokenizing the rendered text can give other
-    ids)."""
+    """One generate call over `contents`, each a user turn that the model's chat encoder tokenizes with
+    thinking off, in one batch (as vLLM's `qwen4` renderer does: tokenizing Qwen4's rendered text can give other
+    ids). `enable_thinking=False` is Qwen4's `reasoning_effort="off"` and Qwen3's switch, for `--model`."""
     from vllm.inputs import TokensPrompt
 
     token_ids = tokenizer.apply_chat_template([[{"role": "user", "content": content}] for content in contents],
-                                              add_generation_prompt=True, tokenize=True, reasoning_effort="off")
+                                              add_generation_prompt=True, tokenize=True, enable_thinking=False,
+                                              return_dict=False)
     return llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in token_ids], params, use_tqdm=False)
 
 

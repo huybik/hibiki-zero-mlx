@@ -42,9 +42,11 @@ en-vi` uses the spoken-Vietnamese TTS prompt with the quality gate flipped and w
   / 0.96 GiB to 3 s / 0.38 GiB). ≥64 GiB cards run the FP8 checkpoint at `0.90`, `512` seqs, `16384` batched
   tokens, `auto` caches.
 - Prompts go in as token ids from Qwen4's own chat encoder (`apply_chat_template(..., tokenize=True,
-  reasoning_effort="off")`, one batched call, ~5,700 prompts/s on the Mac), as vLLM's `qwen4` renderer does: it
-  tells control tokens from text, so tokenizing the rendered text can give other ids. "off" equals
-  `enable_thinking=False`: a system turn "Reasoning effort is set to off." and an empty `<think></think>`.
+  enable_thinking=False)`, one batched call, ~5,700 prompts/s on the Mac), as vLLM's `qwen4` renderer does: it
+  tells control tokens from text, so tokenizing the rendered text can give other ids. Qwen4 reads
+  `enable_thinking=False` as `reasoning_effort="off"` (the same ids: a system turn "Reasoning effort is set to
+  off." and an empty `<think></think>`), and Qwen3.x as its own switch, so `--model nvidia/Qwen3.8-27B-NVFP4-QAD`
+  runs the 27B for an A/B on this env (its ids equal the old render-then-tokenize path's).
 - Before its first full run: FLEURS dev both ways and the 40k sweep's slices against the 27B
   ([below](#the-40k-runs-sweep-2026-11-30), today's prompts: 79.7 r/s vi→en, 70.0 en→vi, FLEURS chrF 64.98 /
   60.41), EN→VI digits kept (/20; the 27B 3), CJK leaks and window acceptance; then sweep `max_num_seqs` (startup
