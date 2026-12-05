@@ -228,6 +228,7 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   | 0 | 38.12 | 40.04 | 37.30 | 51.40 | 68.23 | 5.2 / 3.0 s | no (update 0) |
   | 200 | 38.20 | 40.31 | 37.63 | 51.48 | 67.71 | 2.7 / 0.8 s | yes, FLEURS mean 38.97 |
   | 400 | 38.56 | 39.90 | 38.30 | 51.89 | 67.41 | 2.0 / 0.6 s | yes, FLEURS mean 39.10 |
+  | 600 | 38.91 | 40.01 | 38.04 | 52.62 | 67.88 | 1.5 / 0.6 s | no (39.03) |
 
   ~8 s an update (the plan said ~22), 200 updates and their evaluation in ~70 min; evaluations take ~190 s. By 400
   FLEURS-vi's length ratio rose (1.23 → 1.33) and its BLEU fell (10.88 → 9.36) at an even chrF; FLEURS-en's EOS share
