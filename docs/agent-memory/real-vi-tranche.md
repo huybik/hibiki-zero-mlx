@@ -173,7 +173,7 @@ on, the newest commercially usable) and measured on the box; the aligners are th
 | Vietnamese ASR | `Qwen/Qwen3-ASR-1.7B` (Apache-2.0), vLLM | FLEURS-vi WER 5.55 against Whisper-v3's ~8.7; punctuated. `checks.py` (2026-11-05, in git history): WER 5.5% on FLEURS dev, 1.8% PhoAudiobook, 7.7% viVoice (3 of 300 clips detected as another language), 4.9% GigaSpeech 2; 941 clips in 11 s. Its own language tag is the language ID ([tranche-cache](tranche-cache.md#gates)) |
 | Vietnamese word times (real and VieNeu audio) | `nguyenvulebinh/wav2vec2-base-vietnamese-250h` (CC BY-NC 4.0), `cache.timing.ALIGNERS["vi"]` | [two-way](two-way.md#vietnamese-aligner) |
 | English word times | `facebook/wav2vec2-base-960h`, as the existing caches | `Qwen/Qwen3-ForcedAligner-0.6B` (mean shift 37.5 ms against ~133) not adopted |
-| VI↔EN translation | `Qwen/Qwen3.8-27B` (Apache-2.0; `nvidia/Qwen3.8-27B-NVFP4-QAD` on <64 GiB Blackwell GPUs, FP8 on ≥64 GiB) in vLLM on the box, packed windows of 8 (`training/tranche/translate.py`, `--direction vi-en` / `en-vi`), from 2026-11-28 on | [speed & bake-off](tranche-translate.md#speed). Before: `Index-Translate-35B-A3B-preview` from GigaSpeech 2 archive 51 through the YODAS pilot (2026-11-06–28); Muse Spark 1.3 Contributor through OpenRouter (2026-11-05) for the first tranche and GigaSpeech 2 archives 13–50 until Meta blocked the key on 2026-11-06 |
+| VI↔EN translation | `Qwen/Qwen4-35B-A3B` (Apache-2.0; `RadixArk/Qwen4-35B-A3B-NVFP4` on <64 GiB GPUs, Qwen's FP8 on ≥64 GiB) in vLLM on the box, packed windows of 8 (`training/tranche/translate.py`, `--direction vi-en` / `en-vi`), from the run after the 40k run on | [running & speed](tranche-translate.md#running). Before: `Qwen/Qwen3.8-27B` (NVIDIA's NVFP4 QAD build) 2026-11-28 through the 40k run; `Index-Translate-35B-A3B-preview` from GigaSpeech 2 archive 51 through the YODAS pilot (2026-11-06–28); Muse Spark 1.3 Contributor through OpenRouter (2026-11-05) for the first tranche and GigaSpeech 2 archives 13–50 until Meta blocked the key on 2026-11-06 |
 | English TTS | VieNeu-TTS v3 Turbo from the row's own clip, checked by Qwen3-ASR (`training/tranche/voice.py`); VoxCPM2 with the clip's transcript before | [choice and checks](tranche-tts.md): VoxCPM2 by blind listening, VieNeu for 3.1× its speed |
 | TTS bake-off scoring | WeSpeaker ResNet293-LM (scoring only) | |
 
@@ -245,7 +245,7 @@ other corpora ─► their transcripts, checked against Qwen3-ASR ────�
   skipping those rows as "rows without text_en" — logged but not voiced). Translation still lists the Hub's segments and translates
   every shard without a local `text_en`: give it `--shards` past the shards translated elsewhere.
   Voice queues a shard only once its `text_en` is on the Hub or here.
-- Translate (`training/tranche/translate.py`): `Qwen3.8-27B` (`nvidia/Qwen3.8-27B-NVFP4-QAD` on 5090,
+- Translate (`training/tranche/translate.py`): `Qwen4-35B-A3B` (`RadixArk/Qwen4-35B-A3B-NVFP4` on 5090,
   FP8 on ≥64 GiB) in vLLM on the box for both `vi-en` (`text_en`) and `en-vi` (`text_vi`), packed in
   windows of 8 (`w8_terse`) and pushed with `ingest push <source> --part text_en` (or `text_vi`); its
   model choice, checks, speed and runs are in [tranche-translate](tranche-translate.md).

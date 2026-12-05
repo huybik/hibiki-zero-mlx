@@ -7,30 +7,55 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [real-vi-tranche](real-vi-tranche.md#p
 
 ## Running
 
-`training/tranche/translate.py`, in `/workspace/envs/mt` (`box/envs.sh mt`: vLLM 0.34.0 and FlashInfer's
-prebuilt `flashinfer-jit-cache`), translates in vLLM in its own process using a single model for both
-directions: **`Qwen3.8-27B`** (`nvidia/Qwen3.8-27B-NVFP4-QAD`@`cd46ab5` on <64 GiB Blackwell GPUs;
-`Qwen/Qwen3.8-27B`@`3756181` quantized to FP8 on ≥64 GiB GPUs). `--direction vi-en` (default) writes
-`<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `--direction en-vi` uses the spoken-Vietnamese
-TTS prompt with the quality gate flipped and writes `<root>/<source>/text_vi/<shard>.parquet` (`id`, `text_vi`).
+`training/tranche/translate.py`, in `/workspace/envs/mt` (`box/envs.sh mt`), translates in vLLM in its own process
+using a single model for both directions: **`Qwen4-35B-A3B`** (Apache-2.0, 2026-12-03;
+`RadixArk/Qwen4-35B-A3B-NVFP4`@`7d83fac` on <64 GiB GPUs such as the RTX 5090, `Qwen/Qwen4-35B-A3B-FP8`@`4d35041`
+on ≥64 GiB GPUs; user, 2026-12-05: "use the new qwen 4 35b instead of qwen 3.8 27b", optimized for the 5090).
+`--direction vi-en` (default) writes `<root>/<source>/text_en/<shard>.parquet` (`id`, `text_en`); `--direction
+en-vi` uses the spoken-Vietnamese TTS prompt with the quality gate flipped and writes
+`<root>/<source>/text_vi/<shard>.parquet` (`id`, `text_vi`).
 
+- `envs.sh mt` installs vLLM's main-branch wheel @`e83a7cd` (`0.35.0rc1.dev275`; no release has Qwen4, whose MoE
+  landed in vllm#71659) with torch 2.14.0+cu132 (the wheel's CUDA), then `vllm download-kernels`: FlashInfer's
+  cubins and its jit cache, cu130's under CUDA 13.2 (FlashInfer publishes none for 13.2 and picks it itself).
 - It takes the GPU memory voice and the ASR server hold, so translation and voice take turns: stop voice and
   the ASR server, run `translate.py <source> --shards FIRST:` over the pushed shards, `ingest push <source>
   --part text_en` (or `text_vi`), then restart them. Twelve shards (`GROUP = 12`, `--group`) go into each
   generate call to keep the 5090 batch saturated across shard tails, while the next group is read in parallel.
-- Default 5090 (`fp4`, <64 GiB via NVML) engine settings, tuned on `Qwen3.8-27B-NVFP4-QAD` (64 dense layers:
-  48 GDN linear-attn + 16 full-attn, 17.21 GiB loaded; NVIDIA's mixed precision: NVFP4 W4A4 for 21.5B weights
-  (88%: the MLPs, `lm_head`, most GDN projections), FP8 W8A8 for 2.83B (the full-attention q/k/v/o, ~10 GDN layers'
-  projections), KV cache FP8):
-  `gpu_memory_utilization=0.97`, `max_num_seqs=384` (with automatic step-down on Mamba block limits),
-  `max_num_batched_tokens=6144`, `max_model_len=2048` (`1024` if `--window 1`), `mamba_ssm_cache_dtype=bfloat16`,
-  `kv_cache_dtype=fp8`, `language_model_only=True`, `async_scheduling=True`, `enable_prefix_caching=False`,
-  the FP8 layers on vLLM's CUTLASS kernel (`kernel_config`, [below](#the-40k-runs-sweep-2026-11-30))
-  (hybrid 832-token blocks never hit a short instruction prefix), `OMP/OPENBLAS/MKL_NUM_THREADS=1`, and 13
-  coarse CUDA graph buckets (`1..384` instead of vLLM's 51 default graphs). Coarse graphs drop capture from
-  10 s / 0.96 GiB to 3 s / 0.38 GiB and `batched=6144` cuts peak activation memory 2.38 → 1.32 GiB, expanding
-  the KV+Mamba cache **+61%** (`217 → 350` blocks, `5.53 → 8.91 GiB`, 107,520 KV tokens) and dropping engine
-  init from 118 s to **37 s**. ≥64 GiB cards run FP8 at `0.90`, `512` seqs, `16384` batched tokens, `auto` caches.
+- The model: the Qwen3.5/3.6-35B-A3B backbone (40 layers: 30 GDN and 10 sparse-attention, whose indexer keeps 2,048
+  tokens, all of ours; 256 experts, 8 routed + 1 shared, 3B active) with 4-stream hyper-connections and a 10M-row
+  n-gram table (PLE) at layer 2, which vLLM keeps in pinned host memory and reads over UVA. RadixArk's build: routed
+  experts NVFP4 W4A4, the rest BF16, the table FP8. By its shard headers the GPU holds 22.1 GiB (experts 16.9,
+  attention, GDN, shared experts and hyper-connections 3.4, embeddings and `lm_head` 1.9; MTP's 1.6 and vision's
+  0.8 not loaded: `language_model_only`, no speculative decoding) and host RAM 19.1 GiB. vLLM reads its
+  `modelopt_mixed` quantization from `config.json`. An open vLLM recipe PR (vllm#71847) served it on one 5090.
+  The code `trust_remote_code` runs from it is Qwen's (diffed 2026-12-05: `processing_qwen4.py` the same; the
+  tokenizer Qwen's of 12-03, before a logging and training-label change, the same ids for our prompts).
+  Pin a new revision only after diffing its `*.py` against Qwen's.
+- 5090 (`fp4`, <64 GiB via NVML) defaults, set 2026-12-05 without a card, unmeasured on Qwen4: from the 35B-A3B
+  that ran there (Index-Translate, 20.9 GiB, 512 seqs at 0.95, [below](#prior-index-translate-35b-a3b-baselines-before-2026-11-28))
+  and the 27B's sweep. `gpu_memory_utilization=0.97`, `max_num_seqs=512` (stepping down 384, 320, 256, 192 while
+  vLLM finds too few Mamba cache blocks), `max_num_batched_tokens=6144`, `max_model_len=2048` (`1024` if `--window
+  1`), `mamba_ssm_cache_dtype=bfloat16` (the config's float32 halved), `kv_cache_dtype=fp8` (vLLM's sparse attention
+  refuses NVFP4 KV, the format Qwen trained, on SM12x; vllm#71847 found FP8 KV the roomier on the 5090 anyway: 59,941
+  tokens against 56,880), `attention_config.indexer_kv_dtype=fp8` (auto is bf16; vLLM's recipes set fp8),
+  `dtype=bfloat16`, `trust_remote_code=True` (Qwen4's tokenizer), `language_model_only=True`,
+  `async_scheduling=True`, `enable_prefix_caching=False` (a hybrid block spans more tokens than the instruction),
+  `OMP/OPENBLAS/MKL_NUM_THREADS=1`, and 14 coarse CUDA graph sizes (`1..512`; on the 27B they cut capture from 10 s
+  / 0.96 GiB to 3 s / 0.38 GiB). ≥64 GiB cards run the FP8 checkpoint at `0.90`, `512` seqs, `16384` batched
+  tokens, `auto` caches.
+- Prompts go in as token ids from Qwen4's own chat encoder (`apply_chat_template(..., tokenize=True,
+  enable_thinking=False)`, one batched call, ~5,700 prompts/s on the Mac), as vLLM's `qwen4` renderer does: it
+  tells control tokens from text, so tokenizing the rendered text can give other ids. Qwen4 reads
+  `enable_thinking=False` as `reasoning_effort="off"` (the same ids: a system turn "Reasoning effort is set to
+  off." and an empty `<think></think>`), and Qwen3.x as its own switch, so `--model nvidia/Qwen3.8-27B-NVFP4-QAD`
+  runs the 27B for an A/B on this env (its ids equal the old render-then-tokenize path's).
+- Before its first full run: FLEURS dev both ways and the 40k sweep's slices against the 27B
+  ([below](#the-40k-runs-sweep-2026-11-30), today's prompts: 79.7 r/s vi→en, 70.0 en→vi, FLEURS chrF 64.98 /
+  60.41), EN→VI digits kept (/20; the 27B 3), CJK leaks and window acceptance; then sweep `max_num_seqs` (startup
+  logs the cache's blocks), `max_num_batched_tokens` (the Index-Translate 35B ran 16384), the NVFP4 MoE backend
+  (FlashInfer CUTLASS led for that 35B) and the n-gram table's host reads, profiling GPU kernels as
+  [CONTEXT](../../CONTEXT.md) asks.
 - Default prompt packing (`w8_terse`): packs up to `--window 8` consecutive same-doc rows (≤ `--max-window-chars
   2400`, `--window-context-rows 0`, terse prompt showing the reply format as `1|English`, `2|English`, …) into one
   request, and merges packed windows
@@ -47,7 +72,7 @@ TTS prompt with the quality gate flipped and writes `<root>/<source>/text_vi/<sh
 
 ## Speed
 
-### Qwen3.8-27B RTX 5090 sweep (2026-11-28, current default)
+### Qwen3.8-27B RTX 5090 sweep (2026-11-28, the packing defaults)
 
 Nine-arm validation on box `62513802` (`vllm==0.34.0`, `torch==2.14.0+cu130`, `flashinfer==0.7.3`,
 `nvidia/Qwen3.8-27B-NVFP4-QAD`, alone on GPU). Datasets: FLEURS-vi dev (361), YODAS shard 0000 (4,000 rows,
@@ -91,9 +116,10 @@ no gap between groups. Torch profile of 1,200 rows (`prof.log` in
 `/Volumes/data/hibiki-zero-evals/box-62513802/mt-sweep-2026-11-30/`): NVFP4 GEMMs (CUTLASS `GemmUniversal`) 48%, GDN
 27% (its recurrent decode 20%), FP8 GEMMs (cuDNN) 8%, attention 3%, FP4 activation quantisation 3%. Classify kernels
 by family, not `e4m3` in the name: NVFP4's block scales are `ue4m3` too (a first count called 51% FP8).
-- **Taken: CUTLASS for the FP8 W8A8 layers** (`kernel_config={"linear_backend_per_quant": {"fp8_w8a8":
+- CUTLASS for the 27B's FP8 W8A8 layers (`kernel_config={"linear_backend_per_quant": {"fp8_w8a8":
   "cutlass"}}`, FlashInfer's by default): 80.2 r/s vi→en, 66.3 en→vi (3 runs), FLEURS chrF 64.47 / 60.49 against
   64.59 / 60.23. The key is the quant scheme (`nvfp4_w4a4`, `fp8_w8a8`): `nvfp4` or `fp8` is ignored silently.
+  Qwen4's NVFP4 build has no FP8 linear layers, so it is gone.
 - NVFP4 W4A4 backends all slower than FlashInfer CUTLASS (78.1): vLLM's CUTLASS 75.3, FlashInfer B12x 75.1, cuDNN
   70.6, B12x 62.5; FlashInfer CuTe-DSL runs out of memory starting at 0.97.
 - Wider windows: `W=12` (3,600 chars) 74.4 r/s, `W=16` 69.9; chrF +0.2–0.5. `max_num_seqs=256` 77.4;
@@ -181,8 +207,8 @@ NVFP4 build) and earlier runs:
 - Who translated what: Muse Spark 1.3 Contributor through OpenRouter the first tranche and GigaSpeech 2
   archives 13–50, in batches of up to 40 consecutive rows (all 840,520 rows of the first tranche in ~55 min for
   $9.75; it wrote Chinese mid-sentence in 22 of the first 24,681 rows: "the keeper of the江湖 ledger");
-  Index-Translate-35B-A3B from archive 51 through the YODAS pilot; `Qwen3.8-27B` from 2026-11-28 on
-  ([real-vi-tranche](real-vi-tranche.md#pipeline)).
+  Index-Translate-35B-A3B from archive 51 through the YODAS pilot; `Qwen3.8-27B` from 2026-11-28 through the 40k
+  run (2026-12-02); `Qwen4-35B-A3B` from the next run on ([real-vi-tranche](real-vi-tranche.md#pipeline)).
 
 ## Bake-off
 
@@ -232,6 +258,7 @@ Head-to-head on box `62513802` (`vllm==0.34.0`, `bf16` SSM + `fp8` KV, `enable_t
 | `nvidia/Qwen3.6-35B-A3B-NVFP4` | 59.85/39.28 · 59.89/39.65 | 18/20 | 63.51/44.12 (72.8 / 60.9) | 63.19/44.87 (94.7%) | **73.1 r/s** | 2 / 0 |
 | **`nvidia/Qwen3.8-27B-NVFP4-QAD`** | 59.23/39.08 · 60.04/**40.77** | **3/20** | 64.90/**46.39** (72.3 / 62.8) | 65.21/47.78 (100%) | 41.8 r/s | **0 / 0** |
 
-- **Takeaways (both directions unified on `Qwen3.8-27B`):**
+- **Takeaways (both directions unified on `Qwen3.8-27B`; `Qwen4-35B-A3B` replaced it 2026-12-05, not yet in this
+  bake-off):**
   - **EN→VI:** `Index-Translate` ignored spoken-TTS digit expansion (`20/20` digits kept vs `3/20` on `Qwen3.8-27B`, explaining `Qwen3.8`'s lower raw-digit FLEURS chrF while leading no-digit BLEU `40.77`) and made English sense errors (*"impounding the Post property"* → *"tạm giữ thuộc tính Post"*, *"a gate that would stay shut"* → *"không chịu đóng lại"*, *"left the works"* → *"rời khỏi công việc"*). `Qwen3.8-27B-NVFP4-QAD` resolved all three with `0` CJK leaks.
   - **VI→EN:** At `K=1` (`seqs=256`) `Qwen3.8-27B` trailed `Index-Translate` in throughput (`31.2` vs `49.2 r/s`), but the `w8_terse` 5090 optimization (`seqs=384`, 13 coarse CGs, `batched=6144`, `W=8 ctx=0` terse, [Speed](#speed)) lifted `Qwen3.8-27B` to **`51.5 r/s` YODAS / `138.0 r/s` Arch 50 (`70.26 / 45.48`)** — surpassing single-row `Index-Translate` while simplifying the stack to one Apache-2.0 model for both directions.
