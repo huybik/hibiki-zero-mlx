@@ -39,6 +39,13 @@ keep their silence there, so the model learns to stay quiet in a room, as a phon
 one between sentences. Validation keeps digital silence, so its losses compare across runs
 ([noisy-source](../../docs/agent-memory/noisy-source.md#rooms)).
 
+A model with the direction toggle (`direction.py`, its config's `direction` table) is told each
+stream's direction and needs --repeat-cache-dir, caches whose targets are real speech: their clips
+add repeat rows (`rows.repeat_rows`), heard in the target language and said back, so only the
+toggle tells the model whether to translate. The table trains at --condition-lr. Validation adds a
+`<set>/repeat` set for each selecting set (`eval_rows.repeat_sets`): its clips under the other
+direction, scored against their own language's text; the repeat sets gate nothing.
+
 Checkpoint pairs (model + optimizer) are saved every --save-every steps from a pinned-memory
 snapshot written by a background thread, so a save stalls training only for the copy off the
 GPU. A start in an --out-dir that holds complete pairs resumes the newest one, so a preempted run
@@ -57,9 +64,9 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader
 
-from training.finetune import bf16_adamw, streams
+from training.finetune import bf16_adamw, direction, streams
 from training.finetune.distill import can_chunked_distill, compute_distill_losses_chunked
-from training.finetune.eval_rows import selecting_sets
+from training.finetune.eval_rows import REPEAT, repeat_sets, selecting_sets
 from training.finetune.generation import load_eval_rows, validate_free_running
 from training.finetune.losses import (
     LossWeights,
@@ -115,6 +122,8 @@ ROOMS = 2048
 RESUME_KEYS = (
     "cache_dir",
     "pair_cache_dir",
+    "repeat_cache_dir",
+    "condition_lr",
     "val_cache_dir",
     "config_path",
     "model_weight",
@@ -181,6 +190,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cache-dir", type=Path, nargs="+", action="extend", required=True)
     parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
     parser.add_argument("--pair-cache-dir", type=Path, nargs="+", action="extend", default=[], help="The other direction's caches of the training and validation rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir or --val-cache-dir.")
+    parser.add_argument("--repeat-cache-dir", type=Path, nargs="+", action="extend", default=[], help="Caches whose targets are real speech: their clips add repeat rows to a direction-toggle model's training (rows.repeat_rows); their codes must be on disk.")
     parser.add_argument(
         "--val-cache-dir", type=Path, nargs="+", action="extend", required=True,
         help="Teacher-forced validation caches, each direction's: each is the others' pair (rows.load_rows).",
@@ -263,6 +273,11 @@ def parse_args() -> argparse.Namespace:
         "--lr", type=float, default=2.25e-6,
         help="Peak learning rate. 2.25e-6 is round 4's 3e-6 at 8,192-frame batches times "
         "sqrt(4,608 / 8,192), Adam's square-root rule for the smaller batch.",
+    )
+    parser.add_argument(
+        "--condition-lr", type=float, default=1e-4,
+        help="Peak learning rate of the direction table (direction.py), on --lr's warmup and schedule: "
+        "its projection starts at zero, and at the model's rate it would take thousands of updates to matter.",
     )
     parser.add_argument(
         "--warmup-fraction", type=float, default=0.05, help="Share of steps warming up linearly."
@@ -414,11 +429,16 @@ def main() -> None:
     if args.acoustic_ar_weight != 1.0 and checkpoint_info.audio_heads != slices.KIND:
         raise ValueError("--acoustic-ar-weight weights a slices student's autoregressive codebooks")
     codebooks = int(checkpoint_info.lm_config["dep_q"])  # a stream's, fewer for a phone student
+    # A table without repeat rows is ignored (direction.py), and repeat rows without it can't be told apart.
+    toggled = direction.DIRECTION in (checkpoint_info.lm_config.get("conditioners") or {})
+    if toggled != bool(args.repeat_cache_dir):
+        raise ValueError("a direction-toggle model (direction.py) trains with --repeat-cache-dir, and only it does")
+    repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
     teacher_info = None if args.teacher_weight is None else teacher_checkpoint_info(args)
     frames = streams.frame_range(args.stream_seconds)
     pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
     curation = require_file(args.curation, "curation") if args.curation is not None else None
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation)
+    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation, repeat_dirs)
     # On the CPU in float32, so every machine and resume encodes the same silence (up to a rare
     # near-tie in a residual code); at the cache's codebooks, which streams are assembled at.
     # Keep Mimi on CPU during training (~0.4 GiB saved on 32 GB cards); move to GPU only for
@@ -473,6 +493,9 @@ def main() -> None:
     # share batches, so one pass translates them all.
     eval_sets, eval_rows = load_eval_rows(args.eval_pairs)
     selecting = selecting_sets(eval_sets, eval_rows)
+    if toggled:
+        repeat_names, repeats = repeat_sets(selecting, eval_rows)
+        eval_sets, eval_rows = eval_sets + repeat_names, eval_rows + repeats
     print(
         f"Validation translates {len(eval_rows)} rows of {', '.join(eval_sets)}; "
         f"{', '.join(selecting)} select the checkpoint"
@@ -552,6 +575,11 @@ def main() -> None:
     audio_params = [p for n, p in lm.named_parameters() if p.requires_grad and n.startswith(slices.AUDIO_PARTS)]
     params = trunk_params + audio_params
     print(f"Trainable params: {sum(param.numel() for param in params):,}")
+    # Each group's peak rate (the loop sets its rate on the schedule): the direction table's its own.
+    table = {id(p) for n, p in lm.named_parameters() if n.startswith("condition_provider.")}
+    groups = [{"params": [p for p in params if id(p) not in table], "peak_lr": args.lr}]
+    if table_params := [p for p in params if id(p) in table]:
+        groups.append({"params": table_params, "peak_lr": args.condition_lr})
     teacher = None
     if teacher_info is not None:
         print(f"Loading the teacher from {repo_display_path(args.teacher_weight)}")
@@ -562,14 +590,14 @@ def main() -> None:
 
     if args.bf16_adamw:
         optimizer = bf16_adamw.BF16StochasticAdamW(
-            params,
+            groups,
             lr=args.lr,
             betas=(args.adam_beta1, args.adam_beta2),
             weight_decay=args.weight_decay,
             seed=args.seed,
         )
     else:
-        optimizer = fused_adamw(params, args)
+        optimizer = fused_adamw(groups, args)
     autocast = torch.autocast("cuda", dtype=torch.bfloat16)
     offload = HostOffload()
     teacher_params = [] if teacher is None else list(teacher.parameters()) + list(teacher.buffers())
@@ -630,7 +658,6 @@ def main() -> None:
             offset = 0
 
     data_iter = training_batches(global_step)
-    condition_cache: dict[int, Any | None] = {}
     teacher_conditions: dict[int, Any | None] = {}
 
     def empty_log() -> dict[str, Any]:
@@ -671,9 +698,7 @@ def main() -> None:
         optimizer.zero_grad(set_to_none=True)
         with palettized():  # a palettizing run scores the model it would export
             teacher_forced = {
-                name: evaluate_teacher_forced(
-                    lm, loader, device, checkpoint_info.model_type, weights, args.val_batches
-                )
+                name: evaluate_teacher_forced(lm, loader, device, weights, args.val_batches)
                 for name, loader in val_loaders.items()
             }
             # On a bf16 copy of the model, in the room the gradients freed above, and with
@@ -690,7 +715,8 @@ def main() -> None:
                 mimi.to("cpu")
                 torch.cuda.empty_cache()
             offload.to_device()
-        healthy = all(metrics["health_eligible"] for metrics in free_running.values())
+        healthy = all(metrics["health_eligible"] for name, metrics in free_running.items()
+                      if not name.endswith(REPEAT))
         for name, losses in teacher_forced.items():
             print(
                 f"val step={step} {name} loss={losses['loss']:.4f} "
@@ -726,19 +752,15 @@ def main() -> None:
         run_validation(global_step)
 
     while global_step < total_steps:
-        lr_value = learning_rate(global_step, args.lr, warmup_steps, total_steps, args.schedule)
         for group in optimizer.param_groups:
-            group["lr"] = lr_value
+            group["lr"] = learning_rate(global_step, group["peak_lr"], warmup_steps, total_steps, args.schedule)
+        lr_value = optimizer.param_groups[0]["lr"]
         optimizer.zero_grad(set_to_none=True)
         fetch_started = time.time()
         batch = next(data_iter)
         log["data_seconds"] += time.time() - fetch_started  # the wait for the stream workers
         codes = batch["codes"].to(device=device, non_blocking=True)
         batch_size, frames_padded = int(codes.shape[0]), int(codes.shape[-1])
-        if batch_size not in condition_cache:
-            condition_cache[batch_size] = batch_condition_tensors(
-                lm, checkpoint_info.model_type, batch_size
-            )
         if teacher is not None and batch_size not in teacher_conditions:
             teacher_conditions[batch_size] = batch_condition_tensors(
                 teacher, teacher_info.model_type, batch_size
@@ -752,7 +774,7 @@ def main() -> None:
                         teacher,
                         student_codes,
                         codes,
-                        condition_cache[batch_size],
+                        direction.conditions(lm, batch["directions"]),
                         teacher_conditions[batch_size],
                         weights,
                         freeze_trunk=args.freeze_trunk,
@@ -764,7 +786,8 @@ def main() -> None:
                         teacher_output = teacher(codes, condition_tensors=teacher_conditions[batch_size])
                 with autocast:
                     losses = compute_batch_losses(
-                        lm, student_codes, condition_cache[batch_size], weights, teacher=teacher_output,
+                        lm, student_codes, direction.conditions(lm, batch["directions"]), weights,
+                        teacher=teacher_output,
                     )
                 teacher_output = None  # the loss's graph keeps what its backward needs
             losses["loss"].backward()

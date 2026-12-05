@@ -20,6 +20,7 @@ from moshi.modules.transformer import set_attention_context
 
 from training.finetune import rewards, streams
 from training.finetune.generation import get_lmgen
+from training.finetune.losses import batch_condition_tensors
 from training.finetune.model import seed_all
 from training.finetune.packs import Layout
 from training.finetune.rooms import run_rooms
@@ -201,7 +202,8 @@ def sample_window(
         seed_all(int(np.random.SeedSequence([*seed_key, index]).generate_state(1)[0]))
         batch = sources[batch_rows, :, :batch_frames].to(silence_frame.device)
         lm_gen = get_lmgen(
-            generator, info, batch_size=len(batch), temp=temperature, temp_text=temperature,
+            generator, info, batch_condition_tensors(generator, info.model_type, len(batch)),
+            temp=temperature, temp_text=temperature,
             top_k=top_k, top_k_text=top_k,
         )
         set_attention_context(generator.transformer, min(steps, generator.context))
