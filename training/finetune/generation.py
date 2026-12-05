@@ -4,10 +4,13 @@ and voice scores, the outputs written, and the trainers' validation on a bf16 co
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import gc
 import math
 import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -281,8 +284,9 @@ def generate_batch(
     text_tokenizer: Any,
     checkpoint_info: Any,
     out_dir: Path,
-) -> list[dict[str, str]]:
-    """Sampled autoregressive decode of a batch of source clips."""
+) -> Callable[[], list[dict[str, str]]]:
+    """Sampled autoregressive decode of a batch of source clips, its text and speech decoded; returns
+    the rest, the voice scores and the written outputs, for `translate_rows` to run."""
     files = [resolve_repo_path(row[SOURCE]) for row in rows]
     input_wavs = [read_source(path, mimi.sample_rate) for path in files]
     audio_durations = [wav.shape[-1] / mimi.sample_rate for wav in input_wavs]
@@ -360,20 +364,23 @@ def generate_batch(
             t["laal_s"] = round(laal(times, duration, words), 2) if times else ""
     if cfg.text_only:
         wavs = [None] * len(text_outputs)
-        voices = [{}] * len(text_outputs)
     else:
         end_frames = [t["end_frame"] for t in text_outputs]
         wavs = decode_wavs(torch.concat(output_audio_tokens, dim=-1), end_frames, mimi)
-        voices = [
+
+    def finish() -> list[dict[str, str]]:
+        voices = [{}] * len(text_outputs) if cfg.text_only else [
             voice_scores.score(path, wav[0].numpy(), mimi.sample_rate, lm.device)
             for path, wav in zip(files, wavs, strict=True)
         ]
-    outputs = [
-        {**t, "wav": wav, **voice} for t, wav, voice in zip(text_outputs, wavs, voices, strict=True)
-    ]
-    return save_batch_outputs(
-        rows, files, input_wavs, outputs, mimi.sample_rate, out_dir, cfg, batch_start
-    )
+        outputs = [
+            {**t, "wav": wav, **voice} for t, wav, voice in zip(text_outputs, wavs, voices, strict=True)
+        ]
+        return save_batch_outputs(
+            rows, files, input_wavs, outputs, mimi.sample_rate, out_dir, cfg, batch_start
+        )
+
+    return finish
 
 
 def translate_rows(
@@ -390,23 +397,43 @@ def translate_rows(
     """Free-running translation of rows with `duration_s`, sampled as `cfg` says, in length order
     in batches of `batch_size`; batch i is reseeded with `evaluation_seed` + i. A row's sample
     therefore depends on the rows it shares a batch with: scores compare under one row list, seed
-    and batch size."""
+    and batch size.
+
+    A batch's voice scores and writing (`generate_batch`'s `finish`) run on a thread beside the next
+    batch's generation: row by row, on the CPU and in small kernels, they had left the H100 at ~15%
+    busy for ~4 s of every ~11.5 s batch of 256 (upstream_stable's validation, 2026-12-05). On CUDA
+    they take a stream of their own, so their syncs wait for their own kernels, not the generation
+    queued ahead of them, and they consume no random numbers, so a seeded batch samples as before."""
     # Batches of similar length pad less: on FLEURS dev, 6,000 generation steps instead of 8,300.
     rows = sorted(rows, key=lambda row: float(row["duration_s"]))
     records: list[dict[str, str]] = []
-    for batch_index, start in enumerate(range(0, len(rows), batch_size)):
-        if evaluation_seed is not None:
-            seed_all(evaluation_seed + batch_index)
-        records.extend(
-            generate_batch(
+    side = torch.cuda.Stream(lm.device) if lm.device.type == "cuda" else None
+
+    def run(finish: Callable[[], list[dict[str, str]]]) -> list[dict[str, str]]:
+        with torch.cuda.stream(side) if side is not None else contextlib.nullcontext():
+            return finish()
+
+    pending: Future[list[dict[str, str]]] | None = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for batch_index, start in enumerate(range(0, len(rows), batch_size)):
+            if evaluation_seed is not None:
+                seed_all(evaluation_seed + batch_index)
+            finish = generate_batch(
                 rows[start : start + batch_size], start, cfg, mimi, lm, text_tokenizer,
                 checkpoint_info, out_dir,
             )
-        )
-        if lm.device.type == "mps":
-            # PyTorch's MPS cache keeps a finished batch's blocks without reusing them: it grew
-            # 5 GiB a batch of 16 and swapped a 48 GB Mac while live tensors stayed at 6.3 GiB.
-            torch.mps.empty_cache()
+            if pending is not None:
+                records.extend(pending.result())
+            pending = pool.submit(run, finish)
+            if lm.device.type == "mps":
+                # One thread on MPS at a time. And PyTorch's MPS cache keeps a finished batch's blocks
+                # without reusing them: it grew 5 GiB a batch of 16 and swapped a 48 GB Mac while live
+                # tensors stayed at 6.3 GiB.
+                records.extend(pending.result())
+                pending = None
+                torch.mps.empty_cache()
+        if pending is not None:
+            records.extend(pending.result())
     return records
 
 
