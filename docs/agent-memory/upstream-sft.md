@@ -2,8 +2,8 @@
 
 Read when launching, watching or judging the two-way 3B trained from upstream's weights on the curated data
 (`restart.sh upstream-*`), or bringing up a box for it.
-Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data) · [Speed](#speed) · [Box](#box) ·
-[State](#state)
+Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data) · [Direction](#direction) ·
+[Speed](#speed) · [Box](#box) · [State](#state)
 
 ## Decision
 
@@ -26,11 +26,14 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data)
   speed instead ([Speed](#speed)).
 - The order: the warmup-stable-decay run's stable phase (`--schedule constant`), then its decay branches
   ([sft-training](sft-training.md#schedules-and-averaging)).
+- The direction is a toggle the user sets, not a guess from the voice ([Direction](#direction)), though the plan
+  kept it for after a first run.
 
 ## Data
 
 Every folder a direction trains, with `--curation data/curation/curation.parquet`, `--room-share 0.5`: real speech
-in, so 12,737 h, ~200,000 updates a pass (~16.5 h with validation):
+in, so 12,737 h, and ~600 h of repeat rows ([Direction](#direction)): ~104,000 updates of 8,192 frames a pass
+(~59,500 stream frames a source hour, ~7,640 a batch), ~11.6 h at 19,062 frames/s and ~1.2 h of validation:
 
 | Direction | Folder (`--cache-dir`) | Source → target | Kept by the curation |
 |---|---|---|---:|
@@ -41,19 +44,68 @@ in, so 12,737 h, ~200,000 updates a pass (~16.5 h with validation):
   its pair is left out), so in `--pair-cache-dir`: `data/cache/en-vi-grounded-v2-noisy/train` (VieNeu VI → real EN,
   6,862 h the curation keeps) and the tranche's `en-vi/vivoice-noisy` (VoxCPM2 EN → real VI, 341 h), `en-vi/giga`
   and `en-vi/pho` (the curation trains neither: noisy and 16 kHz targets).
-- A pair's pack is read only for its text (`rows.load_rows` maps `codes.bin` for trained shards alone), so on a box
-  short of disk a pair folder's packs can lose `codes.bin`: they then load only as pairs, and a run training them
-  fails on the missing file. Box 64159564 drops it for `en-vi/giga` and `en-vi/pho` (~48 GB), which no curation
-  trains, and keeps it for the two folders above, which a share of TTS sources would need back.
+- A pair's pack is read only for its text (`rows.load_rows` maps `codes.bin` for trained and repeat shards alone),
+  so on a box short of disk a pair folder's packs can lose `codes.bin`: they then load only as pairs, and a run
+  training them or drawing repeat rows from them fails on the missing file. Box 64159564 dropped it for
+  `en-vi/giga` (44.5 GB), whose targets the curation calls noisy; `en-vi/pho` kept it (packed before the rule), and
+  the two folders above keep it for their repeat rows ([Direction](#direction)).
 - 12,737 h splits 41/59 VI→EN/EN→VI; the plan aims at 45–55%. The 40k run's rows add the same kinds both ways
   (real VI → TTS EN, real EN → TTS VI; [data-40k](data-40k.md#state)), to which the stable phase can continue.
 
+## Direction
+
+The user (2026-12-05): "also we should train for explicit en-vi or vi-en toggle not auto detect anymore." The
+plan had kept the toggle for after a first run
+([03_grpo_and_eval](../upstream_3b_plan/03_grpo_and_eval.md#4-explicit-direction-toggle)).
+Of repeat rows (the other direction's speech said back) or silent ones (stay quiet on it), repeat at ~5% (user:
+"go with your recommend"): the output speaks the toggled language either way, and silence could teach the model to
+go quiet on accented speech it misjudges.
+- The model: `training.finetune.direction` adds moshi's `lut` table `direction` (`vi-en`, `en-vi`; 16 wide, its
+  projection to 2,048 at zero) summed into every frame's input, as closed PR #125 did:
+  `weights/upstream_3b_vi6k_direction/` (config.json + model.safetensors, `--config-path` and `--model-weight`).
+  At zero it scores as its parent exactly (9.73235 on a validation batch under either entry), and the gradient
+  reaches the projection. The table trains at `--condition-lr` 1e-4, as PR #125's did.
+- Repeat rows (`rows.repeat_rows`): the table alone was ignored on update 1,400, since every row's audio already
+  told the direction ([two-way](two-way.md#wrong-language)). A repeat row hears a clip in its direction's target
+  language and says it back after the smallest lag `start_floor` allows, so the same audio trains under both
+  entries with different outputs. Its clip is a real target of a `--repeat-cache-dir` cache, the clean recording (a
+  noisy cache's augmentation is on its source), kept by the curation in that direction: Vietnamese from
+  `en-vi/vivoice-noisy` (vivoice: 333 h qualify; giga's are noisy targets, pho's narrow band), English from
+  `en-vi-grounded-v2-noisy/train` (Common Voice and Libriheavy, 6,862 h). Each direction takes 5% of its trained
+  source hours, by the ids' CRC-32: EN→VI would take 375 h and gets vivoice's 333; VI→EN 262 h.
+- Validation adds `fleurs-vi/dev/repeat` and `fleurs-en/dev/repeat` (`eval_rows.repeat_sets`): the selecting
+  sets' clips under the other entry, scored against their own language's text; they gate nothing.
+- Before it ships, the runtimes need closed PR #126's port: MLX and Swift take the direction, the apps a picker,
+  `convert_mlx` carries the table.
+
 ## Speed
 
-The H100's own path, apart from the 5090's (user, 2026-12-05: "we should separate code path for h100 and 5090 dont
-mix them"): the H100 trains fp32 masters with fused AdamW under bf16 autocast; `--bf16-adamw`, `--fp8` and
-`--park-states` are the 5090's ([sft-speed-5090](sft-speed-5090.md)) and stay off it. The baseline and what was
-tried are in [sft-speed](sft-speed.md#measurements).
+First the H100's own path, apart from the 5090's (user, 2026-12-05: "we should separate code path for h100 and
+5090 dont mix them"), then the 5090's levers on it after all (user: "can use similar code optimized for 5090 like
+fp8 etc to speed up on h100 path"; "note can increase batch size, overlapping validation etc if there still idle
+ram"). The kernel profile is in [sft-speed](sft-speed.md#measurements). Steps 101–200 on the tranche's `pho`,
+`vivoice` and `en-vi/vivoice-noisy`, 2026-12-05:
+
+| Training step | frames/s | s/step | peak |
+|---|---:|---:|---:|
+| fp32 AdamW, 4,608 frames (baseline) | 15,891 | 0.2559 | 70.1 GiB |
+| + the clip inside fused AdamW (`grad_scale`) | 16,142 | 0.2519 | 70.1 GiB |
+| `--fp8` | 14,252 | 0.2853 | 65.3 GiB |
+| `--bf16-adamw`, 4,608 frames | 16,751 | 0.2427 | 47.1 GiB |
+| `--bf16-adamw`, 6,144 | 18,075 | 0.3044 | 56.9 GiB |
+| `--bf16-adamw`, 8,192 | 19,062 | 0.3981 | 70.0 GiB |
+| `--bf16-adamw`, 9,216 | 19,416 | 0.4477 | 76.6 GiB |
+
+- `--fp8` is off: slower (its quantize kernels take ~50 ms a step, the depformer's GEMMs are too small to gain),
+  and from upstream's bf16 weight its loss misleads. 0.45% of the weights sit exactly on an FP8 rounding tie (the
+  rowwise scale, amax/448, of bf16 values), so a 1e-9 update tips them all downhill by a whole FP8 step: after one
+  step at 1e-9 the FP8 loss fell from 10.72 to 9.78 while the bf16 model did not move, and the bench's logged loss
+  read ~1.4 low by step 10. Frozen (lr 1e-12) the two agree within 0.03.
+- `--bf16-adamw` is on: by step 10 its loss is fp32 AdamW's (10.8306 against 10.8402), 5% faster, ~19 GB less.
+- 8,192-frame batches: +14% over 4,608 at 70 GiB, as round 4 trained ([sft-speed](sft-speed.md#by-gpu)). 9,216 adds
+  2% but leaves validation 2.6 GiB.
+- Validation at `--eval-batch-size 256` took 324 s against 581 at 64 (the 11 sets' 3,911 rows; chrF alike): 22
+  validations a pass would be ~2 h.
 
 ## Box
 
@@ -71,8 +123,17 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   `VLLM::EngineCore` running (PPID 1, 18.7 GB of the GPU): kill both by PID. Their entries are dropped from
   `/etc/portal.yaml` (the original in `portal.yaml.orig`).
 - The image's files sit in read-only lower layers: deleting them frees none of the 350 GiB.
+- A benchmark that saves (a validation's step, `--max-steps`) writes a ~37 GB fp32 pair: 72 GB of them filled
+  `/workspace/bench` by 11:30 UTC+7; delete them after reading the logs.
 
 ## State
 
 - 2026-12-05 07:40 UTC+7: bring-up (`h100.sh setup`, the fetch, the packer) from a clone of `main`, logs in
   `/workspace/logs/`.
+- 12:50 UTC+7: the toggle end to end on the box (`/workspace/bench/dir_test`): 40 updates of the job's settings at
+  5e-6 with repeat rows (vivoice's for EN→VI; for VI→EN the validation cache's, a test only), then a validation at
+  a 74.0 GiB peak in 207 s. At step 40 `fleurs-en/dev/repeat` scored chrF 28.7 (upstream writes English) and
+  `fleurs-vi/dev/repeat` 9.1: the Vietnamese repeat is what the toggle has to learn.
+- `restart.sh upstream-stable` (lr 3e-6, round 4's for 8,192 frames, the trainer's default by the square-root rule)
+  waits for the en_speech folders (2,100 of 3,665 files at 11:50) and the noise bank (`/workspace/bringup/bank.sh`
+  resumes `rirs_noises.zip`, which aria2c left at ~5 MB at 09:19).

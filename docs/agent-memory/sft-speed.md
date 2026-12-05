@@ -156,6 +156,9 @@ Measured on one H100 NVL (400 W, at its power limit) on 16 shards' real batches,
   and as many FLOPs a token as the main transformer, in ~770 small GEMMs a step.
   - The clip inside fused AdamW (`train.py` sets its `grad_scale`): the scale's pass goes (−8.7 ms), but the kernel
     then writes the unscaled gradients back (+4.8 ms): 0.2519 s a step (−1.6%), losses equal to 4 digits by step 200.
+  - The 5090's levers on it ([upstream-sft](upstream-sft.md#speed)): `--fp8` 0.2853 (+13%, and its loss misleads
+    from a bf16 weight), `--bf16-adamw` 0.2427 (−4%), and with the 19 GB it frees 8,192-frame batches at 70.0 GiB:
+    19,062 frames/s against 16,751 (+14%).
 - What is left (warm profile, H200 NVL): matmuls 59% of GPU time, compiled kernels 16%, fused
   AdamW 8% and the grad norm 4% (bandwidth-bound: 87 GB per step), copies 5.5%, eager
   elementwise 3%; the GPU idles 4%, and the loader takes 0.15 ms per step. The first step of

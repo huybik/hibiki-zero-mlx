@@ -49,7 +49,7 @@ inference/ (Apple Silicon)
   on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
   on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
 - The next teacher trains from upstream's 3B on the curated data, by `docs/upstream_3b_plan/`, real
-  speech in both ways ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`
+  speech in both ways, its direction a toggle the user sets ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`
   ([teacher-next](docs/agent-memory/teacher-next.md)) is not run. The YODAS pilot showed
   no gain; the user then chose ~40k h of real speech, half each language, by
   `docs/data_50k_quality_plan.md`, generated on the box ([data-40k](docs/agent-memory/data-40k.md)).
@@ -123,7 +123,7 @@ inference/ (Apple Silicon)
 | Two-way speech, its run, the wrong-language problem | [two-way](docs/agent-memory/two-way.md) | `--direction`, `cache/rows.py`, `finetune/{rows,streams}.py` |
 | Vietnamese tokenizer swap | [vi-tokenizer](docs/agent-memory/vi-tokenizer.md) | `training/vi_tokenizer/` |
 | The 3B teacher's next round | [teacher-next](docs/agent-memory/teacher-next.md) | `restart.sh`, `grpo_launch.sh` |
-| The 3B from upstream on the curated data: its run, the H100's speed, its box | [upstream-sft](docs/agent-memory/upstream-sft.md) | `restart.sh upstream-*` |
+| The 3B from upstream on the curated data: its run, the direction toggle and its repeat rows, the H100's speed, its box | [upstream-sft](docs/agent-memory/upstream-sft.md) | `restart.sh upstream-*`, `training/finetune/direction.py` |
 | **Phone students** | | |
 | Any phone student: which ships, cut, distillation, on-policy, 6-bit, export | [phone-student](docs/agent-memory/phone-student.md) | `student/{cut,palettize}.py` |
 | Speech Live, the iPhone app: its voice gate, turn ending, headphones | [speech-live](docs/agent-memory/speech-live.md) | onevoice-ai-challenge `apps/ios/` |

@@ -253,7 +253,7 @@ quota's threads), training and validation caches and validation sets, set once b
 | voice | `voice.py run yodas yodas_more yodas2 vietspeech yodas_en`: the 40k run's en_audio and vi_audio for every shard with its translation and asr part, rerun as shards arrive ([tranche-tts](tranche-tts.md#running)) | it logs "0 shards to voice" |
 | voice-en-speech | `voice.py run en_speech`: the EN-VI dataset's Vietnamese heard, its broken rows voiced again ([tranche-tts](tranche-tts.md#vietnamese)) | it exits 0 after its last shard |
 | cache | every source's caches both ways in one pass ([tranche-cache](tranche-cache.md)) | every voiced shard has its caches on the Hub |
-| upstream-probe-a, -b, -c | the 3B from upstream: the cold-start rate probe's three arms ([upstream-sft](upstream-sft.md#probe)) | its `--max-steps` |
+| upstream-stable | the 3B from upstream with the direction toggle: the stable phase, one pass of real speech in both ways ([upstream-sft](upstream-sft.md#direction)) | its pass ends |
 | student-slices-5090, student-slices-decay-5090 | the slices student's Stage 1 and its decay ([student-slices](student-slices.md)) | its `--max-steps`, then `test_sets.sh` |
 | student-slices-refit-5090, student-slices-pal6-5090 | the slices' refit on the on-policy trunk and its 6-bit finish ([slices-runs](slices-runs.md#refit)) | the same |
 | student-slices-wide-5090, student-slices-wide-warm-5090, and their `-decay-5090` | the wide slices, from random or the teacher's depformer, then their decays ([student-slices](student-slices.md#training)) | the same |

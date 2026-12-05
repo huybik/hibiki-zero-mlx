@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|upstream-probe-a|upstream-probe-b|upstream-probe-c|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
+# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
 # Logs: /workspace/logs/<job>.log, PID files /workspace/logs/<job>.pid. Never pkill -f: the jobs spawn
 # workers that look like vLLM processes.
 set -euo pipefail
@@ -25,21 +25,24 @@ if [[ $job == student-slices-* || $job == upstream-* ]]; then
   export HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft OMP_NUM_THREADS=$N MAX_JOBS=$N TORCHINDUCTOR_COMPILE_THREADS=$N
 fi
 # The 3B from upstream on the curated data (upstream-sft.md, docs/upstream_3b_plan/02_sft_recipe.md): its start (the
-# upstream weights on the Vietnamese tokenizer swap), the curation, the rooms (--room-share 0.5 from update 0, the bank
-# fetched here, not inside the run), the validation caches both ways and the 11 sets of the two-way runs.
+# upstream weights on the Vietnamese tokenizer swap, with the direction toggle's table), the curation, the rooms
+# (--room-share 0.5 from update 0, the bank fetched here, not inside the run), the validation caches both ways and the
+# 11 sets of the two-way runs.
 if [[ $job == upstream-* ]]; then
-  T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors
+  T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors D=weights/upstream_3b_vi6k_direction
   [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
     --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
     --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json --out $W
+  [[ -f $D/config.json ]] || .venv/bin/python -m training.finetune.direction --weight $W --out-dir $D
   .venv/bin/python -c 'from pathlib import Path; from training.audio.augment import fetch_bank; print(fetch_bank(Path("data/rirs_noises")))'
-  up=(--model-weight $W --curation data/curation/curation.parquet --room-share 0.5
+  up=(--config-path $D/config.json --model-weight $D/model.safetensors --curation data/curation/curation.parquet
+      --room-share 0.5
       --val-cache-dir data/cache/en-vi-grounded-v2/validation data/cache/en-vi/en-vi-grounded-v2/validation
       --eval-pairs $E/fleurs-vi/dev.jsonl $E/fleurs-en/dev.jsonl $E/multimed-vi/select.jsonl
                    $E/en-vi-val/cv27.jsonl $E/en-vi-val/libriheavy.jsonl $E/en-vi-val-noisy/cv27.jsonl
                    $E/en-vi-val-noisy/libriheavy.jsonl $E/en-vi-val-en/cv27.jsonl $E/en-vi-val-en/libriheavy.jsonl
                    $E/en-vi-val-en-noisy/cv27.jsonl $E/en-vi-val-en-noisy/libriheavy.jsonl
-      --eval-batch-size 64 --keep-checkpoints 1)
+      --eval-batch-size 256 --keep-checkpoints 1)
 fi
 # The slices student's jobs (student-slices.md, slices-runs.md) share their training and validation caches (the
 # tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
@@ -195,27 +198,16 @@ case $job in
             --schedule decay --warmup-fraction 0 --max-steps 8000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
-  # The cold-start rate probe (docs/upstream_3b_plan/02 2): three peaks, each 5% warmup then cosine to 0 over 8,000
-  # updates, one seed, so every arm trains the same streams. Real speech in, voiced speech out (upstream-sft.md#data):
-  # VI->EN the tranche's PhoAudiobook and viVoice, EN->VI round 4e's first 200 en_speech shards (box/en_speech_sub.txt),
-  # the full run's mix but for GigaSpeech 2; the other direction of each only times them (--pair-cache-dir). The
-  # en_speech shards are hard-linked from the full folders into data/cache/probe/ (a box fetches them first).
-  upstream-probe-a|upstream-probe-b|upstream-probe-c)
-       case $job in *-a) lr=2.25e-6;; *-b) lr=5e-6;; *-c) lr=1e-5;; esac
-       P=data/cache/probe
-       if [[ ! -d $P ]]; then
-         rm -rf $P.tmp; mkdir -p $P.tmp/vi-en $P.tmp/en-vi
-         for s in $(head -200 training/tranche/box/en_speech_sub.txt); do
-           ln data/cache/en-vi-grounded-v2-noisy/train/$s $P.tmp/vi-en/
-           ln data/cache/en-vi/en-vi-grounded-v2-noisy/train/$s $P.tmp/en-vi/
-         done
-         mv $P.tmp $P
-       fi
-       cmd=(./training/h100.sh run upstream_probe_${job##*-}
-            --cache-dir $T/pho $T/vivoice $P/en-vi --pair-cache-dir $T/en-vi/pho $T/en-vi/vivoice-noisy $P/vi-en
-            "${up[@]}" --lr $lr --schedule cosine --warmup-fraction 0.05 --max-steps 8000
-            --save-every 4000 --val-every 4000 --seed 53) ;;
-  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-probe-a|upstream-probe-b|upstream-probe-c|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
+  # The stable phase: one pass of real speech in both ways, each with its repeat rows (the toggle's), bf16 AdamW at
+  # 8,192 frames (19,062 frames/s against 16,142 for fp32 AdamW at 4,608) and round 4's rate for that batch.
+  upstream-stable)
+       cmd=(./training/h100.sh run upstream_stable
+            --cache-dir $T/giga $T/pho $T/vivoice data/cache/en-vi/en-vi-grounded-v2-noisy/train
+            --pair-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
+            --repeat-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy
+            "${up[@]}" --bf16-adamw --batch-frames 8192 --lr 3e-6 --schedule constant --warmup-fraction 0.05
+            --seed 53) ;;
+  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
 esac
 echo "$(date -u "+%F %T") restart $job" >> $L/$job.log
 setsid "${cmd[@]}" >> $L/$job.log 2>&1 < /dev/null &

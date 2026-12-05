@@ -14,7 +14,7 @@ finish.
 |---|---|
 | [01_data_and_curation.md](01_data_and_curation.md) | Asymmetric source/target rules, synthetic-voice filtering, TTS mix, noise/level augmentation, two-tier curation for SFT and decay |
 | [02_sft_recipe.md](02_sft_recipe.md) | Clean `vi6k` init from upstream 3B, cold-start LR & quiet-clip probe, WSD stable phase, quality-annealed decay branches, checkpoint averaging |
-| [03_grpo_and_eval.md](03_grpo_and_eval.md) | Anchored GRPO on the new caches, full ship gates (quiet clips, wrong language, voice, rooms, LAAL), direction-conditioning contingency |
+| [03_grpo_and_eval.md](03_grpo_and_eval.md) | Anchored GRPO on the new caches, full ship gates (quiet clips, wrong language, voice, rooms, LAAL), the explicit direction toggle |
 | [04_phone_student.md](04_phone_student.md) | Clean phone student re-architecture (direct-cut wide slices, 4-bit QAT, vocab pruning, grouped slices) and 4-stage distillation → Core ML ANE recipe |
 | [05_3b_on_phone.md](05_3b_on_phone.md) | Running the full 28-layer 3B directly on iPhone (depformer 9-step fusion, 4-bit / mixed 3b-FFN QAT, vocab pruning, `ctx=1500`, A15 vs. A17+/A18 budgets) |
 
