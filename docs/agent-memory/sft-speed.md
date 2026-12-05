@@ -8,6 +8,10 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Fast path](#fast-path) ·
 The trainer itself is in [sft-training](sft-training.md); the pod procedure in
 [docs/finetune.md](../finetune.md).
 
+The H100 and the RTX 5090 keep separate code paths (user, 2026-12-05: "we should separate code path for h100 and
+5090 dont mix them"): the 5090's levers (`--bf16-adamw`, the Blackwell `--fp8` kernels, `--park-states`;
+[sft-speed-5090](sft-speed-5090.md)) stay off the H100, and an H100 lever lives in code the 5090's path does not run.
+
 ## Fast path
 
 `lm_training.install()` (run when `model` is imported) replaces six things in moshi 0.2.13

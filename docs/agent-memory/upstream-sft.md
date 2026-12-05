@@ -2,7 +2,7 @@
 
 Read when launching, watching or judging the two-way 3B trained from upstream's weights on the curated data
 (`restart.sh upstream-*`), or bringing up a box for it.
-Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data) · [Probe](#probe) · [Box](#box) ·
+Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data) · [Speed](#speed) · [Box](#box) ·
 [State](#state)
 
 ## Decision
@@ -18,11 +18,14 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data)
   plan's rule at its limit (it allowed TTS sources up to 15%): the shipped run heard voice-cloned English in ~80% of
   EN->VI and wrote English for quiet English clips; round 4e lost real Vietnamese as TTS Vietnamese grew
   ([two-way](two-way.md#wrong-language), [real-vi-tranche](real-vi-tranche.md#sft-results)).
-- The plan's order: the cold-start rate probe first (its Step 1), then the warmup-stable-decay run's stable phase
-  (`--schedule constant`), then its decay branches ([sft-training](sft-training.md#schedules-and-averaging)). The
-  probe stays (user asked, 2026-12-05): no rate was ever compared from upstream on streams (runs 1 and 2 took 1e-6;
-  the rate test's 1e-6/3e-6/1e-5 ran from run 2, already tuned, [real-vi-tranche](real-vi-tranche.md#sft-results);
-  an older recipe collapsed into silence at 5e-5), and on box 64159564 it runs while the full data still downloads.
+- No rate probe (user, 2026-12-05: "dont invest too much in the prob for learning rate, we already do a tons on
+  that. we can use the time to heavy optimize training speed on h100"), though the plan's Step 1 asks one. What is
+  known: from upstream on streams, 1e-6 trained stably but slowly (runs 1 and 2); an older recipe from upstream
+  trained at 3e-5 and collapsed into silence at 5e-5; from an already tuned model 1e-5 and 3e-6 knocked FLEURS back
+  before recovering ([real-vi-tranche](real-vi-tranche.md#sft-results)). The download's wait goes to the H100's
+  speed instead ([Speed](#speed)).
+- The order: the warmup-stable-decay run's stable phase (`--schedule constant`), then its decay branches
+  ([sft-training](sft-training.md#schedules-and-averaging)).
 
 ## Data
 
@@ -45,16 +48,12 @@ in, so 12,737 h, ~200,000 updates a pass (~16.5 h with validation):
 - 12,737 h splits 41/59 VI→EN/EN→VI; the plan aims at 45–55%. The 40k run's rows add the same kinds both ways
   (real VI → TTS EN, real EN → TTS VI; [data-40k](data-40k.md#state)), to which the stable phase can continue.
 
-## Probe
+## Speed
 
-`restart.sh upstream-probe-a|b|c`: peaks 2.25e-6, 5e-6 and 1e-5 at 4,608 frames, each 5% warmup then cosine to 0 over
-8,000 updates, seed 53, validated at 4,000 and 8,000 on the two-way runs' 11 sets (FLEURS dev both ways select).
-- Its data is the full run's mix but for GigaSpeech 2 (85 GB both ways, ~1.7 h of box 64159564's line): VI→EN
-  the tranche's PhoAudiobook and viVoice (1,371 h), EN→VI round 4e's first 200 `en_speech` shards
-  (`box/en_speech_sub.txt`, ~820 h), each timed by its other direction, the shards hard-linked into
-  `data/cache/probe/`. Delete that folder after the probe: its packs are its own.
-- Judged as the plan's Step 1 says: finite gradients and no silence, both directions' teacher-forced losses and
-  FLEURS dev chrF at 8,000, swapped Vietnamese pieces gone from English, FLEURS-vi dev's quietest quartile.
+The H100's own path, apart from the 5090's (user, 2026-12-05: "we should separate code path for h100 and 5090 dont
+mix them"): the H100 trains fp32 masters with fused AdamW under bf16 autocast; `--bf16-adamw`, `--fp8` and
+`--park-states` are the 5090's ([sft-speed-5090](sft-speed-5090.md)) and stay off it. The baseline and what was
+tried are in [sft-speed](sft-speed.md#measurements).
 
 ## Box
 
@@ -67,7 +66,7 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
 - So Xet, which this repo's fetches turn off on fast lines: its compressed chunks carry the int32 code shards in 0.71
   of their bytes, 13.6 MB/s of files on the 9.3 MB/s line against ~9 over plain HTTP (`HF_XET_CHUNK_CACHE_SIZE_BYTES=0`
   keeps its cache off the disk). The ~263 GB of caches take ~5.3 h. The bring-up fetched in the order the jobs need
-  (the probe's folders first) and packed each folder as it landed (`packs --drop-shards`). Uploads not yet measured.
+  (the weights first) and packed each folder as it landed (`packs --drop-shards`). Uploads not yet measured.
 - The image (`vastai/vllm`) serves Qwen3.5-9B: `supervisorctl stop vllm model-ui ray` leaves `vllm serve` and its
   `VLLM::EngineCore` running (PPID 1, 18.7 GB of the GPU): kill both by PID. Their entries are dropped from
   `/etc/portal.yaml` (the original in `portal.yaml.orig`).
