@@ -144,6 +144,9 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
 - **Rollout alignment:** `LMGen`'s text logits against the training forward agree on argmax 100%
   at the same frame (max difference 0.20) and 55% at ±1 frame (29); 99.87% of sampled audio
   tokens sit inside the teacher-forced top 250, the rest bf16 near-ties.
+- **A direction-toggle model** on the H100 (2026-12-05, [upstream-sft](upstream-sft.md#state)): the first ratio is 1
+  only when the update builds the conditions as π_old's pass does, under autocast (outside it, 1.0009 and 0.16%
+  clipped: the table's projection ran in fp32).
 - **The loss** against its own grad-enabled old logprobs: ratio 1.000000, nothing clipped, the
   loss −Σ c·A, and a step along the gradient raised Σ c·A·logp (a no-grad old pass: ratio
   1.0012, 6 tokens clipped).

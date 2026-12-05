@@ -143,13 +143,18 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
 - So Xet, which this repo's fetches turn off on fast lines: its compressed chunks carry the int32 code shards in 0.71
   of their bytes, 13.6 MB/s of files on the 9.3 MB/s line against ~9 over plain HTTP (`HF_XET_CHUNK_CACHE_SIZE_BYTES=0`
   keeps its cache off the disk). The ~263 GB of caches take ~5.3 h. The bring-up fetched in the order the jobs need
-  (the weights first) and packed each folder as it landed (`packs --drop-shards`). Uploads not yet measured.
+  (the weights first) and packed each folder as it landed (`packs --drop-shards`). Uploads run ~8 MB/s (a validation
+  step's 18.8 GB SFT pair ~40 min, inside the ~66 min between validations; a GRPO pair, 37.5 GB, ~80 min).
 - The image (`vastai/vllm`) serves Qwen3.5-9B: `supervisorctl stop vllm model-ui ray` leaves `vllm serve` and its
   `VLLM::EngineCore` running (PPID 1, 18.7 GB of the GPU): kill both by PID. Their entries are dropped from
   `/etc/portal.yaml` (the original in `portal.yaml.orig`).
 - The image's files sit in read-only lower layers: deleting them frees none of the 350 GiB.
 - A benchmark that saves (a validation's step, `--max-steps`) writes a ~37 GB fp32 pair: 72 GB of them filled
   `/workspace/bench` by 11:30 UTC+7; delete them after reading the logs.
+- Disk for GRPO's 93 GB preflight (2026-12-05): dropped `en-vi/pho`'s shards and `codes.bin` (a pair folder, 7.4 GB
+  of shards), the bank's zip (unpacked) and `weights/upstream_3b_vi6k.safetensors` (the toggle model's parent). Not
+  upstream's own weight: `h100.sh`'s preflight checks its SHA-256 for every run, so deleting it stopped the resume
+  until it was fetched again (702 s). 108 GB free at 16:03 UTC+7.
 
 ## State
 
@@ -168,5 +173,25 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
 - 13:04 UTC+7: `upstream-stable` started itself (`runs/upstream_stable`, Hub prefix `upstream_stable`): 6,261,053
   rows, 13,134 source hours with the repeat rows (EN→VI 156,244 of vivoice, 333 h, 4.5%; VI→EN 90,021, 256 h, 5.0%),
   963,093 streams, 101,305 updates, warmup to 5,065. 0.39–0.41 s a step; a pair is 18.8 GB (bf16 model 6.3, AdamW
-  12.5). hf_sync uploads only the validation steps' pairs (every 9,000) and the promoted best, so the line's upload
-  rate shows at the first validation.
+  12.5). hf_sync uploads only the validation steps' pairs (every 9,000) and the promoted best.
+- Its validations (11 sets' mean chrF, the repeat sets aside; median end offset on FLEURS dev VI→EN / EN→VI):
+
+  | Step | Mean | FLEURS-vi | FLEURS-en | `fleurs-vi/dev/repeat` | `fleurs-en/dev/repeat` | Teacher-forced VI→EN / EN→VI | End offset |
+  |---|---:|---:|---:|---:|---:|---|---|
+  | 9,000 | 23.94 | 28.83 | 17.67 | 20.00 | 64.70 | 3.585 / 3.337 | 5.3 / 3.7 s |
+  | 18,000 | 29.22 | 33.24 | 24.33 | 31.64 | 68.19 | 3.525 / 2.788 | 6.3 / 4.3 s |
+
+  The Vietnamese repeat set, at 9.1 in the test from upstream, climbs: the toggle is learned. The end offsets sit
+  past GRPO's 3 s promotion limit (3B starts were 2.7–4.1 s), so GRPO promotes nothing until it pulls them under.
+- 15:21 UTC+7: stopped at the step-18,000 pair after its validation and extended by hand
+  ([sft-recovery](sft-recovery.md#checkpoints-and-recovery)): `run_config.json` `epochs` 2, `total_steps` 202,610,
+  `warmup_steps` 10,130 (past already), `patience` 3; `--epochs 2 --patience 3` added to `train_args.json` and to
+  the job; `run_id.json`'s commit set to 3dfb7f75 and uploaded as `run.json`. The originals are in `/workspace/bench/`.
+- Meanwhile a GRPO smoke test on the step-18,000 model (`/workspace/bench/grpo_test.sh`, `upstream_grpo.sh`'s flags,
+  one window of 32 streams): 1,393,299 streams of 30–75 s with the repeat rows, the repeat sets evaluated, a
+  512-row generation batch, peak 77.5 GB (nvidia-smi), `kl_text`/`kl_audio` 0.0002/0.0007 (the floor), ~9.5 s an
+  update. The first ratio read 1.0009 (0.16% clipped) while the update built the toggle's conditions outside
+  autocast and π_old inside; on 3dfb7f75, both inside, 1.0000 and nothing clipped.
+- 16:00 UTC+7: resumed at 18,000 on 3dfb7f75 (step 18,130 loss 2.6251 against 2.6252 before: the same streams).
+  Two epochs end by ~14:30 UTC+7 2026-12-06, earlier if `--patience` ends them. `restart.sh upstream-grpo` waits
+  for it; GRPO's 2,000 updates then take ~13 h with evaluations, to ~03:30 UTC+7 2026-12-07 at the latest.

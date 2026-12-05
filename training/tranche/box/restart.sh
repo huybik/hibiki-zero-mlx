@@ -30,7 +30,7 @@ fi
 # 11 sets of the two-way runs.
 if [[ $job == upstream-* ]]; then
   T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors D=weights/upstream_3b_vi6k_direction
-  # Built once; the box then drops its parents, which nothing else reads.
+  # Built once; the box may then drop $W (upstream's own weight stays: h100.sh's preflight pins it for every run).
   if [[ ! -f $D/config.json ]]; then
     [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
       --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
