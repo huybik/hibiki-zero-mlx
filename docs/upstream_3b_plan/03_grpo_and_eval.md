@@ -26,6 +26,11 @@ speech domains as SFT:
 - **Drop stale TTS-heavy rollout caches** (such as voice-cloned English sources for EN→VI) so GRPO
   does not optimize latency and language-ID on synthetic input distributions.
 
+Done 2026-12-05 with the caches the box holds: `grpo_launch.sh` rolls out on the SFT's real-speech folders under
+the curation (no `yodas`, `yodas2`, `vietspeech`, `yodas_en` or short turns there yet), and the toggle's repeat rows;
+`restart.sh upstream-grpo` lines the run up after the SFT, anchored at 0.02 without the β probe or a profile
+([upstream-sft](../agent-memory/upstream-sft.md#grpo)).
+
 ---
 
 ## 2. Profiling and Anchored GRPO recipe

@@ -123,7 +123,7 @@ inference/ (Apple Silicon)
 | Two-way speech, its run, the wrong-language problem | [two-way](docs/agent-memory/two-way.md) | `--direction`, `cache/rows.py`, `finetune/{rows,streams}.py` |
 | Vietnamese tokenizer swap | [vi-tokenizer](docs/agent-memory/vi-tokenizer.md) | `training/vi_tokenizer/` |
 | The 3B teacher's next round | [teacher-next](docs/agent-memory/teacher-next.md) | `restart.sh`, `grpo_launch.sh` |
-| The 3B from upstream on the curated data: its run, the direction toggle and its repeat rows, the H100's speed, its box | [upstream-sft](docs/agent-memory/upstream-sft.md) | `restart.sh upstream-*`, `training/finetune/direction.py` |
+| The 3B from upstream on the curated data: its run and when it ends, the direction toggle and its repeat rows, its GRPO, the H100's speed, its box | [upstream-sft](docs/agent-memory/upstream-sft.md) | `restart.sh upstream-*`, `upstream_grpo.sh`, `training/finetune/direction.py` |
 | **Phone students** | | |
 | Any phone student: which ships, cut, distillation, on-policy, 6-bit, export | [phone-student](docs/agent-memory/phone-student.md) | `student/{cut,palettize}.py` |
 | Speech Live, the iPhone app: its voice gate, turn ending, headphones | [speech-live](docs/agent-memory/speech-live.md) | onevoice-ai-challenge `apps/ios/` |

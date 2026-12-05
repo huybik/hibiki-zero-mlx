@@ -239,7 +239,9 @@ decides where to decay when the run is judged, not when it starts (2026-11-21; i
 at the same compute, Hägele et al. 2024, arXiv 2405.18392):
 
 - `--schedule constant`: the warmup, then the peak until the run stops (by `--epochs` or
-  `--max-steps`, or stopped by hand when validation stops improving).
+  `--max-steps`, or `--patience N`: N validations in a row without a clear gain, +0.7 chrF on the mean
+  of the free-running sets over the last gain's, `train.stale_validations`; a restart of a run so
+  ended ends again before loading the model).
 - `--schedule decay`: a new run from one of the constant run's pairs, its model as
   `--model-weight` and its `trainer_stepNNNNNN.pt` as `--optimizer-state`
   (`checkpoints.load_optimizer_state`: the trainer file names its model, which must sit beside it

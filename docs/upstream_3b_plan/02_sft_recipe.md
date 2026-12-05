@@ -98,6 +98,9 @@ updates** (~45–55 h on a 700 W H100 SXM).
   - `weights/<run>_step25pct/` (~25% of pass — sanity check)
   - `weights/<run>_step50pct/` (~50% of pass — **Branch A**)
   - `weights/<run>_step100pct/` (end of pass 1 — **Branch B**)
+- **Run on 2026-12-05 instead** (user: "dont need decay test. the plan is to continue with second epoch, until no
+  clear improvement on the validations"): the constant run goes into epoch 2 and ends by `--patience 3`, no decay
+  branches yet ([upstream-sft](../agent-memory/upstream-sft.md#decision)). The original rule:
 - **Do not stop blindly at 1 epoch if cold Vietnamese is still under-trained:** compare decayed
   Branch A (50%) vs. decayed Branch B (100%). Because constant-rate checkpoints always read lower
   than decayed ones, judge progress by the decay branches, not raw constant-phase chrF. If Branch B

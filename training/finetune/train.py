@@ -46,6 +46,11 @@ toggle tells the model whether to translate. The table trains at --condition-lr.
 `<set>/repeat` set for each selecting set (`eval_rows.repeat_sets`): its clips under the other
 direction, scored against their own language's text; the repeat sets gate nothing.
 
+With --patience N the run ends early, after N validations in a row without a clear gain: no healthy
+validation whose mean chrF over its sets (the repeat sets aside) beat the last clear gain's by
+CLEAR_GAIN (`stale_validations`). The rate stays where it is, so a constant-rate run trains epoch
+after epoch until its validations stop improving, and a restart of a run that ended so ends again.
+
 Checkpoint pairs (model + optimizer) are saved every --save-every steps from a pinned-memory
 snapshot written by a background thread, so a save stalls training only for the copy off the
 GPU. A start in an --out-dir that holds complete pairs resumes the newest one, so a preempted run
@@ -70,7 +75,6 @@ from training.finetune.eval_rows import REPEAT, repeat_sets, selecting_sets
 from training.finetune.generation import load_eval_rows, validate_free_running
 from training.finetune.losses import (
     LossWeights,
-    batch_condition_tensors,
     compute_batch_losses,
     evaluate_teacher_forced,
 )
@@ -118,6 +122,9 @@ from training.paths import (
 # full pass draws ~890,000 room streams, so each room's codes (its lead's above all) recur ~430
 # times, not ~3,500; the encode takes minutes at the run's start.
 ROOMS = 2048
+# A clear gain for --patience, in chrF on the mean of a validation's sets: two evaluations of one model's weights
+# differ by up to ~0.7 on a mean (exposure-bias-runs.md#noise).
+CLEAR_GAIN = 0.7
 # A resumed run must match these run_config.json entries.
 RESUME_KEYS = (
     "cache_dir",
@@ -255,6 +262,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--max-steps", type=int, default=0, help="0 trains all epochs.")
     parser.add_argument(
+        "--patience", type=int, default=0,
+        help="End the run after this many validations in a row without a clear gain (stale_validations); "
+             "0 trains every step.",
+    )
+    parser.add_argument(
         "--batch-frames", type=int, default=4608,
         help="Padded frames per batch (streams x frames), one update each; an 80 GB card fits 4,608 at once.",
     )
@@ -343,9 +355,11 @@ def validate_args(args: argparse.Namespace) -> None:
     for name in ("epochs", "batch_frames", "max_frames", "eval_batch_size"):
         if getattr(args, name) <= 0:
             raise ValueError(f"--{name.replace('_', '-')} must be positive")
-    for name in ("max_steps", "grad_checkpoint_layers", "grad_clip", "val_every", "val_batches", "save_every"):
+    for name in ("max_steps", "patience", "grad_checkpoint_layers", "grad_clip", "val_every", "val_batches", "save_every"):
         if getattr(args, name) < 0:
             raise ValueError(f"--{name.replace('_', '-')} must be non-negative")
+    if args.patience and not args.val_every:
+        raise ValueError("--patience counts validations: it needs --val-every")
     if args.grad_checkpoint_layers and not args.grad_checkpoint:
         raise ValueError("--grad-checkpoint-layers needs --grad-checkpoint")
     if args.keep_checkpoints < 0:
@@ -395,6 +409,23 @@ def learning_rate(
     return peak * 0.5 * (1 + math.cos(math.pi * progress))
 
 
+def stale_validations(items: list[dict[str, Any]]) -> int:
+    """How many validations in a row, to the last of `items` (val_log.jsonl's, in order), brought no
+    clear gain: a healthy validation whose mean chrF over its free-running sets, the repeat sets
+    aside, is at least CLEAR_GAIN above the last such validation's. The first healthy one is a gain.
+    Measured from the last gain, not the best since: a steady climb under CLEAR_GAIN a validation
+    still gains clearly over a few."""
+    reference, stale = None, 0
+    for item in items:
+        sets = [metrics for name, metrics in item["free_running"].items() if not name.endswith(REPEAT)]
+        mean = sum(float(metrics["chrf"]) for metrics in sets) / len(sets)
+        if all(metrics["health_eligible"] for metrics in sets) and (reference is None or mean >= reference + CLEAR_GAIN):
+            reference, stale = mean, 0
+        else:
+            stale += 1
+    return stale
+
+
 def main() -> None:
     # Validation builds and frees a bf16 model and generation caches between training steps;
     # expandable segments keep the freed memory reusable, and exact pinned blocks above 1 MB save
@@ -430,7 +461,7 @@ def main() -> None:
         raise ValueError("--acoustic-ar-weight weights a slices student's autoregressive codebooks")
     codebooks = int(checkpoint_info.lm_config["dep_q"])  # a stream's, fewer for a phone student
     # A table without repeat rows is ignored (direction.py), and repeat rows without it can't be told apart.
-    toggled = direction.DIRECTION in (checkpoint_info.lm_config.get("conditioners") or {})
+    toggled = direction.toggled(checkpoint_info.lm_config)
     if toggled != bool(args.repeat_cache_dir):
         raise ValueError("a direction-toggle model (direction.py) trains with --repeat-cache-dir, and only it does")
     repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
@@ -506,11 +537,16 @@ def main() -> None:
     # A finished run stops before loading the model, so a boot hook that retries the run until it
     # succeeds ends here.
     pairs = checkpoint_pairs(out_dir)
-    if pairs and pairs[-1][0] == total_steps:
-        logged = keep_log_lines(out_dir / "val_log.jsonl", total_steps)
-        if total_steps in {int(item["step"]) for item in logged}:
-            print(f"The run finished at step {total_steps}")
-            return
+    if pairs:
+        last = pairs[-1][0]
+        logged = keep_log_lines(out_dir / "val_log.jsonl", last)
+        if last in {int(item["step"]) for item in logged}:
+            if last == total_steps:
+                print(f"The run finished at step {total_steps}")
+                return
+            if args.patience and stale_validations(logged) >= args.patience:
+                print(f"The run ended at step {last}: {args.patience} validations without a clear gain")
+                return
     warmup_steps = round(total_steps * args.warmup_fraction)
     weights = LossWeights(
         audio=args.audio_loss_weight,
@@ -633,7 +669,8 @@ def main() -> None:
         return palettizer.applied() if palettizer is not None else contextlib.nullcontext()
     # Steps already validated. A pair is saved before its validation, so a run cut short there
     # validates on resume; a replacement pod without val_log validates again.
-    validated = {int(item["step"]) for item in keep_log_lines(val_log_path, global_step)}
+    val_items = keep_log_lines(val_log_path, global_step)
+    validated = {int(item["step"]) for item in val_items}
     keep_log_lines(log_path, global_step)
     if global_step > total_steps:
         raise RuntimeError("The run is beyond the requested stop")
@@ -658,7 +695,6 @@ def main() -> None:
             offset = 0
 
     data_iter = training_batches(global_step)
-    teacher_conditions: dict[int, Any | None] = {}
 
     def empty_log() -> dict[str, Any]:
         return {
@@ -743,6 +779,7 @@ def main() -> None:
             "free_running": free_running,
         }
         append_log(val_log_path, item)
+        val_items.append(item)
         validated.add(step)
         print(f"val step={step} took {seconds:.0f} s")
         last_log_time += seconds  # the next train-log line times training steps only
@@ -751,7 +788,10 @@ def main() -> None:
     if global_step and resumed_at_validation and global_step not in validated:
         run_validation(global_step)
 
-    while global_step < total_steps:
+    def patience_spent() -> bool:
+        return bool(args.patience) and stale_validations(val_items) >= args.patience
+
+    while global_step < total_steps and not patience_spent():
         for group in optimizer.param_groups:
             group["lr"] = learning_rate(global_step, group["peak_lr"], warmup_steps, total_steps, args.schedule)
         lr_value = optimizer.param_groups[0]["lr"]
@@ -761,10 +801,7 @@ def main() -> None:
         log["data_seconds"] += time.time() - fetch_started  # the wait for the stream workers
         codes = batch["codes"].to(device=device, non_blocking=True)
         batch_size, frames_padded = int(codes.shape[0]), int(codes.shape[-1])
-        if teacher is not None and batch_size not in teacher_conditions:
-            teacher_conditions[batch_size] = batch_condition_tensors(
-                teacher, teacher_info.model_type, batch_size
-            )
+        teacher_conditions = None if teacher is None else direction.conditions(teacher, batch["directions"])
         student_codes = codes if student_rows is None else codes.index_select(1, student_rows)
         with palettized():  # the straight-through estimator: gradients at the palettized weights
             if use_chunked_distill:
@@ -775,7 +812,7 @@ def main() -> None:
                         student_codes,
                         codes,
                         direction.conditions(lm, batch["directions"]),
-                        teacher_conditions[batch_size],
+                        teacher_conditions,
                         weights,
                         freeze_trunk=args.freeze_trunk,
                     )
@@ -783,7 +820,7 @@ def main() -> None:
                 teacher_output = None
                 if teacher is not None:
                     with torch.no_grad(), autocast:
-                        teacher_output = teacher(codes, condition_tensors=teacher_conditions[batch_size])
+                        teacher_output = teacher(codes, condition_tensors=teacher_conditions)
                 with autocast:
                     losses = compute_batch_losses(
                         lm, student_codes, direction.conditions(lm, batch["directions"]), weights,
@@ -910,6 +947,8 @@ def main() -> None:
     if global_step not in validated:
         run_validation(global_step)
     writer.wait()
+    if global_step < total_steps:
+        print(f"Ended at step {global_step}: {args.patience} validations without a clear gain")
     print(
         f"Saved final full-model checkpoint at step {global_step} "
         f"in {repo_display_path(out_dir)}"

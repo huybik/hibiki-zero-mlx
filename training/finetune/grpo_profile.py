@@ -38,9 +38,9 @@ import torch
 
 from moshi.modules.streaming import StreamingModule
 
-from training.finetune import grpo, grpo_objective, grpo_rollout, rewards
+from training.finetune import direction, grpo, grpo_objective, grpo_rollout, rewards
 from training.finetune.generation import GenerationConfig
-from training.finetune.losses import batch_condition_tensors, token_ce
+from training.finetune.losses import token_ce
 from training.finetune.model import (
     HostOffload,
     bf16_copy,
@@ -67,6 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cache-dir", type=Path, nargs="+", required=True)
     parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
     parser.add_argument("--pair-cache-dir", type=Path, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
+    parser.add_argument("--repeat-cache-dir", type=Path, nargs="+", default=[], help="As a run's (grpo.py).")
     parser.add_argument("--model-weight", type=Path, required=True, help="Start checkpoint.")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--config-path", type=Path, default=DEFAULT_CONFIG_PATH)
@@ -100,7 +101,7 @@ def timed(function, repeats: int = 1) -> float:
 
 
 def profile_generation(
-    args, info, lm, optimizer, parked, sources, silence_frame, report: dict, write
+    args, info, lm, optimizer, parked, sources, directions, silence_frame, report: dict, write
 ) -> torch.Tensor:
     """Time rollout generation at each --gen-batch on a bf16 copy of `lm`, the policy, its
     optimizer states and `parked` (a teacher's parameters) in host memory as a run parks them, and
@@ -114,7 +115,7 @@ def profile_generation(
         lengths = torch.full((count,), args.frames)
         batches = grpo_rollout.generation_batches(lengths, gen_batch * args.frames, args.group)
         return grpo_rollout.sample_window(
-            generator, info, sources[:count], lengths, batches, silence_frame, (args.seed,),
+            generator, info, sources[:count], directions[:count], lengths, batches, silence_frame, (args.seed,),
             grpo.TEMPERATURE, grpo.TOP_K, lambda *_: None)
 
     fitting = []
@@ -210,7 +211,7 @@ def window_estimate(args, dataset, rollouts, stream_ids, delays, extra, eos_id, 
     return estimate
 
 
-def teacher_leak(teacher, teach, codes, keep, shifts: dict[int, int], device, rows: int = 8) -> dict:
+def teacher_leak(teacher, codes, directions, keep, shifts: dict[int, int], device, rows: int = 8) -> dict:
     """An upper bound on how much the teacher's distributions follow what the policy sampled after
     the token they score. Where the teacher delays codebook j less than the policy, at a token it
     reads frames of j the policy sampled later, conditioned on that token. Shifting each such
@@ -233,7 +234,7 @@ def teacher_leak(teacher, teach, codes, keep, shifts: dict[int, int], device, ro
         for start in range(0, len(batch), 2):  # two rollouts a forward, as the smallest micro-batch
             part = batch[start : start + 2].to(device=device, dtype=torch.long)
             kept = keep[start : start + 2].to(device)
-            output = grpo_objective.teacher_forward(teacher, teach, part)
+            output = grpo_objective.teacher_forward(teacher, part, directions[start : start + 2])
             text_valid = output.text_mask & kept[:, :1]
             audio_valid = output.mask & kept[:, 1:]
             text = token_ce(output.text_logits, part[:, :1], text_valid)
@@ -262,7 +263,8 @@ def main() -> None:
     tokenizer = info.get_text_tokenizer()
     pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
     curation = require_file(args.curation, "curation") if args.curation is not None else None
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation)
+    repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
+    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation, repeat_dirs)
     codebooks = int(info.lm_config["dep_q"])  # a stream's, fewer for a phone student
     teach = grpo_objective.teacher_info(args, codebooks)
     dataset = grpo_rollout.stream_dataset(args, info, rows, layout, codebooks, info.get_mimi(device=device))
@@ -270,6 +272,7 @@ def main() -> None:
     stream_ids = [int(i) for i in grpo_rollout.stream_order(len(dataset), args.seed)[: count // args.group]]
     sources = torch.stack([grpo_rollout.stream_source(dataset, index, codebooks)
                            for index in stream_ids for _ in range(args.group)])
+    directions = [dataset.streams[index].direction for index in stream_ids for _ in range(args.group)]
     report: dict = {"frames": args.frames, "group": args.group,
                     "stream_frames": [dataset.streams[i].frames for i in stream_ids]}
 
@@ -290,8 +293,8 @@ def main() -> None:
 
     # Generation.
     parked = [] if teacher is None else list(teacher.parameters())
-    rollouts = profile_generation(args, info, lm, optimizer, parked, sources, silence_frame,
-                                  report, write)
+    rollouts = profile_generation(args, info, lm, optimizer, parked, sources, directions,
+                                  silence_frame, report, write)
 
     # Rewards.
     eos_id, pad_id = int(tokenizer.eos_id()), int(tokenizer.pad_id())
@@ -328,7 +331,7 @@ def main() -> None:
         grpo.park_states(HostOffload(), optimizer)  # as a run's old-logprob pass and micro-batches find them
     for micro in args.micro_batch:
         batch = codes[:micro].to(device=device, dtype=torch.long)
-        condition = batch_condition_tensors(lm, info.model_type, micro)
+        condition = direction.conditions(lm, directions[:micro])
         gc.collect()
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
@@ -340,7 +343,7 @@ def main() -> None:
 
         def update_loss():  # as an update of grpo.py runs it, the teacher's forward included
             teacher_output = (None if teacher is None
-                              else grpo_objective.teacher_forward(teacher, teach, batch))
+                              else grpo_objective.teacher_forward(teacher, batch, directions[:micro]))
             with autocast:
                 return grpo_objective.update_loss(lm, batch, condition, keep[:micro].to(device),
                                                   objective, old, advantages[:micro].to(device),
@@ -385,7 +388,7 @@ def main() -> None:
         policy, teaching = lm.delays[1 : 1 + lm.dep_q], teacher.delays[1 : 1 + lm.dep_q]
         shifts = {j: policy[j] - teaching[j] for j in range(lm.dep_q) if policy[j] > teaching[j]}
         if shifts:
-            report["teacher_leak"] = teacher_leak(teacher, teach, codes, keep, shifts, device)
+            report["teacher_leak"] = teacher_leak(teacher, codes, directions, keep, shifts, device)
             print(f"teacher leak: {json.dumps(report['teacher_leak'])}", flush=True)
             write(report)
 

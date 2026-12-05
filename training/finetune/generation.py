@@ -48,9 +48,8 @@ def stack_and_pad_audio(wavs: list[torch.Tensor], max_len: int | None = None) ->
 def get_lmgen(
     lm: LMModel, checkpoint_info: loaders.CheckpointInfo, condition_tensors: Any, **sampling: float
 ) -> LMGen:
-    """An LMGen for a batch under `condition_tensors` (each row's direction, `direction.conditions`;
-    `losses.batch_condition_tensors` for a model without the toggle), with the checkpoint's
-    generation config, `sampling` (temp, top_k, ...) over it."""
+    """An LMGen for a batch under `condition_tensors` (each row's direction, `direction.conditions`),
+    with the checkpoint's generation config, `sampling` (temp, top_k, ...) over it."""
     return LMGen(lm, condition_tensors=condition_tensors, **{**checkpoint_info.lm_gen_config, **sampling})
 
 

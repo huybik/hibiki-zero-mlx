@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
+# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|upstream-grpo|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
 # Logs: /workspace/logs/<job>.log, PID files /workspace/logs/<job>.pid. Never pkill -f: the jobs spawn
 # workers that look like vLLM processes.
 set -euo pipefail
@@ -30,10 +30,13 @@ fi
 # 11 sets of the two-way runs.
 if [[ $job == upstream-* ]]; then
   T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors D=weights/upstream_3b_vi6k_direction
-  [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
-    --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
-    --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json --out $W
-  [[ -f $D/config.json ]] || .venv/bin/python -m training.finetune.direction --weight $W --out-dir $D
+  # Built once; the box then drops its parents, which nothing else reads.
+  if [[ ! -f $D/config.json ]]; then
+    [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
+      --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
+      --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json --out $W
+    .venv/bin/python -m training.finetune.direction --weight $W --out-dir $D
+  fi
   .venv/bin/python -c 'from pathlib import Path; from training.audio.augment import fetch_bank; print(fetch_bank(Path("data/rirs_noises")))'
   up=(--config-path $D/config.json --model-weight $D/model.safetensors --curation data/curation/curation.parquet
       --room-share 0.5
@@ -198,16 +201,21 @@ case $job in
             --schedule decay --warmup-fraction 0 --max-steps 8000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
-  # The stable phase: one pass of real speech in both ways, each with its repeat rows (the toggle's), bf16 AdamW at
-  # 8,192 frames (19,062 frames/s against 16,142 for fp32 AdamW at 4,608) and round 4's rate for that batch.
+  # The stable phase: real speech in both ways, each with its repeat rows (the toggle's), bf16 AdamW at 8,192 frames
+  # (19,062 frames/s against 16,142 for fp32 AdamW at 4,608) and round 4's rate for that batch. Two epochs, ended
+  # earlier after 3 validations without a clear gain (user, 2026-12-05: "continue with second epoch, until no clear
+  # improvement on the validations"; no decay yet, more data may continue it).
   upstream-stable)
        cmd=(./training/h100.sh run upstream_stable
             --cache-dir $T/giga $T/pho $T/vivoice data/cache/en-vi/en-vi-grounded-v2-noisy/train
             --pair-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
             --repeat-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy
             "${up[@]}" --bf16-adamw --batch-frames 8192 --lr 3e-6 --schedule constant --warmup-fraction 0.05
-            --seed 53) ;;
-  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
+            --seed 53 --epochs 2 --patience 3) ;;
+  # Its GRPO, lined up: waits for upstream-stable to end, then starts on its best (upstream_grpo.sh).
+  upstream-grpo)
+       cmd=(bash training/tranche/box/upstream_grpo.sh) ;;
+  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|upstream-grpo|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
 esac
 echo "$(date -u "+%F %T") restart $job" >> $L/$job.log
 setsid "${cmd[@]}" >> $L/$job.log 2>&1 < /dev/null &

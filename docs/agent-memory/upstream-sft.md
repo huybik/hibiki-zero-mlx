@@ -3,7 +3,7 @@
 Read when launching, watching or judging the two-way 3B trained from upstream's weights on the curated data
 (`restart.sh upstream-*`), or bringing up a box for it.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data) · [Direction](#direction) ·
-[Speed](#speed) · [Box](#box) · [State](#state)
+[GRPO](#grpo) · [Speed](#speed) · [Box](#box) · [State](#state)
 
 ## Decision
 
@@ -24,8 +24,13 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data)
   trained at 3e-5 and collapsed into silence at 5e-5; from an already tuned model 1e-5 and 3e-6 knocked FLEURS back
   before recovering ([real-vi-tranche](real-vi-tranche.md#sft-results)). The download's wait goes to the H100's
   speed instead ([Speed](#speed)).
-- The order: the warmup-stable-decay run's stable phase (`--schedule constant`), then its decay branches
-  ([sft-training](sft-training.md#schedules-and-averaging)).
+- The order (user, 2026-12-05: "dont need decay test. the plan is to continue with second epoch, until no clear
+  improvement on the validations. dont do decay yet as we can continue with more data later. also line up grpo run
+  after training done"): the warmup-stable-decay run's stable phase (`--schedule constant`) for up to two epochs,
+  ended earlier by `--patience 3` (3 validations, 27,000 updates, without +0.7 chrF on the 11 sets' mean,
+  `train.stale_validations`); no decay branches, so the stable phase continues from its last pair when more data
+  (the 40k run's) lands; then GRPO on its promoted best ([GRPO](#grpo)). The plan's 50%/100% decay test is not run,
+  and the second epoch replays the first's streams (the trainer's epochs; a fresh plan would be a new run).
 - The direction is a toggle the user sets, not a guess from the voice ([Direction](#direction)), though the plan
   kept it for after a first run.
 
@@ -75,8 +80,28 @@ go quiet on accented speech it misjudges.
   source hours, by the ids' CRC-32: EN→VI would take 375 h and gets vivoice's 333; VI→EN 262 h.
 - Validation adds `fleurs-vi/dev/repeat` and `fleurs-en/dev/repeat` (`eval_rows.repeat_sets`): the selecting
   sets' clips under the other entry, scored against their own language's text; they gate nothing.
+- GRPO keeps the toggle: every rollout, π_old pass, update and anchor forward runs under its stream's direction,
+  and its rollouts include the repeat rows (their reference is the clip's own text) ([grpo](grpo.md#design)).
 - Before it ships, the runtimes need closed PR #126's port: MLX and Swift take the direction, the apps a picker,
   `convert_mlx` carries the table.
+
+## GRPO
+
+`restart.sh upstream-grpo` lines it up (`training/tranche/box/upstream_grpo.sh`): it waits until `upstream_stable`
+ends (its log's "Saved final full-model checkpoint" line, the GPU under 2 GB; the run's own sync may still be
+uploading), hard-links the run's promoted best into `weights/upstream_stable_stepNNNNNN.safetensors` and starts
+`grpo_launch.sh grpo_upstream` on it:
+- Anchored to its start at the plan's β 0.02 (`--teacher-weight` itself, `--teacher-config` and `--config-path` the
+  toggle's config); no β probe, as no rate probe ([03_grpo_and_eval](../upstream_3b_plan/03_grpo_and_eval.md#2-profiling-and-anchored-grpo-recipe)):
+  0.02 led 0.1 at 200 updates from `twoway_final` ([exposure-bias](exposure-bias.md#experiments)).
+- Its rollouts are the SFT's data (`grpo_launch.sh` since 2026-12-05): real speech in both ways under the
+  curation, timed by the pair caches, plus the repeat rows (`--repeat-cache-dir`, as the SFT's).
+- The shipped run's H100 sizes (`--gen-frames 614400 --micro-batch 2`, [grpo](grpo.md#running)), `--eval-batch-size
+  256`, `--keep-checkpoints 1`, 2,000 updates (~12 h; the anchored probe peaked at 74.9 GiB, ~22 s an update). Not
+  profiled first: the SFT holds the GPU until GRPO starts. Its 10 sets plus the 2 repeat sets every 200 updates;
+  stopped by hand after two evaluations without a new best while the mean of all sets stops rising (the plan's rule).
+- Disk: its preflight asks 93 GB (a 37.5 GB fp32 pair kept, one being written, the promoted model); the SFT's last
+  pair (18.8 GB, to continue from) and best stay.
 
 ## Speed
 

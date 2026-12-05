@@ -46,6 +46,11 @@ Its findings, for tuning:
      still pushes the next source later (median gap after a late row 4.8 s against 2.2 s, `vi-en`);
   2. CPU workers compute the rewards as each generation batch lands;
   3. the policy scores every rollout, giving π_old's logprobs.
+- **A direction-toggle model** ([upstream-sft](upstream-sft.md#direction)) is told each stream's direction in its
+  rollouts, π_old's pass, the update and the teacher's forward (`direction.conditions`, which gives a model without
+  the table what moshi gives it), takes `--repeat-cache-dir` as its SFT did (the repeat rows' reference is the
+  clip's own text, so the rewards keep the toggle trained) and is evaluated on the repeat sets too, which gate
+  nothing; a model without the table refuses repeat caches.
 - **A phone student** (`--config-path` its cut's config) gets streams cut to its codebooks, as the
   SFT trainer's are: built at the cache's 16, its rollouts heard at its own `dep_q`.
 - **Rooms** (`--room-share` 0.5, `--bank-dir`, which `grpo_launch.sh` fills): half the streams

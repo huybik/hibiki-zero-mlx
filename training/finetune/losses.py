@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import torch
-from moshi.run_inference import get_condition_tensors
 from torch.utils.data import DataLoader
 
 from training.finetune import direction
@@ -54,16 +53,6 @@ def audio_codebook_weights(lm: Any, weights: LossWeights, device: torch.device) 
     for cb in range(1, ar_end):
         cb_w[cb] = float(weights.acoustic_ar)
     return torch.tensor(cb_w, device=device, dtype=torch.float32).view(1, dep_q, 1)
-
-
-def batch_condition_tensors(lm: Any, model_type: str, batch_size: int) -> Any | None:
-    """moshi's condition tensors for a batch of a model without the direction table (a teacher,
-    GRPO's policy); a model with it is told each row's direction (`direction.conditions`)."""
-    if lm.fuser is None:
-        return None
-    if direction.has_direction(lm):
-        raise ValueError("a direction model needs each row's direction: direction.conditions")
-    return get_condition_tensors(model_type, lm, batch_size=batch_size, cfg_coef=1.0)
 
 
 def loss_means(sums: dict[str, Any], weights: LossWeights) -> dict[str, Any]:

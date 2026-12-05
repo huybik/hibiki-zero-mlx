@@ -46,6 +46,12 @@ def other(direction: str) -> str:
     return f"{target}-{source}"
 
 
+def toggled(lm_config: dict[str, Any]) -> bool:
+    """Whether a checkpoint's config has the direction table: its trainer (`train.py`, `grpo.py`) then
+    needs repeat rows, and its evaluation the repeat sets."""
+    return DIRECTION in (lm_config.get("conditioners") or {})
+
+
 def has_direction(lm: Any) -> bool:
     """Whether `lm` has the direction table."""
     provider = lm.condition_provider
@@ -55,8 +61,9 @@ def has_direction(lm: Any) -> bool:
 def conditions(lm: Any, directions: list[str]) -> Any | None:
     """The condition tensors of rows or streams translated in `directions` (one each): the
     direction table's entries, computed in the model's graph, so training reaches the table through
-    them. A model without the table (upstream's, a student's) gets what moshi gives it: nothing,
-    or None without a fuser."""
+    them. A model without the table (upstream's, a student's) gets what moshi's
+    `get_condition_tensors` gives it: nothing, or None without a fuser. Every forward and generator
+    of a policy or a teacher takes its conditions here."""
     provider = lm.condition_provider
     if provider is None or not provider.conditioners:
         return None if lm.fuser is None else {}
