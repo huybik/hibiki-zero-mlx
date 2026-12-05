@@ -798,7 +798,10 @@ def main() -> None:
             optimizer.step(clip_coef=clip_coef)
         else:
             if args.grad_clip > 0:
-                torch.nn.utils.clip_grads_with_norm_(params, args.grad_clip, grad_norm)
+                # The clip inside fused AdamW: its grad_scale (GradScaler's hook) divides each gradient as the
+                # kernel reads it, clip_grads_with_norm_'s coefficient without a pass of its own over the gradients
+                # (8.7 ms of a 260 ms step on the H100, sft-speed.md).
+                optimizer.grad_scale = ((grad_norm + 1e-6) / args.grad_clip).clamp(min=1.0)
             optimizer.step()
         global_step += 1
         # On the last step too: its validation and the snapped export then share one fit.
