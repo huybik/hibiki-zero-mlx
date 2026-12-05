@@ -1,7 +1,7 @@
 # Slices student: runs and phone model
 
 Read when touching `runs/student_slices14*`, `runs/both_slices_z`, `runs/slices_tests` or
-`release/student_slices_coreml6`, or running, scoring or shipping the slices student: its
+`archive/student_slices_coreml6`, or running, scoring or shipping the slices student: its
 off-policy stages, its on-policy run, the refit and 6-bit finish, the tests, Speech Live, its voice
 and the wide slices on trial. Back to [CONTEXT.md](../../CONTEXT.md) ·
 [Off-policy stages](#off-policy-stages) · [On-policy run](#on-policy-run) · [Refit](#refit) ·
@@ -201,7 +201,7 @@ and the tables survive; the 13-set tests compare the models.
 
 ## Release
 
-`release/student_slices_coreml6/` (2026-11-28): the finish's snap staged in bf16 (`pal6_snap6_bf16`)
+`release/student_slices_coreml6/` (2026-11-28; moved to the Hub's `archive/` 2026-12-05): the finish's snap staged in bf16 (`pal6_snap6_bf16`)
 and exported by `export_lm_coreml.py --bits 6`: `lm-trunk.mlmodelc` 704 MB, `lm-depformer.mlmodelc`
 80 MB (9 slices, top-k 250 Gumbel-max sampling, `lm_coreml.depformer_top_k` 250), slice 0's table 49
 MB and the 16-codebook Mimi decoder; 1.82 GB in 17 files, ~6 min on the M4 Pro (peak 10.6 GB). On

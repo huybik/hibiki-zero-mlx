@@ -1,6 +1,6 @@
 # Hibiki MLX — project context
 
-Last verified: 2026-12-04
+Last verified: 2026-12-05
 
 ## Purpose
 
@@ -41,8 +41,9 @@ inference/ (Apple Silicon)
   ([grpo](docs/agent-memory/grpo.md#running), history in
   [real-vi-tranche](docs/agent-memory/real-vi-tranche.md#sft-results)). It writes some quiet,
   conversational English in English ([two-way](docs/agent-memory/two-way.md#wrong-language)).
-- The phone runs the slices student, 6-bit Core ML (`release/student_slices_coreml6/`), in Speech
-  Live; wider slices are on trial for its voice
+- The phone runs the depformer student (GRPO update 2,000) in 6-bit Core ML
+  (`release/student_grpo2000_coreml6/`) in Speech Live; the heads and slices students' releases
+  moved to the Hub's `archive/`, out of the app's list
   ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)). The whole 3B runs
   on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
   on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
@@ -153,9 +154,9 @@ inference/ (Apple Silicon)
 
 - Upstream model: https://huggingface.co/kyutai/hibiki-zero-3b-pytorch-bf16
 - Run recovery repo (`HIBIKI_HF_REPO`): https://huggingface.co/huybik/hibiki-zero-vi-full-sft;
-  its `release/twoway_grpo1400/` is the shipping two-way model, and `release/student_heads_coreml6/`
-  and `release/student_slices_coreml6/` the phone students in Core ML, and
-  `release/twoway_grpo1400_coreml6/` the 3B in Core ML, each with a card.
+  its `release/twoway_grpo1400/` is the shipping two-way model, `release/student_grpo2000_coreml6/`
+  the phone student in Core ML and `release/twoway_grpo1400_coreml6/` the 3B in Core ML, each with
+  a card; `archive/` holds releases taken out of Speech Live's list.
 - Training caches: https://huggingface.co/datasets/huybik/hibiki-zero-vi-full-sft
 - EN-VI speech and text pairs: https://huggingface.co/datasets/anquachdev/common-vi-en
 - Real-Vietnamese tranche: https://huggingface.co/datasets/anquachdev/en-vi-speech-20k (gated,
