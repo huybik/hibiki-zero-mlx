@@ -219,6 +219,13 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   mean fell to 37.16, the first of two without the gain. 108,000's mean was 37.78, so **the run ended there**
   (03:19 UTC+7 2026-12-06, 1.07 epochs), its best the last validation: FLEURS mean 38.97, both FLEURS sets still
   rising (40.36 / 37.57) while the 11 sets' mean has sat near 37.2–37.8 since 90,000.
+- 03:20 UTC+7 2026-12-06: `upstream_grpo.sh` started `grpo_upstream` from `weights/upstream_stable_step108000.safetensors`
+  on 715a55e5 (106.6 GB free at its preflight). Its evaluations (10 sets' mean chrF, the repeat sets aside; GRPO
+  promotes only under 3 s FLEURS end offset):
+
+  | Update | Mean 10 | FLEURS-vi | FLEURS-en | `fleurs-vi/dev/repeat` | `fleurs-en/dev/repeat` | End offset | Promoted |
+  |---|---:|---:|---:|---:|---:|---|---|
+  | 0 | 38.12 | 40.04 | 37.30 | 51.40 | 68.23 | 5.2 / 3.0 s | no (update 0) |
 - 20:24 UTC+7: stopped after the step-54,000 pair and resumed on 715a55e5 with `--patience 2 --min-gain 0.3` (user:
   "change early stop to less than 0.3 for two consecutive vals"): `run_config.json` `patience` 2, `min_gain` 0.3,
   `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
