@@ -28,8 +28,9 @@ played; silent while muted on the iPhone), both 24 kHz on one timeline, and `<ti
 translation.txt` (each turn's text, a line as it ends), plus `<time>.jsonl` while Show performance
 details is on; both switches are on by default. The judges asked for each field-test session's
 input and output audio as separate files (OVAC round 3, 2026-12-05), so the tape button right of
-the microphone opens Recordings (#21): every session, newest first, titled by its text, with
-Share, Save (iPhone: a Files folder; Android: Download/Speech Live) and Delete (all its files).
+the microphone opens Recordings (#21): every session, newest first, titled by its text; one opens
+to its text, a player each for its voice and translation, Share, Save (iPhone: a Files folder;
+Android: Download/Speech Live) and Delete (its four files, the voice last).
 The Files app's Recents never lists an app's own folder, and Android hides it, so the judges reach
 the files only through Recordings.
 
