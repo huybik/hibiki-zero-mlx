@@ -89,6 +89,7 @@ setup() {
     pyarrow==26.0.0 \
     sacrebleu==2.6.0 \
     safetensors==0.8.0 \
+    scipy==1.18.1 \
     sentencepiece==0.2.2 \
     soxr==1.1.0 \
     sphn==0.2.1 \
