@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """The 40k generation's new real sources cleaned before translation ([data-40k](../../docs/agent-memory/data-40k.md#cleanup),
-docs/upstream_3b_plan/01_data_and_curation.md 3): each row's first reason to drop it, or none, so translation, voicing
+docs/upstream_3b_plan/01_data_and_curation.md §4.2): each row's first reason to drop it, or none, so translation, voicing
 and the cache build skip it ([real-vi-tranche](../../docs/agent-memory/real-vi-tranche.md#pipeline)). The reasons, in
 this order:
   synthetic   its synth part's score under synth.SYNTH_BELOW: the row's own, or its video's probes' (synth.py)

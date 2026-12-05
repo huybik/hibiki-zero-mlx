@@ -1,18 +1,17 @@
 # Training From Upstream 3B on the 40k-Hour Dataset
 
-Date: 2026-11-30
+Date: 2026-12-05
 
 Plan for training the next two-way Vietnamese ↔ English 3B teacher **cleanly from upstream
-`kyutai/hibiki-zero-3b-pytorch-bf16`** once the ~40k-hour dataset preparation
-([data_50k_quality_plan.md](../data_50k_quality_plan.md),
-[data-40k](../agent-memory/data-40k.md)) and curation ([curation](../agent-memory/curation.md))
-finish.
+`kyutai/hibiki-zero-3b-pytorch-bf16`** on the curated existing caches (Phase 1) and the ~40k-hour
+dataset ([01_data_and_curation.md](01_data_and_curation.md),
+[data-40k](../agent-memory/data-40k.md), [curation](../agent-memory/curation.md)).
 
 ## Documents in this plan
 
 | Doc | Scope |
 |---|---|
-| [01_data_and_curation.md](01_data_and_curation.md) | Asymmetric source/target rules, synthetic-voice filtering, TTS mix, noise/level augmentation, two-tier curation for SFT and decay |
+| [01_data_and_curation.md](01_data_and_curation.md) | Unified data plan: real-in→TTS-out & repeat-row routing, finished existing curation (`curation.parquet`), 40k pipeline status (ingest/cleanup/MT done; voicing/cache/augmentation next), two-tier curation, open decisions |
 | [02_sft_recipe.md](02_sft_recipe.md) | Clean `vi6k` init from upstream 3B, cold-start LR & quiet-clip probe, WSD stable phase, quality-annealed decay branches, checkpoint averaging |
 | [03_grpo_and_eval.md](03_grpo_and_eval.md) | Anchored GRPO on the new caches, full ship gates (quiet clips, wrong language, voice, rooms, LAAL), direction-conditioning contingency |
 | [04_phone_student.md](04_phone_student.md) | Clean phone student re-architecture (direct-cut wide slices, 4-bit QAT, vocab pruning, grouped slices) and 4-stage distillation → Core ML ANE recipe |
@@ -77,9 +76,9 @@ step 0:
 | Dimension | Legacy chain (`twoway_final` → `grpo1400`) | Clean upstream 3B run |
 |---|---|---|
 | **Start checkpoint** | 5-stage VI→EN chain, then `vi6k` swap | `upstream 3B` → `vi6k` swap directly (no legacy drift) |
-| **Source realism** | ~80% of EN→VI heard voice-cloned English; 91% of real EN was Libriheavy | Real human speech dominates both directions (~20k real EN, ~14–16k human real VI) |
-| **Direction symmetry** | Symmetric flip (noisy VI became EN→VI targets; TTS became sources) | Asymmetric `--curation`: noisy/16 kHz OK as source, clean full-band only as target |
-| **Synthetic YouTube TTS** | Unmeasured (viVoice ~18–34% synthetic) | Scored with Spectra-AASIST3 / DF Arena; excluded from real targets |
+| **Source realism** | ~80% of EN→VI heard voice-cloned English; 91% of real EN was Libriheavy | Strictly real human speech in → voiced speech out (~22.6k real EN, ~14.1k real VI across Phases 1–2; 0% TTS sources) |
+| **Direction symmetry** | Symmetric flip (noisy VI became EN→VI targets; TTS became sources) | Real-in→TTS-out + asymmetric `--curation`; opposite caches supply `--pair-cache-dir` (`start_floor`) and ~5% `--repeat-cache-dir` repeat rows |
+| **Synthetic YouTube TTS** | Unmeasured (viVoice ~18–34% synthetic) | Scored with Spectra-AASIST3 across all new pools & viVoice; dropped before translation on new pools |
 | **Causal timing** | Trained without `start_floor` (20–30% EN→VI anticipated English >1 s) | `--pair-cache-dir` `start_floor` active from update 0 |
 | **Room noise in SFT** | Digital silence (`--room-share 0`); only GRPO saw rooms | `--room-share 0.5` from step 0 |
 | **Short turns & late starts** | Added mid-chain; 5–22.4 s ingest floor starved short turns | 10–15% 2–5 s turns, `SINGLE_ROW_STREAMS`, `LATE_START` from step 0 |
@@ -98,7 +97,7 @@ source hours at 4,608-frame updates, [sft-speed](../agent-memory/sft-speed.md)).
 
 | Stage | What runs | Rough H100 time | Gate to proceed |
 |---|---|---:|---|
-| 0. Data & caches | Finish curation, synthetic-voice scoring, MT/TTS/cache build, expanded noisy encode | separate (data prep) | All caches verified, Tier 1 & Tier 2 `curation.parquet` built |
+| 0. Data & caches | Existing curation (`curation.parquet`) + 40k ingest, Spectra cleanup & MT (10.07M rows) **done**; finish voicing, cache build, expanded noisy encode & Tier 2 cut | separate (data prep) | Phase 1 (13.1k h) already training; Phase 2 caches + Tier 1 & Tier 2 parquets verified |
 | 1. Cold-start probes | 3-arm LR probe (5k–10k steps each from `upstream_vi6k`) + quiet-clip level check | ~3–5 h | Stable loss, Vietnamese pieces adapting cleanly, quiet FLEURS-vi quartile healthy |
 | 2. WSD stable SFT | 1 full pass (`--schedule constant`) on ~35–40k directional hours (extend past 1 pass if 50%→100% still climbs) | ~45–55 h | Val loss & free-running chrF climbing cleanly, voice scores holding |
 | 3. WSD decay branches | Branch A (~50% pair) and Branch B (~100% pair), ~10% decay each on Tier 2 clean subset + `average.py` | ~8–10 h | B beats A (or shows saturation); beats `twoway_final` on both directions and quiet clips |

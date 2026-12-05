@@ -21,7 +21,7 @@ shares (`training.cache.build`, [cache-build](../../docs/agent-memory/cache-buil
                       clip and transcript are the English side, its translation and TTS the
                       Vietnamese. Every row is built both ways (a row's pair times its source);
                       which direction trains on which rows is the trainer's row selection, by the
-                      quality columns the parts carry (data_50k_quality_plan, 1 and 7).
+                      quality columns the parts carry (docs/upstream_3b_plan/01_data_and_curation.md).
 
 A row of a Vietnamese source is dropped, with the first reason that applies (the shard's `rejected`), when
   - Qwen3-ASR heard its clip as another language than Vietnamese, or none;
