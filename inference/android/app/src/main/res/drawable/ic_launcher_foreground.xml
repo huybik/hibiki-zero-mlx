@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Two speech bubbles on the app's mint-to-sky gradient, as the iPhone app's icon. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FF070911"
-        android:pathData="M33,36h28a6,6 0,0 1,6 6v14a6,6 0,0 1,-6 6h-16l-9,8v-8h-3a6,6 0,0 1,-6 -6v-14a6,6 0,0 1,6 -6z" />
-    <path android:fillColor="#FF070911" android:fillAlpha="0.55"
-        android:pathData="M71,48h4a6,6 0,0 1,6 6v12a6,6 0,0 1,-6 6h-2v7l-8,-7h-12a6,6 0,0 1,-6 -6v-1h14a10,10 0,0 0,10 -10z" />
-</vector>

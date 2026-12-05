@@ -4,7 +4,7 @@ Read when touching Speech Live, the iPhone app in
 [onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge) (`apps/ios/`), or judging
 how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
 level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
-[Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
+[Session files](#session-files) · [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
 [Voice in a live turn](#voice-in-a-live-turn) · [Replay on the Mac](#replay-on-the-mac). Which student ships is in
 [phone-student](phone-student.md#which-student-ships); the runtime it copies in
 [swift-runtime](swift-runtime.md).
@@ -19,6 +19,20 @@ they were before #219, since split into `HibikiConfig.swift`, `NeuralLM.swift` a
 `NeuralLM+Host.swift`: a re-sync copies all three.
 The headphones mode, the voice gate's room margin and the sentence stop below are #18 (merged
 2026-12-04).
+
+### Session files
+
+Both apps (Android: [android-app](android-app.md)) save each session, while Save session audio is
+on, in their Sessions folder: `<time> voice.wav` (the mic), `<time> translation.wav` (what the phone
+played; silent while muted on the iPhone), both 24 kHz on one timeline, and `<time>
+translation.txt` (each turn's text, a line as it ends), plus `<time>.jsonl` while Show performance
+details is on; both switches are on by default. The judges asked for each field-test session's
+input and output audio as separate files (OVAC round 3, 2026-12-05), so the tape button right of
+the microphone opens Recordings (#21): every session, newest first, titled by its text; one opens
+to its text, a player each for its voice and translation, Share, Save (iPhone: a Files folder;
+Android: Download/Speech Live) and Delete (its four files, the voice last).
+The Files app's Recents never lists an app's own folder, and Android hides it, so the judges reach
+the files only through Recordings.
 
 The loop (`SpeechLive/`): `AudioIO` (mic and speaker) → `Listener` and `VoiceGate` (Silero VAD) →
 `Interpreter`, one turn per stretch of speech: a turn starts at the first frame the gate passes and

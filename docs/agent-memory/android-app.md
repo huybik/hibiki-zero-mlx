@@ -1,18 +1,20 @@
 # Speech Live for Android
 
-Read when touching `inference/android/` (the Android app, its C++ engine, its models and their
-build) or when building a model for a Snapdragon NPU.
+Read when touching onevoice-ai-challenge's `apps/android/` (the Android app, its C++ engine, its
+models and their build) or when building a model for a Snapdragon NPU.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Models](#models) ·
 [The 8 Gen 1 build](#the-8-gen-1-build) · [4-bit weights](#4-bit-weights) · [Device test](#device-test)
 
 ## Layout
 
-- The Android counterpart of Speech Live for iPhone (onevoice-ai-challenge `apps/ios/SpeechLive`,
-  [phone-student](phone-student.md)). It runs the depformer student (GRPO update 2,000) or the
+- The Android counterpart of Speech Live for iPhone (`apps/ios/SpeechLive` beside it,
+  [phone-student](phone-student.md)). It moved from this repository's `inference/android` to
+  onevoice (#20), replacing that repository's first Android app, which had run only on cloud
+  phones with no microphone. It runs the depformer student (GRPO update 2,000) or the
   two-way 3B (`release/twoway_grpo1400/`) on the Hexagon NPU through ONNX Runtime's QNN
   execution provider (`onnxruntime-android-qnn` 1.29.0, `qnn-runtime` 2.50.0). Kotlin and Jetpack
   Compose, package `com.huybik.speechlive`; build commands and the file map in its
-  [README](../../inference/android/README.md).
+  [README](https://github.com/anthoai97/onevoice-ai-challenge/blob/main/apps/android/README.md).
 - `app/src/main/cpp/engine.h` is cut from An Quach's `snapdragon/hz_engine.h` (onevoice-ai-challenge
   commit `abea4df`): a frame runs the Mimi encoder, the temporal parts, the depformer chunks (2 for
   8 audio codes, 3 for 16) and the Mimi decoder; the embedding tables are read once at load; text
@@ -29,8 +31,10 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Models](#models)
   after speech), the level stage at the iPhone's -20 dBFS target (`Audio.kt` `Leveller`), the
   7.6 kHz input low-pass, the call-mode audio with echo removal and the doubling playback lead
   (`AudioIO.kt`; a chunk counts as gone when the mixer takes it, `playbackHeadPosition`, as iOS's
-  `.dataRendered`), the session WAVs and `.jsonl` log (step, turn and level records with CPU
-  time; `SessionFiles.kt`), and the model list read from the Hub (onevoice #15, #17).
+  `.dataRendered`), the session files and Recordings ([speech-live](speech-live.md#session-files);
+  `SessionFiles.kt`, `ui/RecordingsScreen.kt`; Save copies to Download/Speech Live through
+  MediaStore, Share goes through a `FileProvider`), and the model list read from the Hub (onevoice
+  #15, #17).
 - Lighter UI while the model runs, as iOS commit `13b3d13`: each part of `MainScreen` reads only
   the state it shows; the orb and the wave strip draw from a 30 fps clock read in the draw phase
   (`Controls.kt` `timeline`), paused while still; running surfaces are flat panels. On the
@@ -62,7 +66,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Models](#models)
 
 ## The 8 Gen 1 build
 
-- `inference/android/build_8gen1.py` runs in an onevoice checkout after its export and
+- `apps/android/build_8gen1.py` runs at the root of an onevoice checkout after its export and
   calibration: quantize on AI Hub, [4-bit ranges](#4-bit-weights), `v69_attention.py`, compile,
   link and wrap for "Samsung Galaxy S22 (Family)"; Mimi in fp16
   (`default_graph_htp_precision=FLOAT16`). It retries stalled uploads (they stall near 1 GB about
