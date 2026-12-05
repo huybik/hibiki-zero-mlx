@@ -253,7 +253,7 @@ quota's threads), training and validation caches and validation sets, set once b
 | voice | `voice.py run yodas yodas_more yodas2 vietspeech yodas_en`: the 40k run's en_audio and vi_audio for every shard with its translation and asr part, rerun as shards arrive ([tranche-tts](tranche-tts.md#running)) | it logs "0 shards to voice" |
 | voice-en-speech | `voice.py run en_speech`: the EN-VI dataset's Vietnamese heard, its broken rows voiced again ([tranche-tts](tranche-tts.md#vietnamese)) | it exits 0 after its last shard |
 | cache | every source's caches both ways in one pass ([tranche-cache](tranche-cache.md)) | every voiced shard has its caches on the Hub |
-| upstream-stable | the 3B from upstream with the direction toggle: the stable phase, real speech in both ways, up to two epochs (`--patience 3`) ([upstream-sft](upstream-sft.md#decision)) | its log's "Saved final full-model checkpoint" |
+| upstream-stable | the 3B from upstream with the direction toggle: the stable phase, real speech in both ways, up to two epochs (`--patience 2 --min-gain 0.3`) ([upstream-sft](upstream-sft.md#decision)) | its log's "Saved final full-model checkpoint" |
 | upstream-grpo | waits for upstream-stable to end, then starts its GRPO on its best (`upstream_grpo.sh`, [upstream-sft](upstream-sft.md#grpo)); stop the GRPO as any (TERM to `grpo.pid`) | it has started `grpo_upstream` |
 | student-slices-5090, student-slices-decay-5090 | the slices student's Stage 1 and its decay ([student-slices](student-slices.md)) | its `--max-steps`, then `test_sets.sh` |
 | student-slices-refit-5090, student-slices-pal6-5090 | the slices' refit on the on-policy trunk and its 6-bit finish ([slices-runs](slices-runs.md#refit)) | the same |

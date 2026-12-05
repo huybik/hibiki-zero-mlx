@@ -203,15 +203,16 @@ case $job in
             "${pairs[@]}") ;;
   # The stable phase: real speech in both ways, each with its repeat rows (the toggle's), bf16 AdamW at 8,192 frames
   # (19,062 frames/s against 16,142 for fp32 AdamW at 4,608) and round 4's rate for that batch. Two epochs, ended
-  # earlier after 3 validations without a clear gain (user, 2026-12-05: "continue with second epoch, until no clear
-  # improvement on the validations"; no decay yet, more data may continue it).
+  # earlier after 2 validations in a row under +0.3 chrF (user, 2026-12-05: "continue with second epoch, until no clear
+  # improvement on the validations"; "change early stop to less than 0.3 for two consecutive vals"; no decay yet, more
+  # data may continue it).
   upstream-stable)
        cmd=(./training/h100.sh run upstream_stable
             --cache-dir $T/giga $T/pho $T/vivoice data/cache/en-vi/en-vi-grounded-v2-noisy/train
             --pair-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
             --repeat-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy
             "${up[@]}" --bf16-adamw --batch-frames 8192 --lr 3e-6 --schedule constant --warmup-fraction 0.05
-            --seed 53 --epochs 2 --patience 3) ;;
+            --seed 53 --epochs 2 --patience 2 --min-gain 0.3) ;;
   # Its GRPO, lined up: waits for upstream-stable to end, then starts on its best (upstream_grpo.sh).
   upstream-grpo)
        cmd=(bash training/tranche/box/upstream_grpo.sh) ;;

@@ -48,7 +48,7 @@ direction, scored against their own language's text; the repeat sets gate nothin
 
 With --patience N the run ends early, after N validations in a row without a clear gain: no healthy
 validation whose mean chrF over its sets (the repeat sets aside) beat the last clear gain's by
-CLEAR_GAIN (`stale_validations`). The rate stays where it is, so a constant-rate run trains epoch
+--min-gain (`stale_validations`). The rate stays where it is, so a constant-rate run trains epoch
 after epoch until its validations stop improving, and a restart of a run that ended so ends again.
 
 Checkpoint pairs (model + optimizer) are saved every --save-every steps from a pinned-memory
@@ -122,8 +122,8 @@ from training.paths import (
 # full pass draws ~890,000 room streams, so each room's codes (its lead's above all) recur ~430
 # times, not ~3,500; the encode takes minutes at the run's start.
 ROOMS = 2048
-# A clear gain for --patience, in chrF on the mean of a validation's sets: two evaluations of one model's weights
-# differ by up to ~0.7 on a mean (exposure-bias-runs.md#noise).
+# --min-gain's default, a clear gain for --patience in chrF on the mean of a validation's sets: two evaluations of
+# one model's weights differ by up to ~0.7 on a mean (exposure-bias-runs.md#noise).
 CLEAR_GAIN = 0.7
 # A resumed run must match these run_config.json entries.
 RESUME_KEYS = (
@@ -267,6 +267,10 @@ def parse_args() -> argparse.Namespace:
              "0 trains every step.",
     )
     parser.add_argument(
+        "--min-gain", type=float, default=CLEAR_GAIN,
+        help="The chrF a validation's mean must gain over the last gain's to count as one for --patience.",
+    )
+    parser.add_argument(
         "--batch-frames", type=int, default=4608,
         help="Padded frames per batch (streams x frames), one update each; an 80 GB card fits 4,608 at once.",
     )
@@ -355,7 +359,8 @@ def validate_args(args: argparse.Namespace) -> None:
     for name in ("epochs", "batch_frames", "max_frames", "eval_batch_size"):
         if getattr(args, name) <= 0:
             raise ValueError(f"--{name.replace('_', '-')} must be positive")
-    for name in ("max_steps", "patience", "grad_checkpoint_layers", "grad_clip", "val_every", "val_batches", "save_every"):
+    for name in ("max_steps", "patience", "min_gain", "grad_checkpoint_layers", "grad_clip", "val_every", "val_batches",
+                 "save_every"):
         if getattr(args, name) < 0:
             raise ValueError(f"--{name.replace('_', '-')} must be non-negative")
     if args.patience and not args.val_every:
@@ -409,17 +414,17 @@ def learning_rate(
     return peak * 0.5 * (1 + math.cos(math.pi * progress))
 
 
-def stale_validations(items: list[dict[str, Any]]) -> int:
+def stale_validations(items: list[dict[str, Any]], min_gain: float) -> int:
     """How many validations in a row, to the last of `items` (val_log.jsonl's, in order), brought no
     clear gain: a healthy validation whose mean chrF over its free-running sets, the repeat sets
-    aside, is at least CLEAR_GAIN above the last such validation's. The first healthy one is a gain.
-    Measured from the last gain, not the best since: a steady climb under CLEAR_GAIN a validation
+    aside, is at least `min_gain` above the last such validation's. The first healthy one is a gain.
+    Measured from the last gain, not the best since: a steady climb under `min_gain` a validation
     still gains clearly over a few."""
     reference, stale = None, 0
     for item in items:
         sets = [metrics for name, metrics in item["free_running"].items() if not name.endswith(REPEAT)]
         mean = sum(float(metrics["chrf"]) for metrics in sets) / len(sets)
-        if all(metrics["health_eligible"] for metrics in sets) and (reference is None or mean >= reference + CLEAR_GAIN):
+        if all(metrics["health_eligible"] for metrics in sets) and (reference is None or mean >= reference + min_gain):
             reference, stale = mean, 0
         else:
             stale += 1
@@ -544,7 +549,7 @@ def main() -> None:
             if last == total_steps:
                 print(f"The run finished at step {total_steps}")
                 return
-            if args.patience and stale_validations(logged) >= args.patience:
+            if args.patience and stale_validations(logged, args.min_gain) >= args.patience:
                 print(f"The run ended at step {last}: {args.patience} validations without a clear gain")
                 return
     warmup_steps = round(total_steps * args.warmup_fraction)
@@ -789,7 +794,7 @@ def main() -> None:
         run_validation(global_step)
 
     def patience_spent() -> bool:
-        return bool(args.patience) and stale_validations(val_items) >= args.patience
+        return bool(args.patience) and stale_validations(val_items, args.min_gain) >= args.patience
 
     while global_step < total_steps and not patience_spent():
         for group in optimizer.param_groups:

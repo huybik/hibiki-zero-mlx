@@ -27,8 +27,10 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data)
 - The order (user, 2026-12-05: "dont need decay test. the plan is to continue with second epoch, until no clear
   improvement on the validations. dont do decay yet as we can continue with more data later. also line up grpo run
   after training done"): the warmup-stable-decay run's stable phase (`--schedule constant`) for up to two epochs,
-  ended earlier by `--patience 3` (3 validations, 27,000 updates, without +0.7 chrF on the 11 sets' mean,
-  `train.stale_validations`); no decay branches, so the stable phase continues from its last pair when more data
+  ended earlier by `--patience 2 --min-gain 0.3` (user, 2026-12-05: "change early stop to less than 0.3 for two
+  consecutive vals"; was `--patience 3` at +0.7): 2 validations in a row, 18,000 updates, without +0.3 chrF on the 11
+  sets' mean over the last gain's (`train.stale_validations`; inside the ~0.7 two evaluations of one model differ by,
+  so a noisy bump can count as a gain); no decay branches, so the stable phase continues from its last pair when more data
   (the 40k run's) lands; then GRPO on its promoted best ([GRPO](#grpo)). The plan's 50%/100% decay test is not run,
   and the second epoch replays the first's streams (the trainer's epochs; a fresh plan would be a new run).
 - The direction is a toggle the user sets, not a guess from the voice ([Direction](#direction)), though the plan
