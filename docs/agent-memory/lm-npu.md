@@ -204,8 +204,8 @@ LM's own time per frame (trunk / heads / host) and the whole frame, medians:
   ([voice-scores](voice-scores.md)). `depformer_parallel`: a depformer for codebooks 0–7, one
   slice each, whose 9th slice reads codebook 7 and emits 8–15 at once (`parallel_codebooks: 8`;
   moshi's step schedule, codebook j → slice min(j, 8)), so the delays go back to the teacher's
-  (max 2). Trained as the slices student ([student-slices](student-slices.md)), shipped as
-  `release/student_slices_coreml6` ([slices-runs](slices-runs.md#release)).
+  (max 2). Trained as the slices student ([student-slices](student-slices.md)), released as
+  `archive/student_slices_coreml6` ([slices-runs](slices-runs.md#release)).
 - **One Core ML model holds every slice** (`DepformerStep`, `lm-depformer.mlmodelc`): top-k
   Gumbel-max sampling and the embedding of each sampled token for the next slice run inside the
   graph. `ios18.topk`, `greater_equal`, `select` and `reduce_max` stay on the Neural Engine,
@@ -234,9 +234,10 @@ LM's own time per frame (trunk / heads / host) and the whole frame, medians:
   17.54 → 14.48, slices 2.65 → 1.80, host 2.50 → 1.35; the heads' LM 16.06) and 1024 × 3's
   15.83 → 14.63 (slices 5.86 → 3.62). Raw results: `/Volumes/data/hibiki-zero-evals/iphone/depformer/`,
   the Mac's in `/Volumes/data/hibiki-zero-evals/mac/depformer/`.
-- The trained depformer student (10-layer trunk, 8 slices of 1024 × 3) was not timed on the A15:
-  plain SFT left it ~14 chrF behind the 3B teacher
-  ([phone-student](phone-student.md#distillation)), so a new student was trained either way.
+- The trained depformer student (10-layer trunk, 8 slices of 1024 × 3, GRPO update 2,000) exports
+  as one trunk and one depformer model, all on the Neural Engine, 8.3 + 3.5 ms a call on the M4
+  Pro (`release/student_grpo2000_coreml6`, [phone-student](phone-student.md#depformer-student));
+  not yet timed on the A15.
 
 ## The 3B
 

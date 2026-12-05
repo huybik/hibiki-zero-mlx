@@ -2,7 +2,7 @@
 
 Read when touching `training/student/heads.py`, or running, scoring or judging the parallel-heads
 phone student (`student_heads14_cb16`), its on-policy runs (`both_heads_z*`), its 6-bit finish or
-`release/student_heads_coreml6`. Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) ·
+`archive/student_heads_coreml6`. Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) ·
 [Codebooks](#codebooks) · [Voice](#voice) · [Speed](#speed) · [SFT run](#sft-run) ·
 [On-policy runs](#on-policy-runs) · [Tests](#tests) · [6-bit finish](#6-bit-finish) ·
 [Neural Engine agreement](#neural-engine-agreement) · [Release](#release). The cut, distillation,
@@ -245,7 +245,7 @@ Engine ([lm-npu](lm-npu.md#precision)). Share of argmaxes equal to the reference
 
 ## Release
 
-- `release/student_heads_coreml6/` (2026-11-25): update 4,000 snapped, exported at 6 bits, with a
+- `release/student_heads_coreml6/` (2026-11-25; moved to the Hub's `archive/` 2026-12-05): update 4,000 snapped, exported at 6 bits, with a
   16-codebook Mimi decoder; 1.74 GB, 16 files and a card. On the Mac
   `/Volumes/data/models/hibiki/weights/student_heads14_cb16/pal6c4000_ane6/`.
 - **HibikiBench** (`--model pal6c4000 --clip clip-vi.wav --minutes 10`, the iPhone 13 Pro Max wired

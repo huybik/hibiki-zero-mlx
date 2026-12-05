@@ -20,17 +20,15 @@ recipe now: cut → off-policy distillation → on-policy stage → 6-bit finish
 
 ## Which student ships
 
-- **The slices student** (`release/student_slices_coreml6/`, [slices-runs](slices-runs.md#release)):
-  the heads student's 14-layer trunk with 9 depformer slices of 512 × 2. Test chrF mean of 11 sets
-  43.32, the best of the three, and it sounds more like the speaker than the heads release; the
-  user hears its voice as hoarse (2026-11-28), so wider slices (1024 × 3) are on trial
-  ([slices-runs](slices-runs.md#wide-slices)).
-- **The heads student** (`release/student_heads_coreml6/`, [student-heads](student-heads.md#release)):
-  42.48, the frame flat at 53 ms for 10 minutes on the A15, but it loses the speaker's voice
-  ([student-heads](student-heads.md#voice)).
-- **The depformer student** (`student_dep10`, GRPO update 2,000, `release/student_grpo2000_mlx_q6/`,
-  MLX): 39.48 in its own test calls; plain SFT left it far behind and it overheats on the phone's
-  GPU ([Depformer student](#depformer-student)). Swift runs only Core ML LMs ([lm-npu](lm-npu.md#export)).
+- **The depformer student** (`student_dep10`, GRPO update 2,000) ships in 6-bit Core ML,
+  `release/student_grpo2000_coreml6/` (user, 2026-12-05; [Depformer student](#depformer-student)),
+  and in MLX, `release/student_grpo2000_mlx_q6/`, which overheats the phone's GPU. Test chrF mean of
+  11 sets 39.48, the lowest of the three, but the clearest voice and nearest the speaker's on the
+  user's mic clips ([slices-runs](slices-runs.md#voice)).
+- **Archived** on the Hub (`archive/`, out of Speech Live's list; user, 2026-12-05): the slices
+  student (`archive/student_slices_coreml6/`, 43.32, a hoarse voice; [slices-runs](slices-runs.md#release))
+  and the heads student (`archive/student_heads_coreml6/`, 42.48, the speaker's voice lost;
+  [student-heads](student-heads.md#release)).
 
 ## Cut
 
@@ -237,6 +235,15 @@ in `/Volumes/data/hibiki-zero-evals/box-60447659/` (`all_metrics.csv`, built by 
   8-codebook `mimi-decoder.mlmodelc`); `g2000_q6` with a card is `release/student_grpo2000_mlx_q6/`
   (1.72 GB; user, 2026-11-15: "yep go ahead"). On the gate (every FLEURS dev row, seed 42) 6 bits
   lost nothing: minus bf16, chrF VI→EN +0.76 (+0.12 to +1.50, sampling), EN→VI +0.04 (−0.68 to +0.73).
+- **Core ML** (`release/student_grpo2000_coreml6/`, 1.79 GB with a card, 2026-12-05; on the Mac
+  `weights/student_dep10/g2000_coreml6`): `g2000_bf16` through `export_lm_coreml.py --bits 6`
+  (post-training, ~13 min) and the 8-codebook Mimi decoder. The trunk 548 MB and the depformer as
+  one model, 341 MB (8 sets × 3 layers, at `DEPFORMER_CHUNK_LAYERS`), every op on the Neural Engine,
+  8.3 + 3.5 ms a call on the M4 Pro. Gate, the first 20 FLEURS dev rows each way (seed 42), Swift
+  CLI against `gate.py` on `g2000_q6`, chrF / BLEU / EOS / speaker_sim / HNR: VI→EN 42.36 / 9.63 /
+  11 / 0.33 / 5.8 dB against 44.04 / 11.72 / 11 / 0.31 / 5.3; EN→VI 34.04 / 13.61 / 4 / 0.19 / 7.6
+  against 36.09 / 16.08 / 6 / 0.15 / 7.4; paired sentence chrF −1.46 (SE 1.38) and −2.00 (1.52).
+  Not yet timed on the A15. Records: `/Volumes/data/hibiki-zero-evals/mac/coreml-student-grpo2000/`.
 - **On the phone** (MLX, GPU): `vi2.wav` at 61 ms a frame (p90 63–64), 1.8 GB. In sustained use it
   overheats: 25 OneVoice clips a direction back to back, thermal serious at 60 s, the GPU's part of
   a frame 22 → 75–90 ms; VI→EN kept up (66 / 93 ms p50 / p90, chrF 40.6), EN→VI started hot

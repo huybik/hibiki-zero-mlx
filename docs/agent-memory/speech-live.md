@@ -5,7 +5,7 @@ Read when touching Speech Live, the iPhone app in
 how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
 level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
 [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
-[Replay on the Mac](#replay-on-the-mac). Which student ships is in
+[Voice in a live turn](#voice-in-a-live-turn) · [Replay on the Mac](#replay-on-the-mac). Which student ships is in
 [phone-student](phone-student.md#which-student-ships); the runtime it copies in
 [swift-runtime](swift-runtime.md).
 
@@ -14,7 +14,7 @@ level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [C
 `apps/ios` copies the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads
 release its download). Settings › Model lists every Hub folder in `release/` with a `config.json` and
 `mimi-decoder.mlmodelc` (#15, merged 2026-12-04), so a release pushed there shows up without an app
-update; a first run offers `student_heads_coreml6`. It copied `LM.swift` and `NeuralLM.swift` as
+update; a first run lists them too. It copied `LM.swift` and `NeuralLM.swift` as
 they were before #219, since split into `HibikiConfig.swift`, `NeuralLM.swift` and
 `NeuralLM+Host.swift`: a re-sync copies all three.
 The headphones mode, the voice gate's room margin and the sentence stop below are #18 (merged
@@ -148,6 +148,26 @@ Not yet run with headphones on the phone (2026-12-04). Known gaps: a Bluetooth s
 stereo plays as A2DP too, so it counts as headphones and voice processing goes off while it plays
 aloud; USB-C earbuds (`.usbAudio`) are not detected; a buffer scheduled during a restart plays
 uncounted, so the end of a session can close up to a lead early.
+
+## Voice in a live turn
+
+The user heard the voice less like theirs live than from a recorded file (2026-12-05) and asked
+whether the model hears enough of them before it speaks. The depformer student (MLX 6 bits, what
+ran live) on 9 of the user's mic recordings (that day's 2 live sessions, 5 Mac clips, 2 phone
+sessions), seeds 1–3, speaker_sim against each recording (`voice_context.py`, outputs to listen
+to in `listen/`, `/Volumes/data/hibiki-zero-evals/mac/live-voice-2026-12-05/`):
+
+- **More of the speaker first is not a lever.** A turn starts to speak ~2.1 s after it opens (the
+  live session's 3 turns). Each turn after 8 s of the user's own speech from the other recordings,
+  its output dropped (`primer.prime`), against the turn alone: +0.013 (SE 0.016, 4 of 9 up); the
+  whole recording as one stream against the app's turns: +0.029 (SE 0.018, 6 of 9 up).
+- **The 7.6 kHz low-pass is needed**: without it the whole recordings came out in Vietnamese in 20
+  of 27 runs (with it 6, the app's turns 4), speaker_sim −0.036 (SE 0.017).
+- **The phone's output is the model's**: the live `translation.wav` (what the app hands the player)
+  scored 0.18 and 0.30, the Mac's turns of the same input 0.26 and 0.27.
+- Not measured: what the phone's speaker plays. Live without headphones voice processing is on
+  (`AudioIO`), and AVAudioEngine runs it on the output as well as the input; `--file` sessions and
+  headphones play without it, and `translation.wav` is taken before it.
 
 ## Replay on the Mac
 

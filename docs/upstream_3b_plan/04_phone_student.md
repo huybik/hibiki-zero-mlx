@@ -4,7 +4,7 @@ Back to [README.md](README.md) · Prev: [03_grpo_and_eval.md](03_grpo_and_eval.m
 Next: [05_3b_on_phone.md](05_3b_on_phone.md)
 
 Once the new 3B teacher passes the ship gates in [Part 3](03_grpo_and_eval.md), do **not** keep
-patching the legacy phone student (`release/student_slices_coreml6/`). Build the next phone student
+patching the legacy phone student (`archive/student_slices_coreml6/`). Build the next phone student
 cleanly from the new 3B teacher so it fixes the voice-likeness and architectural compromises left
 over from the parallel-heads era.
 
