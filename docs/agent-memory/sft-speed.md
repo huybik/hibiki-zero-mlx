@@ -138,6 +138,24 @@ Measured on one H100 NVL (400 W, at its power limit) on 16 shards' real batches,
   1,424-frame stream often alone in the last). So on the 80 GB card 4,608 is the fastest update;
   8,192 cost ~6.5% (the two-way run's). SFT updates on 4,608 since, at a lower peak
   ([sft-training](sft-training.md#trainer); user, 2026-11-13), and `train.py` has no micro-batches.
+- **The H100 SXM from upstream's start (2026-12-05, box 64159564, 700 W)**: 4,608-frame updates on the tranche's
+  PhoAudiobook and viVoice, torch.profiler over steps 200–210 (a box-only wrapper counting `AdamW.step`; no `nsys`
+  in the image). 0.2559 s a step over 101–200, 70.1 GiB peak, batches 89% full (4,117 padded frames, 99.1% of them
+  real). Kernels 246.8 ms a step against 260 of wall; the idle gaps 4.3 ms, mostly cuDNN attention plans for unseen
+  batch shapes:
+
+  | Kernels | ms a step | Share |
+  |---|---:|---:|
+  | matmuls (1,101 a step; ~785 TFLOP/s by the 3.53B weights a token uses, 79% of bf16 peak) | 124.3 | 50.3% |
+  | compiled (Triton: SiLU gating ~15, weight casts ~7, norms ~5, concatenations ~2.4, log-softmax ~1.7) | 49.5 | 20.0% |
+  | fused AdamW (87 GB at ~2.9 TB/s) | 30.0 | 12.1% |
+  | the clip's scale and the gradient norm | 8.7 + 4.1 | 5.2% |
+  | eager elementwise, attention (cuDNN's sm90 flash), embeddings, copies, memsets | ~28 | ~11% |
+
+  The depformer holds separate weights for each of its 16 steps (6 layers of 1,024): ~1.6B of the 3.13B parameters
+  and as many FLOPs a token as the main transformer, in ~770 small GEMMs a step.
+  - The clip inside fused AdamW (`train.py` sets its `grad_scale`): the scale's pass goes (−8.7 ms), but the kernel
+    then writes the unscaled gradients back (+4.8 ms): 0.2519 s a step (−1.6%), losses equal to 4 digits by step 200.
 - What is left (warm profile, H200 NVL): matmuls 59% of GPU time, compiled kernels 16%, fused
   AdamW 8% and the grad norm 4% (bandwidth-bound: 87 GB per step), copies 5.5%, eager
   elementwise 3%; the GPU idles 4%, and the loader takes 0.15 ms per step. The first step of
