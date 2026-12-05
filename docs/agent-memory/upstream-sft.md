@@ -182,6 +182,10 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   |---|---:|---:|---:|---:|---:|---|---|
   | 9,000 | 23.94 | 28.83 | 17.67 | 20.00 | 64.70 | 3.585 / 3.337 | 5.3 / 3.7 s |
   | 18,000 | 29.22 | 33.24 | 24.33 | 31.64 | 68.19 | 3.525 / 2.788 | 6.3 / 4.3 s |
+  | 27,000 | 31.07 | 34.43 | 26.84 | 35.53 | 66.70 | 3.452 / 2.587 | 7.0 / 6.3 s |
+  | 36,000 | 33.64 | 37.38 | 30.25 | 43.26 | 69.19 | 3.443 / 2.479 | 5.6 / 3.4 s |
+  | 45,000 | 35.03 | 37.71 | 32.72 | 46.97 | 71.31 | 3.409 / 2.415 | 5.5 / 3.5 s |
+  | 54,000 | 35.00 | 37.14 | 33.24 | 45.72 | 68.33 | 3.407 / 2.372 | 6.5 / 3.3 s |
 
   The Vietnamese repeat set, at 9.1 in the test from upstream, climbs: the toggle is learned. The end offsets sit
   past GRPO's 3 s promotion limit (3B starts were 2.7–4.1 s), so GRPO promotes nothing until it pulls them under.
@@ -197,3 +201,13 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
 - 16:00 UTC+7: resumed at 18,000 on 3dfb7f75 (step 18,130 loss 2.6251 against 2.6252 before: the same streams).
   Two epochs end by ~14:30 UTC+7 2026-12-06, earlier if `--patience` ends them. `restart.sh upstream-grpo` waits
   for it; GRPO's 2,000 updates then take ~13 h with evaluations, to ~03:30 UTC+7 2026-12-07 at the latest.
+- Every set healthy at every validation; the best promoted is 45,000 (FLEURS mean 35.22), on the Hub. 27,000's end
+  offsets rose (7.0 / 6.3 s) and came back at 36,000. 54,000 gained nothing (35.00 against 35.03).
+- 20:24 UTC+7: stopped after the step-54,000 pair and resumed on 715a55e5 with `--patience 2 --min-gain 0.3` (user:
+  "change early stop to less than 0.3 for two consecutive vals"): `run_config.json` `patience` 2, `min_gain` 0.3,
+  `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
+  `/workspace/bench/upstream_stable_54000_orig/`. 54,000 is the first validation without a gain, so the run ends at
+  63,000 (~21:40 UTC+7) unless its mean reaches 35.33, and GRPO starts on its best.
+- 20:55 UTC+7: the box's checkout moved to 0f0033ce (validation's voice scores beside the next batch's generation,
+  [sft-evaluation](sft-evaluation.md#checkpoint-selection)) for GRPO; the SFT runs on 715a55e5's loaded code, so a
+  restart of it needs `run_id.json`'s commit moved too.
