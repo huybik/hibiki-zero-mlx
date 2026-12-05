@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
+# restart.sh asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|upstream-grpo|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090: stop the job by its PID file (its whole process group), start it again.
 # Logs: /workspace/logs/<job>.log, PID files /workspace/logs/<job>.pid. Never pkill -f: the jobs spawn
 # workers that look like vLLM processes.
 set -euo pipefail
@@ -20,10 +20,36 @@ stop $job
 # The container's CPU quota (cgroup cpu.max), not nproc (the host's cores): threads and pools follow it.
 read -r q per < /sys/fs/cgroup/cpu.max; if [[ $q == max ]]; then N=$(nproc); else N=$(( q / per )); fi
 ASR_SNAP=/workspace/.hf_home/hub/models--Qwen--Qwen3-ASR-1.7B/snapshots/7278e1e70fe206f11671096ffdd38061171dd6e5
-# The slices student's jobs (student-slices.md, slices-runs.md) share their env, their training and validation
-# caches (the tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
-if [[ $job == student-slices-* ]]; then
+# The training jobs' env: the run recovery repo, the CPU quota's threads.
+if [[ $job == student-slices-* || $job == upstream-* ]]; then
   export HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft OMP_NUM_THREADS=$N MAX_JOBS=$N TORCHINDUCTOR_COMPILE_THREADS=$N
+fi
+# The 3B from upstream on the curated data (upstream-sft.md, docs/upstream_3b_plan/02_sft_recipe.md): its start (the
+# upstream weights on the Vietnamese tokenizer swap, with the direction toggle's table), the curation, the rooms
+# (--room-share 0.5 from update 0, the bank fetched here, not inside the run), the validation caches both ways and the
+# 11 sets of the two-way runs.
+if [[ $job == upstream-* ]]; then
+  T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors D=weights/upstream_3b_vi6k_direction
+  # Built once; the box may then drop $W (upstream's own weight stays: h100.sh's preflight pins it for every run).
+  if [[ ! -f $D/config.json ]]; then
+    [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
+      --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
+      --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json --out $W
+    .venv/bin/python -m training.finetune.direction --weight $W --out-dir $D
+  fi
+  .venv/bin/python -c 'from pathlib import Path; from training.audio.augment import fetch_bank; print(fetch_bank(Path("data/rirs_noises")))'
+  up=(--config-path $D/config.json --model-weight $D/model.safetensors --curation data/curation/curation.parquet
+      --room-share 0.5
+      --val-cache-dir data/cache/en-vi-grounded-v2/validation data/cache/en-vi/en-vi-grounded-v2/validation
+      --eval-pairs $E/fleurs-vi/dev.jsonl $E/fleurs-en/dev.jsonl $E/multimed-vi/select.jsonl
+                   $E/en-vi-val/cv27.jsonl $E/en-vi-val/libriheavy.jsonl $E/en-vi-val-noisy/cv27.jsonl
+                   $E/en-vi-val-noisy/libriheavy.jsonl $E/en-vi-val-en/cv27.jsonl $E/en-vi-val-en/libriheavy.jsonl
+                   $E/en-vi-val-en-noisy/cv27.jsonl $E/en-vi-val-en-noisy/libriheavy.jsonl
+      --eval-batch-size 256 --keep-checkpoints 1)
+fi
+# The slices student's jobs (student-slices.md, slices-runs.md) share their training and validation caches (the
+# tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
+if [[ $job == student-slices-* ]]; then
   T=/workspace/tranche/repo/cache E=data/eval V=data/cache/en-vi/en-vi-grounded-v2
   data=(--cache-dir $T/pho $T/vivoice $T/giga data/cache/en_speech_sub/en-vi-grounded-v2-noisy/train
         $T/en-vi/pho $T/en-vi/vivoice $T/en-vi/giga $V/train
@@ -175,7 +201,21 @@ case $job in
             --schedule decay --warmup-fraction 0 --max-steps 8000
             --eval-batch-size 64 --keep-checkpoints 1 --seed 49 --save-every 4000 --val-every 4000
             "${pairs[@]}") ;;
-  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
+  # The stable phase: real speech in both ways, each with its repeat rows (the toggle's), bf16 AdamW at 8,192 frames
+  # (19,062 frames/s against 16,142 for fp32 AdamW at 4,608) and round 4's rate for that batch. Two epochs, ended
+  # earlier after 3 validations without a clear gain (user, 2026-12-05: "continue with second epoch, until no clear
+  # improvement on the validations"; no decay yet, more data may continue it).
+  upstream-stable)
+       cmd=(./training/h100.sh run upstream_stable
+            --cache-dir $T/giga $T/pho $T/vivoice data/cache/en-vi/en-vi-grounded-v2-noisy/train
+            --pair-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
+            --repeat-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy
+            "${up[@]}" --bf16-adamw --batch-frames 8192 --lr 3e-6 --schedule constant --warmup-fraction 0.05
+            --seed 53 --epochs 2 --patience 3) ;;
+  # Its GRPO, lined up: waits for upstream-stable to end, then starts on its best (upstream_grpo.sh).
+  upstream-grpo)
+       cmd=(bash training/tranche/box/upstream_grpo.sh) ;;
+  *) echo "usage: $0 asr|asr-ingest|voice|voice-en-speech|cache|upstream-stable|upstream-grpo|student-slices-5090|student-slices-decay-5090|student-slices-refit-5090|student-slices-pal6-5090|student-slices-wide-5090|student-slices-wide-decay-5090|student-slices-wide-warm-5090|student-slices-wide-warm-decay-5090" >&2; exit 1 ;;
 esac
 echo "$(date -u "+%F %T") restart $job" >> $L/$job.log
 setsid "${cmd[@]}" >> $L/$job.log 2>&1 < /dev/null &

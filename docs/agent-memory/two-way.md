@@ -293,3 +293,6 @@ the table did not: it puts real speech in the spoken language into the stream. T
 on the box: `data/eval/onevoice-{en,vi}/test.jsonl` and `data/eval/user/test.jsonl` (the user's
 `vi1` and `vi2` on the MacBook mic; `clean3` and `loop3`, OneVoice VI played through its speakers),
 with `user5/` holding each five times for five samples in one batch.
+
+The upstream run trains the toggle with those repeat rows (user, 2026-12-05;
+[upstream-sft](upstream-sft.md#direction)).

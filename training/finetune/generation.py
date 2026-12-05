@@ -16,10 +16,9 @@ import sphn
 import torch
 from moshi.models import LMGen, LMModel, MimiModel, loaders
 from moshi.modules.transformer import set_attention_context
-from moshi.run_inference import get_condition_tensors
-
-from training.finetune import voice_scores
+from training.finetune import direction, voice_scores
 from training.finetune.eval_rows import (
+    DIRECTION,
     EVAL_SET,
     REFERENCE,
     SOURCE,
@@ -47,23 +46,11 @@ def stack_and_pad_audio(wavs: list[torch.Tensor], max_len: int | None = None) ->
 
 
 def get_lmgen(
-    lm: LMModel,
-    checkpoint_info: loaders.CheckpointInfo,
-    batch_size: int,
-    cfg_coef: int = 1.0,
-    **sampling: float,
+    lm: LMModel, checkpoint_info: loaders.CheckpointInfo, condition_tensors: Any, **sampling: float
 ) -> LMGen:
-    """An LMGen with the checkpoint's generation config, `sampling` (temp, top_k, ...) over it."""
-    condition_tensors = get_condition_tensors(
-        checkpoint_info.model_type, lm, batch_size=batch_size, cfg_coef=cfg_coef
-    )
-    lm_gen = LMGen(
-        lm,
-        cfg_coef=cfg_coef,
-        condition_tensors=condition_tensors,
-        **{**checkpoint_info.lm_gen_config, **sampling},
-    )
-    return lm_gen
+    """An LMGen for a batch under `condition_tensors` (each row's direction, `direction.conditions`),
+    with the checkpoint's generation config, `sampling` (temp, top_k, ...) over it."""
+    return LMGen(lm, condition_tensors=condition_tensors, **{**checkpoint_info.lm_gen_config, **sampling})
 
 
 def add_input_eos(
@@ -304,10 +291,12 @@ def generate_batch(
         raise RuntimeError(f"Source audio is longer than generation duration: {max(audio_durations)}")
 
     batch_wavs = stack_and_pad_audio(input_wavs, max_len=int(gen_duration * mimi.sample_rate))
+    with torch.no_grad():
+        conditions = direction.conditions(lm, [row[DIRECTION] for row in rows])
     lm_gen = get_lmgen(
         lm,
         checkpoint_info,
-        batch_size=batch_wavs.shape[0],
+        conditions,
         temp=cfg.audio_temp,
         temp_text=cfg.text_temp,
         top_k=cfg.top_k,

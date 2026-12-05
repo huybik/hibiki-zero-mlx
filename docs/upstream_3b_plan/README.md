@@ -14,7 +14,7 @@ finish.
 |---|---|
 | [01_data_and_curation.md](01_data_and_curation.md) | Asymmetric source/target rules, synthetic-voice filtering, TTS mix, noise/level augmentation, two-tier curation for SFT and decay |
 | [02_sft_recipe.md](02_sft_recipe.md) | Clean `vi6k` init from upstream 3B, cold-start LR & quiet-clip probe, WSD stable phase, quality-annealed decay branches, checkpoint averaging |
-| [03_grpo_and_eval.md](03_grpo_and_eval.md) | Anchored GRPO on the new caches, full ship gates (quiet clips, wrong language, voice, rooms, LAAL), direction-conditioning contingency |
+| [03_grpo_and_eval.md](03_grpo_and_eval.md) | Anchored GRPO on the new caches, full ship gates (quiet clips, wrong language, voice, rooms, LAAL), the explicit direction toggle |
 | [04_phone_student.md](04_phone_student.md) | Clean phone student re-architecture (direct-cut wide slices, 4-bit QAT, vocab pruning, grouped slices) and 4-stage distillation → Core ML ANE recipe |
 | [05_3b_on_phone.md](05_3b_on_phone.md) | Running the full 28-layer 3B directly on iPhone (depformer 9-step fusion, 4-bit / mixed 3b-FFN QAT, vocab pruning, `ctx=1500`, A15 vs. A17+/A18 budgets) |
 
@@ -101,7 +101,7 @@ source hours at 4,608-frame updates, [sft-speed](../agent-memory/sft-speed.md)).
 | 0. Data & caches | Finish curation, synthetic-voice scoring, MT/TTS/cache build, expanded noisy encode | separate (data prep) | All caches verified, Tier 1 & Tier 2 `curation.parquet` built |
 | 1. Cold-start probes | 3-arm LR probe (5k–10k steps each from `upstream_vi6k`) + quiet-clip level check | ~3–5 h | Stable loss, Vietnamese pieces adapting cleanly, quiet FLEURS-vi quartile healthy |
 | 2. WSD stable SFT | 1 full pass (`--schedule constant`) on ~35–40k directional hours (extend past 1 pass if 50%→100% still climbs) | ~45–55 h | Val loss & free-running chrF climbing cleanly, voice scores holding |
-| 3. WSD decay branches | Branch A (~50% pair) and Branch B (~100% pair), ~10% decay each on Tier 2 clean subset + `average.py` | ~8–10 h | B beats A (or shows saturation); beats `twoway_final` on both directions and quiet clips |
+| 3. WSD decay branches | Branch A (~50% pair) and Branch B (~100% pair), ~10% decay each on Tier 2 clean subset + `average.py` (deferred, user 2026-12-05: the stable phase runs epochs until no clear gain and continues on new data; GRPO starts on its best: [upstream-sft](../agent-memory/upstream-sft.md#decision)) | ~8–10 h | B beats A (or shows saturation); beats `twoway_final` on both directions and quiet clips |
 | 4. Anchored GRPO | 200-step β=0 vs 0.02 probe, then ~1,400–2,000 updates from winning SFT branch | ~10–14 h | Beats `grpo1400` on 11 test sets, cuts OneVoice wrong-language & passes all gates |
 | 5. Full test & release | 11 test sets + `en-vi-val-en-noisy` + `onevoice-en` + `user5` + voice/ASR + held-out rooms + LAAL | ~1.5 h | Ship as new teacher; proceed to [Part 4](04_phone_student.md) |
 | 6. Phone deployment | **Path A (student):** direct-cut `14L + 9 × 1024 × 3` slices → distill → Core ML ([Part 4](04_phone_student.md))<br>**Path B (direct 3B):** fused 9-step dep + 4-bit / 3b-FFN QAT + vocab prune → Core ML ([Part 5](05_3b_on_phone.md)) | ~25–40 h (5090) for student; ~4–10 h for 3B QAT | Holds `< 80 ms/frame` 10 min on target iPhone, beats `student_slices_coreml6` on chrF & voice |

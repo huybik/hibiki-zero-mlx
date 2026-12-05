@@ -114,7 +114,7 @@ def main() -> None:
         acoustic_ar=args.acoustic_ar_weight,
     )
     metrics = evaluate_teacher_forced(
-        lm, dataloader, device, checkpoint_info.model_type, weights, args.max_batches
+        lm, dataloader, device, weights, args.max_batches
     )
     result = {
         "cache_dir": repo_display_path(cache_dir),

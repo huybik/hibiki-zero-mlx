@@ -35,6 +35,12 @@ delays a codebook less than the policy reads, at a text token, frames of it the 
 that token (a heads student's codebooks 3-15), so its distribution may lean towards the policy's
 own choice; grpo_profile.py bounds that.
 
+A direction-toggle model (`direction.py`) is told each stream's direction wherever it runs: its
+rollouts, π_old's pass, the update and a teacher's forward. Its rows add repeat rows
+(--repeat-cache-dir, as its SFT's: `rows.repeat_rows`), whose reference is the clip's own text, so
+the rewards keep the toggle trained; its evaluation adds the repeat sets (`eval_rows.repeat_sets`),
+which gate nothing.
+
 A --room-share of streams hold a room's noise in their source wherever nobody speaks, instead of
 digital silence (`rooms.room_codes`, from the noise bank in --bank-dir): text written there
 costs BLEU like any other extra word, so the policy learns to stay quiet in a room, as a phone's
@@ -62,7 +68,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from training.finetune import grpo_objective, grpo_rollout, rewards
+from training.finetune import direction, grpo_objective, grpo_rollout, rewards
 from training.finetune.checkpoints import (
     CheckpointWriter,
     append_log,
@@ -73,9 +79,8 @@ from training.finetune.checkpoints import (
     open_run,
     promote_best,
 )
-from training.finetune.eval_rows import selecting_sets
+from training.finetune.eval_rows import REPEAT, repeat_sets, selecting_sets
 from training.finetune.generation import GenerationConfig, load_eval_rows, validate_free_running
-from training.finetune.losses import batch_condition_tensors
 from training.finetune.metrics import score_summary
 from training.finetune.model import (
     HostOffload,
@@ -104,7 +109,7 @@ from training.paths import (
 
 # A resumed run must match these run_config.json entries.
 RESUME_KEYS = (
-    "cache_dir", "pair_cache_dir", "config_path", "model_weight", "mimi_weight", "tokenizer", "max_frames",
+    "cache_dir", "pair_cache_dir", "repeat_cache_dir", "config_path", "model_weight", "mimi_weight", "tokenizer", "max_frames",
     "stream_seconds", "frames", "tail_seconds", "streams", "group", "updates", "tau", "lr", "adam_beta1",
     "adam_beta2", "weight_decay", "grad_clip", "epsilon", "alpha", "text_weight", "temperature",
     "top_k", "eval_pairs", "eval_batch_size", "eval_every", "save_every", "keep_checkpoints",
@@ -165,6 +170,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cache-dir", type=Path, nargs="+", required=True)
     parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
     parser.add_argument("--pair-cache-dir", type=Path, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
+    parser.add_argument("--repeat-cache-dir", type=Path, nargs="+", default=[], help="A direction-toggle model's repeat rows' caches, as its SFT run's (rows.repeat_rows); only such a model takes them.")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--model-weight", type=Path, required=True, help="The SFT checkpoint.")
     parser.add_argument("--config-path", type=Path, default=DEFAULT_CONFIG_PATH)
@@ -264,9 +270,14 @@ def main() -> None:
     tokenizer = info.get_text_tokenizer()
     codebooks = int(info.lm_config["dep_q"])  # a stream's, fewer for a phone student
     teach = grpo_objective.teacher_info(args, codebooks)
+    # As in SFT (train.py): a table without repeat rows is ignored, and repeat rows without it can't be told apart.
+    toggled = direction.toggled(info.lm_config)
+    if toggled != bool(args.repeat_cache_dir):
+        raise ValueError("a direction-toggle model (direction.py) trains with --repeat-cache-dir, and only it does")
+    repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
     pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
     curation = require_file(args.curation, "curation") if args.curation is not None else None
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation)
+    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation, repeat_dirs)
     mimi = info.get_mimi(device=device)
     dataset = grpo_rollout.stream_dataset(args, info, rows, layout, codebooks, mimi)
     if len(dataset) < args.updates * args.streams:
@@ -278,6 +289,9 @@ def main() -> None:
     order = grpo_rollout.stream_order(len(dataset), args.seed)
     eval_sets, eval_rows = load_eval_rows(args.eval_pairs)
     selecting = selecting_sets(eval_sets, eval_rows)
+    if toggled:
+        repeat_names, repeats = repeat_sets(selecting, eval_rows)
+        eval_sets, eval_rows = eval_sets + repeat_names, eval_rows + repeats
     print(f"Evaluation translates {len(eval_rows)} rows of {', '.join(eval_sets)}; {', '.join(selecting)} select")
 
     run_config = {key: jsonable(value) for key, value in vars(args).items()}
@@ -332,7 +346,8 @@ def main() -> None:
             out_dir / "eval" / f"step{at:06d}", args.seed,
         )
         offload.to_device()
-        healthy = all(metrics["health_eligible"] for metrics in free_running.values())
+        healthy = all(metrics["health_eligible"] for name, metrics in free_running.items()
+                      if not name.endswith(REPEAT))
         for name, metrics in free_running.items():
             print(f"val step={at} {name} {score_summary(metrics)}")
         # A fixed limit, the same for both directions and every run: quality comes first.
@@ -364,6 +379,7 @@ def main() -> None:
         sources = torch.stack([grpo_rollout.stream_source(dataset, index, codebooks)
                                for index in stream_ids])
         sources = sources.repeat_interleave(args.group, dim=0)
+        directions = [dataset.streams[index].direction for index in stream_ids for _ in range(args.group)]
         lengths = torch.tensor(
             [grpo_rollout.rollout_frames(dataset.streams[index].frames, tail, args.frames)
              for index in stream_ids]
@@ -385,7 +401,7 @@ def main() -> None:
         offload.to_host(trainer_tensors(lm, optimizer) + teacher_params)
         moved = time.time() - moving
         batches = grpo_rollout.generation_batches(lengths, args.gen_frames, args.group)
-        rollouts = grpo_rollout.sample_window(generator, info, sources, lengths, batches,
+        rollouts = grpo_rollout.sample_window(generator, info, sources, directions, lengths, batches,
                                               silence_frame, (args.seed, step), args.temperature,
                                               args.top_k, submit)
         del generator
@@ -420,7 +436,7 @@ def main() -> None:
                 for start, end in grpo_objective.micro_batches(window, per_update, args.micro_batch):
                     frames = grpo_objective.micro_frames(spans, start, end, args.frames)
                     batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
-                    condition = batch_condition_tensors(lm, info.model_type, end - start)
+                    condition = direction.conditions(lm, directions[start:end])
                     logprobs, _ = grpo_objective.token_logprobs(lm, batch, condition, args.temperature)
                     old_logprobs[start:end, :, :frames] = logprobs.detach().cpu()
                     del logprobs
@@ -439,12 +455,12 @@ def main() -> None:
                 frames = grpo_objective.micro_frames(spans, start, end, args.frames)
                 forward_total += frames * (end - start)
                 batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
-                condition = batch_condition_tensors(lm, info.model_type, end - start)
                 teacher_output = (None if teacher is None
-                                  else grpo_objective.teacher_forward(teacher, teach, batch))
-                with autocast:
+                                  else grpo_objective.teacher_forward(teacher, batch, directions[start:end]))
+                with autocast:  # the conditions too, as π_old's pass computes them: the first ratio is then 1
                     loss, stats = grpo_objective.update_loss(
-                        lm, batch, condition, keep[start:end, :, :frames].to(device), objective,
+                        lm, batch, direction.conditions(lm, directions[start:end]),
+                        keep[start:end, :, :frames].to(device), objective,
                         None if old_logprobs is None else old_logprobs[start:end, :, :frames].to(device),
                         advantages[start:end, :frames].to(device), teacher_output)
                 teacher_output = None  # the loss's graph keeps what its backward needs

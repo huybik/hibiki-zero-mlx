@@ -12,8 +12,8 @@ from typing import Any
 
 import torch
 
-from training.finetune import streams
-from training.finetune.losses import batch_condition_tensors, token_ce, token_kl
+from training.finetune import direction, streams
+from training.finetune.losses import token_ce, token_kl
 from training.finetune.model import teacher_checkpoint_info
 
 
@@ -220,9 +220,10 @@ def teacher_info(args: argparse.Namespace, codebooks: int) -> Any | None:
     return info
 
 
-def teacher_forward(teacher: Any, info: Any, codes: torch.Tensor) -> Any:
-    """The teacher's training forward on a micro-batch's rollouts, without gradients."""
-    condition = batch_condition_tensors(teacher, info.model_type, len(codes))
+def teacher_forward(teacher: Any, codes: torch.Tensor, directions: list[str]) -> Any:
+    """The teacher's training forward on a micro-batch's rollouts, each under its stream's
+    direction, without gradients."""
+    condition = direction.conditions(teacher, directions)
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
         return teacher(codes, condition_tensors=condition)
 

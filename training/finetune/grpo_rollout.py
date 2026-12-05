@@ -18,7 +18,7 @@ import numpy as np
 import torch
 from moshi.modules.transformer import set_attention_context
 
-from training.finetune import rewards, streams
+from training.finetune import direction, rewards, streams
 from training.finetune.generation import get_lmgen
 from training.finetune.model import seed_all
 from training.finetune.packs import Layout
@@ -180,6 +180,7 @@ def sample_window(
     generator: Any,
     info: Any,
     sources: torch.Tensor,
+    directions: list[str],
     lengths: torch.Tensor,
     batches: list[torch.Tensor],
     silence_frame: torch.Tensor,
@@ -188,7 +189,8 @@ def sample_window(
     top_k: int,
     on_batch: Any,
 ) -> torch.Tensor:
-    """Rollouts [N, 1 + dep_q, T] int32 on the CPU for `sources` [N, Q, T]: row i holds
+    """Rollouts [N, 1 + dep_q, T] int32 on the CPU for `sources` [N, Q, T], row i translated in
+    `directions[i]` (its stream's): row i holds
     `lengths[i]` sampled frames and -1 after them. Each of `batches` (row indices, from
     `generation_batches`) runs to its longest row and is seeded from (`seed_key`, its index) as a
     32-bit seed (NumPy's limit); `on_batch(rows, rollouts)` follows it with its rows' indices."""
@@ -201,7 +203,8 @@ def sample_window(
         seed_all(int(np.random.SeedSequence([*seed_key, index]).generate_state(1)[0]))
         batch = sources[batch_rows, :, :batch_frames].to(silence_frame.device)
         lm_gen = get_lmgen(
-            generator, info, batch_size=len(batch), temp=temperature, temp_text=temperature,
+            generator, info, direction.conditions(generator, [directions[row] for row in batch_rows.tolist()]),
+            temp=temperature, temp_text=temperature,
             top_k=top_k, top_k_text=top_k,
         )
         set_attention_context(generator.transformer, min(steps, generator.context))

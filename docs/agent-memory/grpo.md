@@ -46,6 +46,11 @@ Its findings, for tuning:
      still pushes the next source later (median gap after a late row 4.8 s against 2.2 s, `vi-en`);
   2. CPU workers compute the rewards as each generation batch lands;
   3. the policy scores every rollout, giving π_old's logprobs.
+- **A direction-toggle model** ([upstream-sft](upstream-sft.md#direction)) is told each stream's direction in its
+  rollouts, π_old's pass, the update and the teacher's forward (`direction.conditions`, which gives a model without
+  the table what moshi gives it), takes `--repeat-cache-dir` as its SFT did (the repeat rows' reference is the
+  clip's own text, so the rewards keep the toggle trained) and is evaluated on the repeat sets too, which gate
+  nothing; a model without the table refuses repeat caches.
 - **A phone student** (`--config-path` its cut's config) gets streams cut to its codebooks, as the
   SFT trainer's are: built at the cache's 16, its rollouts heard at its own `dep_q`.
 - **Rooms** (`--room-share` 0.5, `--bank-dir`, which `grpo_launch.sh` fills): half the streams
@@ -139,6 +144,9 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
 - **Rollout alignment:** `LMGen`'s text logits against the training forward agree on argmax 100%
   at the same frame (max difference 0.20) and 55% at ±1 frame (29); 99.87% of sampled audio
   tokens sit inside the teacher-forced top 250, the rest bf16 near-ties.
+- **A direction-toggle model** on the H100 (2026-12-05, [upstream-sft](upstream-sft.md#state)): the first ratio is 1
+  only when the update builds the conditions as π_old's pass does, under autocast (outside it, 1.0009 and 0.16%
+  clipped: the table's projection ran in fp32).
 - **The loss** against its own grad-enabled old logprobs: ratio 1.000000, nothing clipped, the
   loss −Σ c·A, and a step along the gradient raised Σ c·A·logp (a no-grad old pass: ratio
   1.0012, 6 tokens clipped).
