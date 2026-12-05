@@ -331,13 +331,13 @@ def main() -> None:
         grpo.park_states(HostOffload(), optimizer)  # as a run's old-logprob pass and micro-batches find them
     for micro in args.micro_batch:
         batch = codes[:micro].to(device=device, dtype=torch.long)
-        condition = direction.conditions(lm, directions[:micro])
         gc.collect()
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
 
         def score():
             with autocast:  # the update's forward, gradients enabled, as grpo.py scores π_old
+                condition = direction.conditions(lm, directions[:micro])  # in each forward's own graph
                 logprobs, mask = grpo_objective.token_logprobs(lm, batch, condition, grpo.TEMPERATURE)
             return logprobs.detach(), mask
 
@@ -345,6 +345,7 @@ def main() -> None:
             teacher_output = (None if teacher is None
                               else grpo_objective.teacher_forward(teacher, batch, directions[:micro]))
             with autocast:
+                condition = direction.conditions(lm, directions[:micro])
                 return grpo_objective.update_loss(lm, batch, condition, keep[:micro].to(device),
                                                   objective, old, advantages[:micro].to(device),
                                                   teacher_output)

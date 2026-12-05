@@ -455,12 +455,12 @@ def main() -> None:
                 frames = grpo_objective.micro_frames(spans, start, end, args.frames)
                 forward_total += frames * (end - start)
                 batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
-                condition = direction.conditions(lm, directions[start:end])
                 teacher_output = (None if teacher is None
                                   else grpo_objective.teacher_forward(teacher, batch, directions[start:end]))
-                with autocast:
+                with autocast:  # the conditions too, as π_old's pass computes them: the first ratio is then 1
                     loss, stats = grpo_objective.update_loss(
-                        lm, batch, condition, keep[start:end, :, :frames].to(device), objective,
+                        lm, batch, direction.conditions(lm, directions[start:end]),
+                        keep[start:end, :, :frames].to(device), objective,
                         None if old_logprobs is None else old_logprobs[start:end, :, :frames].to(device),
                         advantages[start:end, :frames].to(device), teacher_output)
                 teacher_output = None  # the loss's graph keeps what its backward needs
