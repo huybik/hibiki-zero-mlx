@@ -194,6 +194,7 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   | 63,000 | 36.39 | 38.59 | 34.51 | 48.45 | 66.86 | 3.411 / 2.341 | 7.1 / 2.9 s |
   | 72,000 | 36.67 | 38.65 | 36.27 | 47.17 | 68.27 | 3.388 / 2.314 | 5.8 / 2.3 s |
   | 81,000 | 37.19 | 38.68 | 36.12 | 46.40 | 68.37 | 3.442 / 2.290 | 6.8 / 2.8 s |
+  | 90,000 | 37.75 | 39.44 | 36.13 | 42.34 | 68.43 | 3.398 / 2.269 | 7.2 / 2.8 s |
 
   The Vietnamese repeat set, at 9.1 in the test from upstream, climbs: the toggle is learned. The end offsets sit
   past GRPO's 3 s promotion limit (3B starts were 2.7–4.1 s), so GRPO promotes nothing until it pulls them under.
@@ -211,8 +212,9 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   for it; GRPO's 2,000 updates then take ~13 h with evaluations, to ~03:30 UTC+7 2026-12-07 at the latest.
 - Every set healthy at every validation. 27,000's end offsets rose (7.0 / 6.3 s) and came back at 36,000. 54,000
   gained nothing (35.00 against 35.03); 63,000 gained 1.36, so the run went on. 72,000 is the best (FLEURS mean
-  37.46) but gained 0.28 on the 11 sets' mean; 81,000 gained 0.80 over 63,000's (37.19), so the run goes on, the
-  next validation needing 37.49.
+  37.46) but gained 0.28 on the 11 sets' mean; 81,000 gained 0.80 over 63,000's (37.19) and 90,000 0.56 more
+  (37.75, the best: FLEURS mean 37.78), so the next validation needs 38.05. The Vietnamese repeat set fell at 90,000
+  (46.40 → 42.34) and VI→EN's end offset stays near 7 s.
 - 20:24 UTC+7: stopped after the step-54,000 pair and resumed on 715a55e5 with `--patience 2 --min-gain 0.3` (user:
   "change early stop to less than 0.3 for two consecutive vals"): `run_config.json` `patience` 2, `min_gain` 0.3,
   `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
