@@ -392,8 +392,8 @@ def engine(
     from vllm import LLM
     from vllm.platforms import current_platform
 
-    repo, revision = MODEL
     if model is None:
+        repo, revision = MODEL
         model_path = snapshot_download(repo, revision=revision)
     else:
         model_path = model if Path(model).exists() else snapshot_download(model)
@@ -406,7 +406,7 @@ def engine(
         kwargs: dict[str, object] = {
             "model": model_path,
             "trust_remote_code": True,  # Qwen4's own tokenizer and chat encoder
-            "quantization": quantization,  # None: the checkpoint's (ModelOpt mixed NVFP4/FP8, or block FP8)
+            "quantization": quantization,  # None: the checkpoint's own (ModelOpt mixed NVFP4 and FP8)
             "dtype": "bfloat16",
             "gpu_memory_utilization": share,
             "max_model_len": max_model_len,
