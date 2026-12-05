@@ -29,6 +29,9 @@ en-vi` uses the spoken-Vietnamese TTS prompt with the quality gate flipped and w
   attention, GDN, shared experts and hyper-connections 3.4, embeddings and `lm_head` 1.9; MTP's 1.6 and vision's
   0.8 not loaded: `language_model_only`, no speculative decoding) and host RAM 19.1 GiB. vLLM reads its
   `modelopt_mixed` quantization from `config.json`. An open vLLM recipe PR (vllm#71847) served it on one 5090.
+  The code `trust_remote_code` runs from it is Qwen's (diffed 2026-12-05: `processing_qwen4.py` the same; the
+  tokenizer Qwen's of 12-03, before a logging and training-label change, the same ids for our prompts).
+  Pin a new revision only after diffing its `*.py` against Qwen's.
 - 5090 (`fp4`, <64 GiB via NVML) defaults, set 2026-12-05 without a card, unmeasured on Qwen4: from the 35B-A3B
   that ran there (Index-Translate, 20.9 GiB, 512 seqs at 0.95, [below](#prior-index-translate-35b-a3b-baselines-before-2026-11-28))
   and the 27B's sweep. `gpu_memory_utilization=0.97`, `max_num_seqs=512` (stepping down 384, 320, 256, 192 while
