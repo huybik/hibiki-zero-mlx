@@ -217,19 +217,22 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 
 `voice.py` runs the `Voicer` of `vieneu/engine.py`, streamed:
 
-- The loader's processes trim, cut and resample each shard's references and phonemize its lines a shard ahead:
-  217 rows/s with 4 processes. A shard's references are ~17 GB (8 s at 44.1 kHz in float32 a row), so the next
-  shard starts loading only once the voicer starts on the one before: two at most (holding three filled the
-  box's 127 GB and the run was killed).
-  - So voicing needs ~100 GiB of RAM. yodas 0023's 19,294 references grew the voicer's process to 30.5 GiB, and
-    its run was killed out of memory three times on box 64380350's 58 GiB (the ASR server 9-10 GiB beside it),
-    also with the next shard's load held back until 12k rows were left. Shards of up to ~13k references
-    (yodas_more, yodas2) fit: 50 GiB at most (2026-12-06).
-- Enrolment is streamed: the voicer takes a shard's rows 256 at a time (`ENROL_PIECE`), shortest references
-  first, enrolling each piece as it takes it and dropping its references, so the frames and the checks keep
-  running between pieces. Enrolling a whole shard at once held the frames for 128–156 s a shard (~30% of its
-  time), with the ASR idle. A reference under one 0.25 s bucket is padded with silence to one, so the 32 compiled
-  lengths cover them all.
+- The loader's processes phonemize a shard's lines as it loads, and trim, cut and resample its references a
+  window at a time (`References`, `REF_WINDOW` 2,048 rows, ~2.3–2.9 GB at 8 s at 44.1 kHz in float32 a row): the
+  first window as the shard loads, each next one as the voicer takes the one before. The next shard loads once the
+  voicer opens the one before, so three windows are held at most, whatever a shard's size. Whole shards' references
+  (~17 GB a 13k-row shard) needed ~100 GiB of RAM: yodas 0023's 19,294 grew the voicer's process to 30.5 GiB and
+  the run was killed out of memory on box 64380350's 58 GiB. Windowed, yodas 0023–0025 (19–23k references a
+  shard) voiced with the box's anonymous memory at 42.7 GiB at most (2026-12-06).
+- A shard's rows are voiced in the order of their clips' lengths (`prepare`), so a window's references share few
+  lengths and fill the denoiser's batches.
+- Enrolment is streamed: the voicer takes a window's rows 1,024 at a time (`ENROL_PIECE`), shortest references
+  first, enrolling each piece as it takes it, so the frames and the checks keep running between pieces. In a
+  piece, each length's references go through the denoiser and the speaker encoder together, each resampled on
+  the CPU's threads as soon as it is clean while the GPU denoises the next batch, then the codec encodes 64 of
+  any length at a time ([vieneu-speed](vieneu-speed.md#enrolment-in-production)). Enrolling a whole shard at
+  once held the frames for 128–156 s a shard (~30% of its time), with the ASR idle. A reference under one 0.25 s
+  bucket is padded with silence to one, so the 32 compiled lengths cover them all.
 - The SDK's own onnxruntime denoiser and speaker encoder, built by its constructor, are dropped (each holds a
   thread per core); PyTorch runs with expandable segments, as the bench did.
 - Rows enter as slots free (`SLOTS` 512), from a queue of 512 chunks whose prompt embeddings a thread builds

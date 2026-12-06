@@ -169,14 +169,14 @@ What each stage changed for the plan (its section in brackets):
   - A row whose translation failed every try (lists of names said the same in both languages: in 184 of yodas_en's
     first 265 shards and 13 of the Vietnamese sources') is left unvoiced; voice held such a shard back until
     2026-12-02, which would have left most of yodas_en unvoiced.
-  - **On box 64380350 from 2026-12-06 17:56 UTC+7** ([tranche-box](tranche-box.md#state)): yodas_more and yodas2
-    (1,517 shards; started by hand from `/workspace/hibiki-zero` on main, as `restart.sh voice`'s loop with only
-    these two, since its list starts with yodas; log `/workspace/logs/voice.log`, PID file `voice.pid`), the
-    sources whose shards fit its 58 GiB ([tranche-tts](tranche-tts.md#in-production)). ~55 attempts/s, 518× real
-    time at the host's 431 W cap, the GPU 90% busy. Still broken 20-22% on yodas_more's first shards, ~93% of them
-    on WER (median 0.30): conversational lines full of Vietnamese names, which the ASR spells otherwise
-    ("Hong Yen Thuy" heard "Hongyintui"), the case the plan's CER fallback is for. yodas, vietspeech and
-    yodas_en (17-30k references a shard) wait for the user's choice of a box or a bounded loader.
+  - **On box 64380350 from 2026-12-06 17:56 UTC+7** ([tranche-box](tranche-box.md#state)): `restart.sh voice`
+    from `/workspace/hibiki-zero` on main (all five sources; log `/workspace/logs/voice.log`) since 2026-12-07
+    ~00:30 UTC+7, once references were made a window at a time ([tranche-tts](tranche-tts.md#in-production)).
+    yodas_more's 76 shards were voiced before, with part of yodas2, and yodas 0023–0025 in the windowed loader's
+    check. ~55 attempts/s, ~520× real time at the host's 431 W cap, the GPU ~90% busy. Still broken 20-22% on
+    yodas_more's first shards and 17-20% on yodas 0023–0025, ~93% of them on WER (median 0.30): conversational
+    lines full of Vietnamese names, which the ASR spells otherwise ("Hong Yen Thuy" heard "Hongyintui"), the case
+    the plan's CER fallback is for.
 - The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
 ## Synthetic voices

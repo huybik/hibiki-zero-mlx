@@ -6,11 +6,12 @@
 - Vietnamese for the EN-VI dataset (`run en_speech`): each en_speech train row's text_vi from its English clip, where
   the Vietnamese the dataset holds (the Mac's MLX voicing, training/en_vi_dataset/tts.py) is broken.
 
-Per row, the loader's processes prepare its reference and its line a shard ahead, the engine voices it at 48 kHz,
-and the try is heard by the ASR server (Qwen3-ASR, its language forced; asr.py) and broken when its error is over
-BROKEN (the English's WER under Whisper's normalizer, the Vietnamese's CER over `filters.spoken`, as ingest scores
-its ASR: `asr.cer`) or its pace is off PACE by 2x. A row is voiced once: a second try costs more TTS time than its
-rows give back ([tranche-tts](../../docs/agent-memory/tranche-tts.md#the-check)).
+Per row, the loader's processes phonemize its line a shard ahead and make its reference a window ahead
+(`References`), the engine voices it at 48 kHz, and the try is heard by the ASR server (Qwen3-ASR, its language
+forced; asr.py) and broken when its error is over BROKEN (the English's WER under Whisper's normalizer, the
+Vietnamese's CER over `filters.spoken`, as ingest scores its ASR: `asr.cer`) or its pace is off PACE by 2x. A row is
+voiced once: a second try costs more TTS time than its rows give back
+([tranche-tts](../../docs/agent-memory/tranche-tts.md#the-check)).
 
 Env /workspace/envs/vieneu (box/envs.sh). From the repo root, with HF_TOKEN_AN (pushes) in the environment and the
 ASR server up (`restart.sh asr`):
@@ -72,10 +73,15 @@ CHECKERS = 32  # checking processes
 # The server's time is its decode steps, mostly a read of its weights: one request a process (~30 in flight) held
 # the whole run to ~28 rows/s beside the voicer (2026-11-28).
 CHECK_ROWS = 8
-LOADER_SHARE = 4  # processes preparing the next shard's references and lines: a quarter of the CPU quota
+LOADER_SHARE = 4  # processes phonemizing the next shard's lines and making references: a quarter of the CPU quota
 OPUS_AT_ONCE = 4
 PUSH_S = 1800
 MAX_OPEN = 3  # shards in the voicer at once: those finishing their slowest rows, and the next
+# References made at once ahead of the voicer, ~2.3-2.9 GB (1.1-1.4 MB a row: 8 s at most at 44.1 kHz in float32): a
+# shard's whole set made a shard ahead grew the process to 30.5 GiB on yodas 0023's 19,294 rows, and with the next
+# shard's beside it the run was killed out of memory on a 58 GiB box (2026-12-06).
+REF_WINDOW = 2048
+REF_TASK = 32  # rows a loader task takes
 
 
 # --- run ---------------------------------------------------------------------------------------
@@ -89,8 +95,9 @@ class Shard:
     dst: Path  # <root>/<source>/<lang>_audio/<name>, or <root>/en_speech/vi_check/<name>
     ids: list[str]
     texts: list[str]  # each row's line, in `lang`
-    clips: list[np.ndarray] | None  # the voiced rows' references (`reference`), until enrolled
-    lines: list[tuple[list[str], list]]  # the voiced rows' chunks and pauses (`phonemize`)
+    voiced: list[str]  # the ids of the rows voiced, in the order of their references and lines (`prepare`)
+    refs: References  # their references, made a window at a time
+    lines: list[tuple[list[str], list]]  # their chunks and pauses (`phonemize`)
     # id -> the kept try: {"err", "broken", "asr", "audio", "duration", "tries"}; an en_speech row's Vietnamese
     # as the dataset holds it is try 0, its "audio" None
     results: dict
@@ -183,17 +190,48 @@ def _hear_held(rows: list[tuple[str, bytes]]) -> list[dict]:
     return list(_hearing.map(hear, rows))
 
 
-def prepare(key: str, pool, rows: list[tuple[str, bytes, str]]) -> tuple[list, list, set[str]]:
-    """The references and lines of rows to voice (id, their clip, their line), in the loader's processes; those
-    whose line has nothing speakable (the SDK would say nothing) come back apart, as ids."""
-    clips = pool.map(reference, [c for _, c, _ in rows], chunksize=32)  # both maps run at once
-    lines = pool.map(phonemize, [t for _, _, t in rows], chunksize=32)
-    clips, lines = list(clips), list(lines)
+def references(clips: list[bytes]) -> list[np.ndarray]:
+    """In a loader process: clips (Ogg Opus) -> their references (`reference`)."""
+    return [reference(c) for c in clips]
+
+
+class References:
+    """A shard's references, made in the loader's processes REF_WINDOW rows at a time: the first window as the shard
+    loads, each next one as the voicer takes the one before, so a shard holds two at most whatever its size. A
+    window's clips are let go once it starts."""
+
+    def __init__(self, pool, clips: list[bytes]):
+        self.pool, self.clips, self.n = pool, clips, len(clips)
+        self.making = self._start()
+
+    def __len__(self) -> int:
+        return self.n
+
+    def _start(self) -> list:
+        window, self.clips = self.clips[:REF_WINDOW], self.clips[REF_WINDOW:]
+        return [self.pool.submit(references, window[p: p + REF_TASK]) for p in range(0, len(window), REF_TASK)]
+
+    def take(self) -> list[np.ndarray] | None:
+        """The window being made once it is (the next one starts then), None until then."""
+        if not all(f.done() for f in self.making):
+            return None
+        window = [r for f in self.making for r in f.result()]
+        self.making = self._start()
+        return window
+
+
+def prepare(key: str, pool, rows: list[tuple[str, bytes, str, float]]) -> tuple[list[str], References, list, set[str]]:
+    """Rows to voice (id, their clip, their line, its seconds) in the order of their clips' lengths, so a window's
+    references share few lengths (the denoiser's batches pad each length's to DENOISE_BATCH): their ids, their
+    references (`References`) and their lines, phonemized in the loader's processes (1.3 ms a line against a
+    reference's 14 ms). Those whose line has nothing speakable (the SDK would say nothing) come back apart."""
+    rows = sorted(rows, key=lambda r: r[3])
+    lines = list(pool.map(phonemize, [r[2] for r in rows], chunksize=REF_TASK))
     keep = [k for k, (chunks, _) in enumerate(lines) if chunks]
     mute = {rows[k][0] for k in set(range(len(rows))) - set(keep)}
     if mute:
         log(f"{key}: {len(mute)} rows whose line has nothing speakable, e.g. {min(mute)}")
-    return [clips[k] for k in keep], [lines[k] for k in keep], mute
+    return [rows[k][0] for k in keep], References(pool, [rows[k][1] for k in keep]), [lines[k] for k in keep], mute
 
 
 def voiced_lang(source: str) -> str:
@@ -231,7 +269,7 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     src, lang = SOURCES[source], voiced_lang(source)
     heard, text_col = f"asr_{src.lang}", f"text_{lang}"
     get = lambda part: pq.read_table(part_file(root, source, part, name))  # noqa: E731
-    own, columns = root / source / "segments" / name, ["id", "text", "audio"]
+    own, columns = root / source / "segments" / name, ["id", "text", "audio", "duration_s"]
     seg = (pq.read_table(own, columns=columns) if own.exists()
            else read_once(root, f"{source}/segments/{name}", columns))
     line = dict(zip(*get(text_col).select(["id", text_col]).to_pydict().values()))
@@ -247,10 +285,11 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     # The cache build rejects the gated rows as "not voiced" and the untranslated rows gracefully.
     gate = GATES[src.lang]
     skipped = untranslated | drop.keys() | {i for i, text, r in zip(ids, texts, asr) if gate(r | {"text": text}, src.max_cer)}
-    voiced = [(i, a["bytes"], line[i]) for i, a in zip(ids, seg.column("audio").to_pylist()) if i not in skipped]
-    clips, lines, mute = prepare(f"{source}/{name}", pool, voiced)
+    voiced = [(i, a["bytes"], line[i], d) for i, a, d in zip(ids, seg.column("audio").to_pylist(),
+                                                             seg.column("duration_s").to_pylist()) if i not in skipped]
+    order, refs, lines, mute = prepare(f"{source}/{name}", pool, voiced)
     return Shard(source, name, lang, root / source / f"{lang}_audio" / name, ids, [line.get(i, "") for i in ids],
-                 clips, lines, {}, skipped | mute)
+                 order, refs, lines, {}, skipped | mute)
 
 
 def load_en_speech(name: str, root: Path, pool, checks) -> Shard:
@@ -258,7 +297,7 @@ def load_en_speech(name: str, root: Path, pool, checks) -> Shard:
     the checking processes), then the rows it is broken on, or missing for, voiced again (`read_once`)."""
     import pyarrow as pa
 
-    t = read_once(root, f"{EN_SPEECH}/train/{name}", ["id", "text_vi", "vi_audio", "en_audio"])
+    t = read_once(root, f"{EN_SPEECH}/train/{name}", ["id", "text_vi", "vi_audio", "en_audio", "en_duration_s"])
     ids, texts = t.column("id").to_pylist(), [s or "" for s in t.column("text_vi").to_pylist()]
     held = [a and a["bytes"] for a in t.column("vi_audio").to_pylist()]
     heard = [k for k in range(len(ids)) if texts[k] and held[k]]
@@ -270,12 +309,13 @@ def load_en_speech(name: str, root: Path, pool, checks) -> Shard:
         for k, r in zip(part, future.result()):
             results[ids[k]] = r | {"tries": 0}
     voice = [k for k in range(len(ids)) if texts[k] and (ids[k] not in results or results[ids[k]]["broken"])]
-    english = t.column("en_audio").take(pa.array(voice, pa.int64())).to_pylist()  # typed: an empty list too
-    clips, lines, mute = prepare(f"{EN_SPEECH}/{name}", pool,
-                                 [(ids[k], a["bytes"], texts[k]) for k, a in zip(voice, english)])
+    take = pa.array(voice, pa.int64())  # typed: an empty list too
+    english, seconds = (t.column(c).take(take).to_pylist() for c in ("en_audio", "en_duration_s"))
+    order, refs, lines, mute = prepare(f"{EN_SPEECH}/{name}", pool, [(ids[k], a["bytes"], texts[k], d)
+                                                                     for k, a, d in zip(voice, english, seconds)])
     log(f"{EN_SPEECH}/{name}: {len(heard)} of {len(ids)} rows heard, {len(voice)} to voice "
         f"({sum(r['broken'] for r in results.values())} broken, {sum(map(bool, texts)) - len(heard)} without audio)")
-    return Shard(EN_SPEECH, name, "vi", root / EN_SPEECH / "vi_check" / name, ids, texts, clips, lines, results,
+    return Shard(EN_SPEECH, name, "vi", root / EN_SPEECH / "vi_check" / name, ids, texts, order, refs, lines, results,
                  (set(ids) - {ids[k] for k in voice}) | mute)
 
 
@@ -391,8 +431,8 @@ def run(args: argparse.Namespace) -> None:
     # en_speech's loading hears its rows through these too, a shard ahead of the voicer.
     checks = ProcessPoolExecutor(CHECKERS, mp_context=spawn, initializer=_start_checker,
                                  initargs=(args.asr, spawn.BoundedSemaphore(OPUS_AT_ONCE)))
-    # A shard's references are ~17 GB (8 s at 44.1 kHz in float32 a row), freed as they enrol: the next shard loads
-    # once the one before it starts enrolling, so at most two are held. Its ~80 s load hides behind a shard's voicing.
+    # The next shard loads (its lines and its first window of references) once the voicer opens the one before it, so
+    # three windows of references are held at most; its load hides behind a shard's voicing.
     loaded: queue.Queue = queue.Queue()
     ahead = threading.Semaphore(1)
 
@@ -403,7 +443,7 @@ def run(args: argparse.Namespace) -> None:
                 began_load = time.monotonic()
                 shard = (load_en_speech(name, args.root, pool, checks) if source == EN_SPEECH
                          else load_segments(source, name, args.root, pool))
-                log(f"{source}/{name}: loaded {len(shard.clips)} references and lines in "
+                log(f"{source}/{name}: loaded {len(shard.voiced)} rows to voice in "
                     f"{time.monotonic() - began_load:.0f} s")
                 loaded.put(shard)
         except BaseException as exc:  # raised again in the main thread
@@ -414,7 +454,8 @@ def run(args: argparse.Namespace) -> None:
     voicer = Voicer()
     checking: dict = {}  # future -> its part's requests
     inflight = set()
-    fresh: Iterator[Request] = iter(())
+    fresh: Iterator[Request | None] = iter(())
+    end = object()  # `fresh` exhausted
     shards: dict[str, Shard] = {}  # by source/name, until written
     owner: dict[str, Shard] = {}  # row id -> its shard
     remaining: dict[str, int] = {}  # shard -> rows without a checked try
@@ -427,24 +468,31 @@ def run(args: argparse.Namespace) -> None:
         pushed[source] = time.monotonic()
         pushes[source].push(source)
 
-    def requests(key: str, shard: Shard, rows: list) -> Iterator[Request]:
-        """The shard's rows, enrolled ENROL_PIECE at a time as the voicer takes them, shortest references first (a
-        piece's references share few lengths): the frames and the ASR keep running between pieces."""
-        if len(rows) != len(shard.clips) or len(rows) != len(shard.lines):
-            raise SystemExit(f"{key}: {len(rows)} rows to voice, {len(shard.clips)} references, {len(shard.lines)} lines")
-        order = sorted(range(len(rows)), key=lambda k: len(shard.clips[k]))
-        spent = 0.0
-        for p in range(0, len(order), ENROL_PIECE):
-            piece = order[p: p + ENROL_PIECE]
-            began_enrol = time.monotonic()
-            refs = voicer.enrol([shard.clips[k] for k in piece])
-            spent += time.monotonic() - began_enrol
-            for k in piece:
-                shard.clips[k] = None
-            for k, (spk, codes) in zip(piece, refs):
-                (i, line), (chunks, gaps) = rows[k], shard.lines[k]
-                yield Request(i, line, chunks, gaps, spk, codes)
-        log(f"{key}: enrolled {len(rows)} references in {spent:.0f} s")
+    def requests(key: str, shard: Shard, rows: list) -> Iterator[Request | None]:
+        """The shard's rows, a window of references at a time (`References`), each enrolled ENROL_PIECE at a time
+        as the voicer takes them, a window's shortest references first (a piece's references share few lengths): the
+        frames and the ASR keep running between pieces. None while the next window is still being made."""
+        if len(rows) != len(shard.refs) or len(rows) != len(shard.lines):
+            raise SystemExit(f"{key}: {len(rows)} rows to voice, {len(shard.refs)} references, {len(shard.lines)} lines")
+        spent, waited, start = 0.0, 0.0, 0
+        while start < len(rows):
+            began_wait = time.monotonic()
+            while (clips := shard.refs.take()) is None:
+                yield None
+            waited += time.monotonic() - began_wait
+            order = sorted(range(len(clips)), key=lambda k: len(clips[k]))
+            for p in range(0, len(order), ENROL_PIECE):
+                piece = order[p: p + ENROL_PIECE]
+                began_enrol = time.monotonic()
+                refs = voicer.enrol([clips[k] for k in piece])
+                spent += time.monotonic() - began_enrol
+                for k in piece:
+                    clips[k] = None
+                for k, (spk, codes) in zip(piece, refs):
+                    (i, line), (chunks, gaps) = rows[start + k], shard.lines[start + k]
+                    yield Request(i, line, chunks, gaps, spk, codes)
+            start += len(clips)
+        log(f"{key}: enrolled {len(rows)} references in {spent:.0f} s, after {waited:.0f} s waiting for them")
 
     def next_shard() -> bool:
         """Opens the next loaded shard; waits for one only while the voicer is idle (en_speech's loads hear a whole
@@ -461,7 +509,8 @@ def run(args: argparse.Namespace) -> None:
             return False
         ahead.release()  # the next shard loads while this one's references enrol, piece by piece
         key = f"{shard.source}/{shard.name}"
-        rows = [(i, line) for i, line in zip(shard.ids, shard.texts) if i not in shard.skipped]
+        text = dict(zip(shard.ids, shard.texts))
+        rows = [(i, text[i]) for i in shard.voiced]
         shards[key], remaining[key] = shard, len(rows)
         for i, _ in rows:
             owner[i] = shard
@@ -506,8 +555,10 @@ def run(args: argparse.Namespace) -> None:
     try:
         while True:
             while voicer.room:
-                req = next(fresh, None)
+                req = next(fresh, end)
                 if req is None:
+                    break  # the open shard's next references are still being made
+                if req is end:
                     if loading_done or len(shards) >= MAX_OPEN or not next_shard():
                         break  # a few shards open: those finishing and the next
                     continue

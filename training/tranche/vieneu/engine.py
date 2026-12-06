@@ -3,9 +3,10 @@
 3.7.1's `generate_batch` after `_enroll_reference(denoise=True, use_ref_codes=True)`:
 - the reference: the row's clip trimmed of silence at 30 dB, its clearest 8 s (where the SDK takes the first), cut
   to whole quarter seconds so the clips batch at 32 lengths, at 44.1 kHz (`reference`, in voice.py's loader
-  processes, a shard ahead); on the GPU, ENROL_PIECE rows at a time as the voicer takes them, shortest first: the
-  resemble-enhance denoiser (onnx_graph.py, fp16, compiled per length; clean references skip it), the speaker
-  encoder (onnx_graph.py) on a Kaldi fbank of the clean clip at 16 kHz, and MOSS's codes of it at 48 kHz (fp16);
+  processes, a window ahead); on the GPU, ENROL_PIECE rows at a time as the voicer takes them, a window's shortest
+  first: the resemble-enhance denoiser (onnx_graph.py, fp16, compiled per length; clean references skip it), the
+  speaker encoder (onnx_graph.py) on a Kaldi fbank of the clean clip at 16 kHz, and MOSS's codes of it at 48 kHz
+  (fp16);
 - the line in chunks of at most 256 characters, phonemized (`phonemize`, in the loader's processes);
 - each chunk generated in one of SLOTS continuous-batching slots (frame.py) and made again while shorter
   than the SDK's minimum (twice at most, the longest kept); decoded by MOSS in fp16, in batches of chunks of
@@ -43,10 +44,11 @@ CLEAN_SPREAD_DB = 40.0
 # cold, and this module's first run on the box missed the bench's cache.
 DENOISE_MODE = "default"
 ENROL_BATCH = 64  # references per speaker-encoder and codec batch
-# Rows enrolled at once, as the voicer takes them (a multiple of both batches): their denoised, 16 kHz and 48 kHz
-# copies (~3.4 MB a row) live for a piece. A whole shard at once peaked at ~59 GB, which glibc then kept in the
-# process, and paused the frames and the ASR for 131-156 s.
-ENROL_PIECE = 256
+# Rows enrolled at once, as the voicer takes them (a multiple of both batches): their 16 kHz and 48 kHz copies
+# (~2 MB a row) live for a piece. A whole shard at once peaked at ~59 GB, which glibc then kept in the process, and
+# paused the frames and the ASR for 131-156 s; pieces of 256 left 14% of the denoiser's batches padding, each
+# piece's last of each length.
+ENROL_PIECE = 1024
 CHUNK_CHARS = 256  # the SDK's chunk length
 SAMPLING = dict(temperature=0.8, top_k=25, top_p=0.95, repetition_penalty=1.2)  # generate_batch's defaults
 # A chunk's frame cap: max_expected_frames of its phonemes up to MAX_NEW_FRAMES (the bench's; the SDK's default is
@@ -212,7 +214,7 @@ class Voicer:
                                      V3TurboBatchEngine.FUSED_MAX_FRAMES, repetition_window=DEFAULT_REP_WINDOW,
                                      **SAMPLING)
         self.ahead = ThreadPoolExecutor(1)  # prompt embeddings, built while the frames run
-        self.threads = ThreadPoolExecutor(max(1, int(cpu_budget() // 4)))  # soxr
+        self.threads = ThreadPoolExecutor(max(1, int(cpu_budget() * 3 // 4)))  # soxr
         self.active: dict[str, Request] = {}  # by key, until its audio is returned
         self.queue: deque[Chunk] = deque()  # chunks waiting for a slot; retries first
         self.slots: dict[int, Chunk] = {}
@@ -258,47 +260,58 @@ class Voicer:
             return list((out[:n, : x.shape[1]] * scale[:n]).float().cpu().numpy())
 
     def enrol(self, clips: list[np.ndarray]) -> list[tuple[np.ndarray, np.ndarray]]:
-        """44.1 kHz references (`reference`) -> each one's (speaker embedding, reference codes [T, n_vq]), ENROL_PIECE
-        rows at a time, those clean enough (`level_spread`) not denoised; each reference is dropped from `clips` once
-        through the denoiser."""
+        """44.1 kHz references (`reference`) -> each one's (speaker embedding, reference codes [T, n_vq]): each
+        length's references through the denoiser (those not clean enough, `level_spread`) and the speaker encoder
+        together, each one resampled on the CPU's threads as soon as it is clean, while the GPU denoises the next
+        batch; then the codec's encode, ENROL_BATCH references of any length at a time (padded to REF_S). Each
+        reference is dropped from `clips` once its length is through the denoiser."""
         import soxr
         import torch
 
         from training.audio import kaldi
 
+        def resample(c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            return (soxr.resample(c, DENOISE_RATE, SPEAKER_RATE).astype(np.float32),
+                    soxr.resample(c, DENOISE_RATE, OUT_RATE).astype(np.float32))
+
         groups: dict[int, list[int]] = {}
         for i, c in enumerate(clips):
             groups.setdefault(len(c), []).append(i)
-        out: list = [None] * len(clips)
+        speakers, wavs = {}, {}  # by index: the speaker embedding, the 48 kHz reference
         for members in groups.values():
-            for p in range(0, len(members), ENROL_PIECE):
-                piece = members[p: p + ENROL_PIECE]
-                with torch.no_grad():
-                    spread = level_spread(torch.from_numpy(np.stack([clips[i] for i in piece])).cuda()).tolist()
-                noisy = [i for i, db in zip(piece, spread) if db < CLEAN_SPREAD_DB]
-                clean = {i: clips[i] for i in piece}
-                for k in range(0, len(noisy), DENOISE_BATCH):
-                    part = noisy[k: k + DENOISE_BATCH]
-                    clean.update(zip(part, self.denoise([clips[i] for i in part])))
-                for i in piece:
-                    clips[i] = None
-                ins = list(self.threads.map(lambda c: (soxr.resample(c, DENOISE_RATE, SPEAKER_RATE).astype(np.float32),
-                                                       soxr.resample(c, DENOISE_RATE, OUT_RATE).astype(np.float32)),
-                                            [clean[i] for i in piece]))
-                del clean
-                with torch.no_grad():
-                    for k in range(0, len(piece), ENROL_BATCH):
-                        part = range(k, min(k + ENROL_BATCH, len(piece)))
-                        w16 = torch.from_numpy(np.stack([ins[j][0] for j in part])).cuda()
-                        # the SDK's extract_speaker_fbank (kaldi-native-fbank), batched: embeddings at cosine 0.999999
-                        emb = self.speaker(kaldi.fbank(w16, SPEAKER_RATE, "povey"))[0].float().cpu().numpy()
-                        wav = torch.zeros(ENROL_BATCH, 2, self.encode_len, device="cuda")
-                        for b, j in enumerate(part):
-                            wav[b, :, : len(ins[j][1])] = torch.from_numpy(ins[j][1]).cuda()
-                        codes = self.encode(wav).permute(1, 2, 0).cpu().numpy()  # [B, T, n_vq]
-                        for b, j in enumerate(part):  # batch_encode's lengths: whole frames of the clip
-                            n = len(ins[j][1]) // self.codec.downsample_rate
-                            out[piece[j]] = (emb[b].copy(), np.ascontiguousarray(codes[b, :n]))
+            with torch.no_grad():
+                spread = [db for k in range(0, len(members), ENROL_BATCH) for db in level_spread(
+                    torch.from_numpy(np.stack([clips[i] for i in members[k: k + ENROL_BATCH]])).cuda()).tolist()]
+            noisy = [i for i, db in zip(members, spread) if db < CLEAN_SPREAD_DB]
+            resampled = {i: self.threads.submit(resample, clips[i]) for i in set(members) - set(noisy)}
+            for k in range(0, len(noisy), DENOISE_BATCH):
+                part = noisy[k: k + DENOISE_BATCH]
+                for i, c in zip(part, self.denoise([clips[i] for i in part])):
+                    resampled[i] = self.threads.submit(resample, c)
+            for i in members:
+                clips[i] = None
+            with torch.no_grad():
+                for k in range(0, len(members), ENROL_BATCH):
+                    part = members[k: k + ENROL_BATCH]
+                    ins = [resampled.pop(i).result() for i in part]
+                    w16 = torch.from_numpy(np.stack([x[0] for x in ins])).cuda()
+                    # the SDK's extract_speaker_fbank (kaldi-native-fbank), batched: embeddings at cosine 0.999999
+                    emb = self.speaker(kaldi.fbank(w16, SPEAKER_RATE, "povey"))[0].float().cpu().numpy()
+                    for b, i in enumerate(part):
+                        speakers[i], wavs[i] = emb[b].copy(), ins[b][1]
+        out: list = [None] * len(clips)
+        order = list(wavs)
+        with torch.no_grad():
+            for k in range(0, len(order), ENROL_BATCH):
+                part = order[k: k + ENROL_BATCH]
+                batch = np.zeros((ENROL_BATCH, self.encode_len), np.float32)
+                for b, i in enumerate(part):
+                    batch[b, : len(wavs[i])] = wavs[i]
+                codes = self.encode(torch.from_numpy(batch).cuda()[:, None].repeat(1, 2, 1))  # the mono clip, stereo
+                codes = codes.permute(1, 2, 0).cpu().numpy()  # [B, T, n_vq]
+                for b, i in enumerate(part):  # batch_encode's lengths: whole frames of the clip
+                    n = len(wavs.pop(i)) // self.codec.downsample_rate
+                    out[i] = (speakers.pop(i), np.ascontiguousarray(codes[b, :n]))
         return out
 
     # generation

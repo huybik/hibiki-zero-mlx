@@ -76,11 +76,30 @@ which owns running it.
     program per slot and KV head, its 3 query heads padded to `tl.dot`'s 16 rows; the SDK's attends all 1,024
     positions under a mask. 0.404 → 0.170 ms a layer, the frame 9.7 → 6.0 ms at 512 slots. The SDK's prompt cache
     is left-padded: `SlotBackbone.load` (`frame.py`) moves each row's keys to its slot's start in one gather.
+- <a id="enrolment-in-production"></a>Enrolment in production (2026-12-06, box 64380350, records in
+  `/Volumes/data/hibiki-zero-evals/box-64380350/voice-enrol-2026-12-06/`): `voice.run` end to end on the first
+  6,144 voiced rows of yodas 0023 and 0024 beside the FP8 ASR server, nothing pushed (`voice_bench.py`), in rows/s
+  from the voicer's start-up to the last shard written. Windowed references and serial enrolment ran 53.3 rows/s,
+  the GPU 88% busy at 370 W of the host's 431 W cap, enrolment 151 s of 230 (denoiser 92, speaker encoder 19,
+  soxr 18, codec encode 12). Each on the one before: soxr on 8 threads (53.7), each reference resampled as soon
+  as it is clean while the GPU denoises the next batch and the encode in full batches of mixed lengths (54.6),
+  rows in the order of their clips' lengths (55.0; the denoiser's batches 763 → 719 for 9,932 clips), pieces of
+  1,024 against 256 (56.6; 697 batches): +6%, enrolment 117 s. Its outputs are unchanged: on 1,024 references
+  every speaker embedding and code came out bit-equal to the code before.
+  - The bound is the GPU's work, the ASR's included: generation grew 80 → 101 s as enrolment shrank, since the
+    checks had used the GPU while enrolment worked the CPU. Only work taken off the GPU, or the ~11% it idles,
+    moves the run.
+  - No gain: enrolment on its own thread beside the frames. On the default stream 53.0 (admission 18 → 147 s:
+    the two queue on one stream); the denoiser alone on its own stream 46.2 (the frames starved for the GIL and
+    the GPU); the whole enrolment on its own stream crashed with an illegal memory access 12 s in (not under
+    `CUDA_LAUNCH_BLOCKING`).
 - No gain: two processes on the GPU (25.5 rows/s against one's 27.8: without MPS they take turns), a second CUDA
   stream beside the frames (overlaps ~25% of the shorter stage), denoiser batches of 32, `cudnn.benchmark`, longer
   decode chunks or bigger decode batches, and TensorRT 11.5 for the denoiser (fp16 no faster than the compiled
   graph and its output wrong, −0.1 dB from fp32).
-- Open: the speaker encoder compiled in fp16 (0.59 → 0.18 ms a clip, 1.6 s of a bench run, but 32 more compiled
+- Open: the denoiser's last batch of each length in a piece is padded (11% of its batches' rows); the speaker
+  encoder plans each new batch shape eagerly (~60 ms each, 111 in the bench, fewer as a run sees them all);
+  the speaker encoder compiled in fp16 (0.59 → 0.18 ms a clip, 1.6 s of a bench run, but 32 more compiled
   shapes); the frame's sampler and prefill (~0.7 ms a frame); FP8 or NVFP4 frames and denoiser (not tried); checks
   that verify `text_en` as a draft in one forward pass, and vLLM past 0.14 (`qwen-asr` pins it), both needing an
   in-process vLLM (the server's HTTP API builds the prompt itself). The ~2,000× end to end once projected (~122
