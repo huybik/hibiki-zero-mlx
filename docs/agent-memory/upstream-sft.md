@@ -244,8 +244,6 @@ offset (s) / length ratio; every set healthy. Records in `/Volumes/data/hibiki-z
   update. The first ratio read 1.0009 (0.16% clipped) while the update built the toggle's conditions outside
   autocast and π_old inside; on 3dfb7f75, both inside, 1.0000 and nothing clipped.
 - 16:00 UTC+7: resumed at 18,000 on 3dfb7f75 (step 18,130 loss 2.6251 against 2.6252 before: the same streams).
-  Two epochs end by ~14:30 UTC+7 2026-12-06, earlier if `--patience` ends them. `restart.sh upstream-grpo` waits
-  for it; GRPO's 2,000 updates then take ~13 h with evaluations, to ~03:30 UTC+7 2026-12-07 at the latest.
 - Every set healthy at every validation. 27,000's end offsets rose (7.0 / 6.3 s) and came back at 36,000. 54,000
   gained nothing (35.00 against 35.03); 63,000 gained 1.36, so the run went on. 72,000 is the best (FLEURS mean
   37.46) but gained 0.28 on the 11 sets' mean; 81,000 gained 0.80 over 63,000's (37.19) and 90,000 0.56 more
@@ -292,12 +290,7 @@ offset (s) / length ratio; every set healthy. Records in `/Volumes/data/hibiki-z
   `runs/upstream_stable/trainer_step108000.pt` (12.5 GB; on the Hub, same size) and
   `weights/hibiki-pytorch-77f82164@110.safetensors` (upstream's weight; nothing running reads it, but `h100.sh`'s
   preflight does: fetch it again before any start or resume on this box). The worst case keeps ~8 GiB free.
-- 20:24 UTC+7: stopped after the step-54,000 pair and resumed on 715a55e5 with `--patience 2 --min-gain 0.3` (user:
-  "change early stop to less than 0.3 for two consecutive vals"): `run_config.json` `patience` 2, `min_gain` 0.3,
-  `train_args.json` and the job alike, `run_id.json`'s commit, `run.json` uploaded; the originals in
-  `/workspace/bench/upstream_stable_54000_orig/`. 54,000 is the first validation without a gain, so the run ends at
-  63,000 (~21:40 UTC+7) unless its mean reaches 35.33, and GRPO starts on its best.
-- 21:39 UTC+7: stopped after the step-63,000 pair and resumed on 0f0033ce (`run_id.json`'s commit and `run.json`
-  alone) for its overlapped scoring, which crashed the 72,000 validation (CUDA graph capture,
-  [sft-evaluation](sft-evaluation.md#checkpoint-selection)). 22:47: resumed from the 72,000 pair on 715a55e5
-  again, its validation rerun first; the box's checkout is 715a55e5, so GRPO starts there too.
+- 20:24 UTC+7: resumed from the 54,000 pair on 715a55e5 with `--patience 2 --min-gain 0.3` (the hand edit as at
+  18,000; originals in `/workspace/bench/upstream_stable_54000_orig/`). 21:39: resumed from 63,000 on 0f0033ce,
+  whose overlapped scoring crashed the 72,000 validation ([sft-evaluation](sft-evaluation.md#checkpoint-selection));
+  22:47: from the 72,000 pair on 715a55e5 again, its validation rerun first. GRPO ran on 715a55e5 too.
