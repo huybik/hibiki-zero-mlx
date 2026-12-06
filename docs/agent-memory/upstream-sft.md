@@ -3,7 +3,7 @@
 Read when launching, watching or judging the two-way 3B trained from upstream's weights on the curated data
 (`restart.sh upstream-*`), or bringing up a box for it.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data) · [Direction](#direction) ·
-[GRPO](#grpo) · [Speed](#speed) · [Box](#box) · [State](#state)
+[GRPO](#grpo) · [Speed](#speed) · [Box](#box) · [Tests](#tests) · [State](#state)
 
 ## Decision
 
@@ -164,6 +164,38 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   of shards), the bank's zip (unpacked) and `weights/upstream_3b_vi6k.safetensors` (the toggle model's parent). Not
   upstream's own weight: `h100.sh`'s preflight checks its SHA-256 for every run, so deleting it stopped the resume
   until it was fetched again (702 s). 108 GB free at 16:03 UTC+7.
+
+## Tests
+
+2026-12-06 on box 64159564 (`eval.py` on 715a55e5, seed 43, batch 64, voice scores on; `/workspace/bench/test_upstream.sh`):
+the 11 two-way test sets in one call per model, `en-vi-val-en-noisy` in another. Each cell chrF / BLEU / median end
+offset (s) / length ratio; every set healthy. Records in `/Volumes/data/hibiki-zero-evals/box-64159564/evals/`.
+
+| Set | GRPO 1,000 | SFT 108,000 | `grpo1400` (shipped) |
+|---|---|---|---|
+| `fleurs-vi/test` | 39.15 / 9.23 / 1.4 / 1.30 | 38.34 / 9.96 / 4.9 / 1.21 | 41.93 / 11.67 / 1.0 / 1.24 |
+| `multimed-vi/select` | 37.15 / 10.81 / 2.3 / 1.26 | 36.59 / 11.05 / 4.6 / 1.21 | 40.67 / 13.30 / 2.3 / 1.26 |
+| `multimed-vi/final` | 37.86 / 11.29 / 2.4 / 1.25 | 36.92 / 11.01 / 4.7 / 1.22 | 40.72 / 13.64 / 2.5 / 1.24 |
+| `giga-heldout/test` | 63.86 / 37.83 / 1.9 / 1.10 | 61.56 / 36.11 / 2.7 / 1.09 | 68.28 / 43.03 / 2.2 / 1.15 |
+| `en-vi-val/cv27` | 39.12 / 11.89 / 2.1 / 1.26 | 39.90 / 12.96 / 4.9 / 1.21 | 47.11 / 16.50 / 2.1 / 1.14 |
+| `en-vi-val/libriheavy` | 39.17 / 12.63 / 2.0 / 1.05 | 38.83 / 12.01 / 5.6 / 1.04 | 48.15 / 21.74 / 2.5 / 1.06 |
+| `en-vi-val-noisy/cv27` | 35.86 / 7.81 / 2.3 / 1.29 | 36.69 / 10.33 / 5.8 / 1.30 | 46.10 / 17.61 / 2.2 / 1.18 |
+| `en-vi-val-noisy/libriheavy` | 38.23 / 11.36 / 2.4 / 1.12 | 36.94 / 11.10 / 6.4 / 1.07 | 45.90 / 19.75 / 2.2 / 1.07 |
+| `fleurs-en/test` | 39.55 / 18.00 / 0.9 / 1.05 | 36.63 / 16.06 / 3.0 / 1.02 | 37.67 / 17.47 / 1.6 / 1.03 |
+| `en-vi-val-en/cv27` | 40.83 / 21.44 / 0.7 / 1.10 | 37.75 / 19.17 / 1.5 / 1.05 | 38.47 / 18.92 / 0.9 / 1.16 |
+| `en-vi-val-en/libriheavy` | 45.65 / 24.33 / 1.5 / 1.06 | 42.78 / 22.02 / 5.0 / 1.02 | 45.35 / 24.00 / 1.8 / 1.07 |
+| **Mean of the 11** | **41.49** | 40.27 | **45.49** |
+| `en-vi-val-en-noisy/cv27` | 35.76 / 16.63 / 0.8 / 1.13 | 32.81 / 15.27 / 2.0 / 1.06 | 25.60 / 11.22 / 1.4 / 1.04 |
+| `en-vi-val-en-noisy/libriheavy` | 43.70 / 22.42 / 1.7 / 1.06 | 39.87 / 18.95 / 5.3 / 1.03 | 37.69 / 18.49 / 2.4 / 1.03 |
+
+- Paired bootstrap (1,000 resamples, `bench/paired_bs.py`), GRPO 1,000 against `grpo1400`: the 11's mean −4.00 [−4.41,
+  −3.59]; VI→EN −6.06 [−6.52, −5.61] (every set down, FLEURS-vi −2.78, MultiMed −2.9/−3.5, giga −4.4, the VieNeu-source
+  `en-vi-val` sets −7.7 to −10.2); EN→VI +1.51 [+0.72, +2.24] (FLEURS-en +1.88), noisy EN→VI +10.16 / +6.01. Against
+  the SFT's 108,000: +1.22 [+0.88, +1.55], VI→EN +0.58, EN→VI +2.95. `grpo1400` scored 45.49 (45.34–45.48 before).
+- The plan's ship gates ([03_grpo_and_eval](../upstream_3b_plan/03_grpo_and_eval.md#3-full-evaluation--ship-gates)): core
+  translation fails (VI→EN regresses), noisy EN→VI passes, latency passes (FLEURS test 1.4 / 0.9 s against 1.0 /
+  1.6). Not run: the wrong-language clips (OneVoice, the user's), on no machine reachable from here; LAAL; rooms.
+- It ends text with an EOS far more often (FLEURS-vi 851 of 857, FLEURS-en 562 of 641, against 708 and 458).
 
 ## State
 
