@@ -16,8 +16,8 @@ extension NeuralLM {
         }
     }
 
-    /// The summed input embeddings, the RoPE tables of this frame's position, its cache slot,
-    /// and the slot it writes unmasked while the ring fills.
+    /// The summed input embeddings (and the direction's entry), the RoPE tables of this frame's
+    /// position, its cache slot, and the slot it writes unmasked while the ring fills.
     func fillTrunkInputs(text textIn: Int, audio: [Int]) {
         let dim = cfg.dim
         precondition(textIn >= 0 && textIn <= cfg.textCard, "text token \(textIn)")
@@ -44,6 +44,9 @@ extension NeuralLM {
                     vDSP_vadd(s.baseAddress!, 1, row, 1, s.baseAddress!, 1, vDSP_Length(dim))
                 }
             }
+        }
+        if let direction {
+            vDSP_vadd(sum, 1, directionRows[direction], 1, &sum, 1, vDSP_Length(dim))
         }
         sum.withUnsafeMutableBytes { src in
             var input = vImage_Buffer(

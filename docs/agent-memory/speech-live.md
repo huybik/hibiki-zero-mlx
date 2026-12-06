@@ -5,7 +5,7 @@ Read when touching Speech Live, the iPhone app in
 how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
 level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
 [Session files](#session-files) · [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
-[Voice in a live turn](#voice-in-a-live-turn) · [Replay on the Mac](#replay-on-the-mac). Which student ships is in
+[Voice in a live turn](#voice-in-a-live-turn) · [Replay on the Mac](#replay-on-the-mac) · [On the Mac](#on-the-mac). Which student ships is in
 [phone-student](phone-student.md#which-student-ships); the runtime it copies in
 [swift-runtime](swift-runtime.md).
 
@@ -194,3 +194,27 @@ build the noisy, talker, loud-babble and monologue tracks, score chrF against gi
 and compare gate variants on every track (`variants.py`). Scripts, inputs and results:
 `/Volumes/data/hibiki-zero-evals/mac/speechlive-gate-2026-12-04/`. A rule that stops a turn earlier
 only drops the text written after its stop, so cutting recorded pieces simulates it exactly.
+
+## On the Mac
+
+The same target builds for macOS 15 (`SDKROOT = auto`, `SUPPORTED_PLATFORMS` iOS and macOS; user, 2026-12-06:
+"refactor macos to make it same to the phone app so i dont need to test on my phone"), so the phone's loop, gate,
+Core ML LM and screen run on the Mac: `xcodebuild … -destination 'platform=macOS'` (README). What differs is in
+`Platform.swift` (models and sessions in `~/Documents/Speech Live`, keeping awake, copy, the privacy pane) and behind
+`#if os(iOS)`: the audio session, headphones, interruptions, leaving the foreground (the Mac keeps the session and
+the model) and the memory warning; the Mac always uses voice processing on its default devices, other apps' sound
+not ducked, in one window, and quitting mid-session keeps the turn in progress (`cancel`). Launch arguments work as
+on the phone (`-model NAME`, `--file NAME` from that folder, `-speakAloud NO`).
+A model with the direction table shows a switch above the conversation (`LiveSession.direction`, kept in user
+defaults); `Interpreter` sets it at each turn's start, and the session log records it per turn.
+- #23's orb layers have an `NSView` twin. The window restores no saved state (`.restorationBehavior(.disabled)`):
+  macOS saves it under the content's type, and after a build that changed it the app ran with no window. Opened by
+  Finder or `open`, the app asks once for `~/Documents` and waits on that prompt, even under a locked screen.
+- M4 Pro, app `--file` of a FLEURS dev VI clip, screen on, two runs each (2026-12-06): #23 took the main thread from
+  32-34% to 10-13% of a core, the model unchanged at 47-51 ms a frame p50 (Core ML on the Neural Engine). The shipped 3B
+  and `grpo_upstream` update 1,000 run alike (48 and 48-49 ms). One run with the display off gave 37.
+- `grpo_upstream` update 1,000 at 6 bits (`weights/upstream_grpo1000/ane6`, 3.0 GB; export 31 min, peak 9.3 GB): two
+  FLEURS dev clips each way through `hibiki --direction`, the app's turn loop (the replay tool on its HibikiCore) and the
+  app, seed 1: each speaks the toggled language, its own direction a translation, the other said back (English
+  cleanly, Vietnamese garbled, as `fleurs-vi/dev/repeat`'s 54 chrF has it). Raw:
+  `/Volumes/data/hibiki-zero-evals/mac/coreml-direction-2026-12-06/`.

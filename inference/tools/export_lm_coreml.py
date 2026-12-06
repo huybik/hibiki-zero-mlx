@@ -7,7 +7,9 @@ MODEL_DIR is the model staged by `convert_mlx.py` in bf16. OUT_DIR becomes a mod
 the Swift runtime (`NeuralLM`): the main transformer and the text head (`lm-trunk.mlmodelc`, or
 for more than TRUNK_CHUNK_LAYERS layers chunks of them, `lm-trunk-0.mlmodelc`, ..., in order,
 named in `lm_coreml.trunk`), `lm-embeddings.bin` (the input tables in fp16, which the host sums:
-text_emb, then each audio_embs), the audio head, the tokenizer and Mimi checkpoint, and
+text_emb, then each audio_embs), for a model with the direction table `lm-direction.bin` (its
+entries in fp16, which the host adds to every frame's input: the one the user picks, named in
+`lm_coreml.direction`), the audio head, the tokenizer and Mimi checkpoint, and
 MODEL_DIR's `config.json` with `lm_coreml` in place of the MLX weights (`moshi_name`). The audio
 head is `lm-heads.mlmodelc` (the 16 parallel heads) or, for a depformer, `lm-depformer.mlmodelc`
 (all slices in one model, with in-graph top-k Gumbel-max sampling; past DEPFORMER_CHUNK_LAYERS
@@ -117,6 +119,9 @@ def main() -> None:
         shutil.copy(args.model_dir / name, args.out_dir / name)
     del config["moshi_name"]
     lm_coreml: dict = {"bits": args.bits}
+    if cfg.directions:
+        ls.direction_rows(cfg, w).tofile(args.out_dir / "lm-direction.bin")
+        lm_coreml["direction"] = list(cfg.directions)
 
     half = cfg.head_dim // 2
     chunks = trunk_chunks(cfg.layers)

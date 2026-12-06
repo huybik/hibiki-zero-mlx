@@ -57,7 +57,10 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
 - `python -m inference.tools.export_lm_coreml MODEL_DIR OUT_DIR --bits 6` writes a model
   directory (converted and palettized by `tools/coreml.py`): both models compiled,
   the tables, the tokenizer and Mimi checkpoint, and the config with `lm_coreml: {bits}` in place
-  of `moshi_name`. Mimi's decoder comes from `export_mimi_coreml.py`
+  of `moshi_name`. A model with the direction table ([upstream-sft](upstream-sft.md#direction))
+  adds `lm-direction.bin`, each entry as moshi's `lut` sums it into every frame's input
+  (`output_proj(embed[d])`, [2, 2048] fp16), its names in `lm_coreml.direction`; the host adds the
+  chosen row to the summed embeddings, so the Core ML models are as without it. Mimi's decoder comes from `export_mimi_coreml.py`
   ([README](../../inference/swift/README.md#core-ml-lm)). A `depformer_parallel` model exports
   `lm-depformer.mlmodelc` (`DepformerStep`, `depformer_top_k` recorded in `lm_coreml`) and slice
   0's table in `lm-depformer-embeddings.bin`; past 24 layers of distinct weight sets, chunks of

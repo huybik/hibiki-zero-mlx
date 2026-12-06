@@ -85,8 +85,8 @@ go quiet on accented speech it misjudges.
   sets' clips under the other entry, scored against their own language's text; they gate nothing.
 - GRPO keeps the toggle: every rollout, π_old pass, update and anchor forward runs under its stream's direction,
   and its rollouts include the repeat rows (their reference is the clip's own text) ([grpo](grpo.md#design)).
-- Before it ships, the runtimes need closed PR #126's port: MLX and Swift take the direction, the apps a picker,
-  `convert_mlx` carries the table.
+- The runtimes: Core ML only ([lm-npu](lm-npu.md#export)); Swift's `Translator.direction` and `hibiki --direction`,
+  Speech Live's switch, on the iPhone and the Mac ([speech-live](speech-live.md#on-the-mac)). MLX refuses the table.
 
 ## GRPO
 
