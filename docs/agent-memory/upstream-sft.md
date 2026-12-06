@@ -143,7 +143,8 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   done"): first the plan's test sets ([03_grpo_and_eval](../upstream_3b_plan/03_grpo_and_eval.md#3-full-evaluation--ship-gates))
   on GRPO's best, the SFT's best and `grpo1400` in one `eval.py` call, seed 43; the records copied to
   `/Volumes/data/hibiki-zero-evals/box-64159564/`; every weight checked on the Hub by SHA-256; then
-  `vastai destroy instance 64159564 -y`.
+  `vastai destroy instance 64159564 -y`. The SFT is not resumed on it, though the later rule would not have ended it
+  (user, 2026-12-06: "teardown when done grpo").
 - Its line is a cable ISP's (Charter, 66.189.182.26), not a datacenter's: ~9.3 MB/s down in all however many
   connections (8 or 32 alike), one connection 2–4 MB/s from the Hub, CloudFront or OVH and under 1 from Hetzner,
   openslr or Cloudflare with the line idle (2026-12-05). Not the MTU: a smaller `TCP_MAXSEG` changed nothing
