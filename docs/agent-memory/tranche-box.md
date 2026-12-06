@@ -6,8 +6,19 @@ Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#op
 
 ## State
 
-**No box** since 2026-12-02 20:10 UTC+7: the next job, the 40k run's voicing ([data-40k](data-40k.md#state)),
-starts on a new one from [Bring-up](#bring-up); everything it reads is on the Hub.
+**Box 64380350** (from 2026-12-06, the user's pick) for the 40k run's voicing ([data-40k](data-40k.md#state)): an
+RTX 5090, Japan, $0.566/h with its 350 GB disk, rental until 2027-06-30. `ssh -p 22701 root@ssh8.vast.ai`
+(the API's ssh_port 22700 + 1; 22700 closes the connection). The direct port (157.107.16.22:40042) and
+every other mapped port time out though the IP answers ping: the host's firewall.
+- The host caps the GPU at 431 W (its default and max 575), and a renter can't raise it (`nvidia-smi -pl`:
+  "Insufficient Permissions"). Voicing drew ~440 W on box 62513802.
+- Driver 610.57.04, a Ryzen 5 9600 with an 11.5-CPU quota (`nproc` 12), 58 GiB of cgroup RAM, 30 GB
+  `/dev/shm`: voicing's shards of up to ~13k references fit it, the larger ones don't
+  ([tranche-tts](tranche-tts.md#in-production)).
+- The Hub gives ~42 MB/s on one stream and ~84 MB/s over eight, and uploads run ~20 MB/s: `envs.sh vieneu
+  asr` with the models took ~8 min.
+- The one before, 64368138 (Texas, $0.526/h, 400 W of 575, 85 GiB, ~5 MB/s down), went offline a
+  minute into voicing's first run and was removed by Vast.
 - Price offers with their disk: `vastai search offers '<query>' --storage 350` (without `--storage`,
   `dph_total` counts a few GB). A 350 GB disk adds $0.04–0.26/h by host, and traffic, the Hub's included,
   bills $2.7–12.3 a TB by host: the 40k voicing moves ~0.9 TB (2026-12-02 offers).
