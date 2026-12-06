@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """VieNeu-TTS v3 Turbo voicing both ways, each row in its own speaker's voice, on its engine (vieneu/engine.py)
-([tranche-tts](../../docs/agent-memory/tranche-tts.md); speed: its [optimizing-vieneu](../../docs/agent-memory/tranche-tts.md#optimizing-vieneu)):
+([tranche-tts](../../docs/agent-memory/tranche-tts.md); speed: [vieneu-speed](../../docs/agent-memory/vieneu-speed.md)):
 - English for the real-Vietnamese tranche (`run <source>`): each segments row's text_en from its Vietnamese clip;
 - Vietnamese for an English source (`run yodas_en`): each segments row's text_vi from its English clip;
 - Vietnamese for the EN-VI dataset (`run en_speech`): each en_speech train row's text_vi from its English clip, where
@@ -156,6 +156,10 @@ _hearing = None  # the checking process's threads, one a row of a part
 def _start_checker(url: str, encoding) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
+    # The checker takes only Whisper's normalizer from transformers, whose import otherwise loads torch: 705 MB a
+    # process against 169 MB, 32 processes ~16 GB of a 58 GiB box (2026-12-06); the normalizer is the same either way.
+    os.environ["USE_TORCH"] = "0"
+    os.environ["TRANSFORMERS_VERBOSITY"] = "error"  # its warning that no framework is found, once a process
     global _checker, _hearing
     _checker = Checker(url, encoding)
     _hearing = ThreadPoolExecutor(CHECK_ROWS)

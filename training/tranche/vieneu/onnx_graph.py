@@ -1,5 +1,5 @@
 """An ONNX graph run as PyTorch ops on the GPU, compiled by Inductor if asked: VieNeu-TTS v3 Turbo's denoiser
-and speaker encoder in engine.Voicer ([tranche-tts](../../../docs/agent-memory/tranche-tts.md#optimizing-vieneu)).
+and speaker encoder in engine.Voicer ([tranche-tts](../../../docs/agent-memory/vieneu-speed.md)).
 
 onnx2torch's modules read shapes and axes out of tensors as they run, which Dynamo cannot trace. Here the first run
 at each input shape computes every shape value in NumPy and records the tensor ops as closures over those values;
