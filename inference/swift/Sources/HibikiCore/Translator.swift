@@ -135,6 +135,14 @@ public final class Translator {
         generator.lm.seed(value)
     }
 
+    /// The way the model translates, one of `config.directions` ("vi-en", "en-vi"), for a model
+    /// with the direction table (the first until set); nil for one that takes it from the speech.
+    /// Set it between sessions: a session keeps one direction, as training's streams do.
+    public var direction: String? {
+        get { generator.lm.directionIndex.map { config.directions[$0] } }
+        set { generator.lm.directionIndex = newValue.flatMap(config.directions.firstIndex) }
+    }
+
     /// Starts a new session: clears the level stage, the codec, the LM state and the text,
     /// dropping audio and text not yet returned (`flush` first to keep them).
     public func reset() {

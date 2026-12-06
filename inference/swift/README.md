@@ -46,7 +46,8 @@ inference/swift/.build/xcode/Build/Products/Release/hibiki bench CLIP.wav --minu
 ```
 
 Both take `--model DIR` (default `weights/student_slices14/pal6_snap6_ane6f`, the slices
-release) and sample as its `config.json` says (`lm_gen_config`). `translate` feeds the file as
+release) and sample as its `config.json` says (`lm_gen_config`). A model with the direction table
+(`lm_coreml.direction`) needs `--direction vi-en` or `--direction en-vi`. `translate` feeds the file as
 `inference/main.py` does (the source EOS after the clip, then silence, stopping at the first text
 EOS after the source EOS) and writes `translations/<stem>_swift.{wav,txt}`. `bench` loops the
 clip for the given minutes, paced at 12.5 frames/s like a microphone unless `--unpaced`. It

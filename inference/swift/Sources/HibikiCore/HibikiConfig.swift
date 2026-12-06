@@ -51,6 +51,10 @@ public struct HibikiConfig: Decodable {
     /// each handing the next its keys, values and input embedding. One, `lm-depformer`, where the
     /// export recorded none.
     public let lmCoreMLDepformer: [String]
+    /// The direction table's entries in order (`lm_coreml.direction`, as "vi-en"): the rows of
+    /// `lm-direction.bin`, one of which the host adds to every frame's input. Empty for a model
+    /// without the table, which takes the direction from the speech.
+    public let directions: [String]
     /// Whether `export_lm_coreml.py` wrote this directory (`lm_coreml`).
     let lmCoreML: Bool
 
@@ -73,9 +77,10 @@ public struct HibikiConfig: Decodable {
         let depformerTopK: Int?
         let trunk: [String]?
         let depformer: [String]?
+        let direction: [String]?
         enum CodingKeys: String, CodingKey {
             case depformerTopK = "depformer_top_k"
-            case trunk, depformer
+            case trunk, depformer, direction
         }
     }
 
@@ -100,6 +105,7 @@ public struct HibikiConfig: Decodable {
         lmCoreMLDepformerTopK = record?.depformerTopK
         lmCoreMLTrunk = record?.trunk ?? ["lm-trunk"]
         lmCoreMLDepformer = record?.depformer ?? ["lm-depformer"]
+        directions = record?.direction ?? []
     }
 
     /// A model directory's `config.json`, checked by `validate`.

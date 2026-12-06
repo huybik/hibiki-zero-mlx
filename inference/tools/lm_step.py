@@ -5,6 +5,7 @@ per call, the KV cache as Core ML state. Its audio comes from parallel heads (`"
 (`"depformer_parallel"`):
 
     host:   x = text_emb[text] + sum of audio_embs[q][audio q]        (the tables in `embeddings`)
+                (+ direction[d], the toggle's entry, where the model has the table: `direction_rows`)
     Trunk:  x, cos, sin, mask, slot  ->  hidden, text_logits          (state: keys, values)
             (in chunks of layers, each with its own state: the chunks before the last
              return the residual stream, the next chunk's x)
@@ -51,6 +52,7 @@ class Config:
     n_q: int
     dep_q: int
     depformer: Depformer | None = None  # None: parallel heads
+    directions: tuple[str, ...] = ()  # the direction table's entries, in order; none without it
 
     @property
     def head_dim(self) -> int:
@@ -63,8 +65,8 @@ class Config:
             raise ValueError(f"{model_dir}: audio_heads {c['audio_heads']}")
         if c["norm"] != "rms_norm_f32" or c["positional_embedding"] != "rope_concat" or c["gating"] != "silu":
             raise ValueError("only RMS norms, rope_concat and SiLU gating are implemented")
-        if c.get("layer_scale") is not None or c.get("cross_attention") or c.get("conditioners"):
-            raise ValueError("layer scale, cross-attention and conditioners are not implemented")
+        if c.get("layer_scale") is not None or c.get("cross_attention"):
+            raise ValueError("layer scale and cross-attention are not implemented")
         if c.get("demux_second_stream") or c.get("text_card_out") is not None:
             raise ValueError("a demuxed or separate text output vocabulary is not implemented")
         return Config(
@@ -72,7 +74,21 @@ class Config:
             layers=c["num_layers"], context=c["context"], max_period=c["max_period"],
             card=c["card"], text_card=c["text_card"], n_q=c["n_q"], dep_q=c["dep_q"],
             depformer=None if c.get("audio_heads") == "parallel" else Depformer.read(c),
+            directions=directions(c),
         )
+
+
+def directions(c: dict) -> tuple[str, ...]:
+    """The entries of a config's direction table (`training/finetune/direction.py`: moshi's `lut`
+    conditioner `direction`, summed into every frame's input), in their order; none for a model
+    without it. Any other conditioning is not implemented."""
+    conditioners, summed = c.get("conditioners") or {}, (c.get("fuser") or {}).get("sum") or []
+    if not conditioners and not summed:
+        return ()
+    lut = conditioners.get("direction", {}).get("lut", {})
+    if set(conditioners) != {"direction"} or summed != ["direction"] or lut.get("tokenizer") != "noop":
+        raise ValueError(f"conditioners {conditioners} summed as {summed}: only the direction table is implemented")
+    return tuple(lut["possible_values"])
 
 
 @dataclass(frozen=True)
@@ -137,6 +153,15 @@ def embeddings(cfg: Config, w: dict[str, torch.Tensor]) -> np.ndarray:
     audio_embs 0 .. n_q - 1, each [card + 1, dim]."""
     tables = [w["text_emb.weight"]] + [w[f"audio_embs.{q}.weight"] for q in range(cfg.n_q)]
     return torch.cat(tables).to(torch.float16).numpy()
+
+
+def direction_rows(cfg: Config, w: dict[str, torch.Tensor]) -> np.ndarray:
+    """The direction table's entries as the model adds them to every frame's input, [entries,
+    dim] in fp16, in `cfg.directions`' order (`convert_mlx.py` stages them as `direction.weight`)."""
+    rows = w["direction.weight"]
+    if rows.shape != (len(cfg.directions), cfg.dim):
+        raise ValueError(f"direction.weight {tuple(rows.shape)} for {cfg.directions} of {cfg.dim}")
+    return rows.to(torch.float16).numpy()
 
 
 def depformer_text_embeddings(w: dict[str, torch.Tensor]) -> np.ndarray:

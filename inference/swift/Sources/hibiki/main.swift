@@ -1,4 +1,4 @@
-// hibiki translate INPUT [--model DIR] [--out OUT.wav] [--seed N] [--lm-units U]
+// hibiki translate INPUT [--model DIR] [--out OUT.wav] [--seed N] [--lm-units U] [--direction D]
 //   Translates an audio file, as `python inference/main.py INPUT` and training's evaluation do:
 //   the input in whole frames (the last zero-padded), the source EOS (`Translator.endInput`),
 //   then silence for 20 s in all, stopping at the first frame after `endInput` where the model
@@ -6,22 +6,24 @@
 //   stops nothing, so a long file is translated to its end. Its speech ends max_delay - 1 frames
 //   before main.py's, which steps on past the EOS for the speech of the frames before it.
 //
-// hibiki bench INPUT [--model DIR] [--minutes M] [--unpaced] [--out BASE] [--lm-units U]
+// hibiki bench INPUT [--model DIR] [--minutes M] [--unpaced] [--out BASE] [--lm-units U] [--direction D]
 //   Loops INPUT for M minutes (default 10) through `Bench`, paced like a live microphone unless
 //   --unpaced, writes BASE.{jsonl,wav,txt} and prints a per-minute summary.
 //
 // --model is a directory export_lm_coreml.py wrote (default
 // weights/student_slices14/pal6_snap6_ane6f, the slices student Speech Live ships).
 // --lm-units ane|gpu|cpu|all: where the Core ML LM runs (default ane, the Neural Engine).
+// --direction vi-en|en-vi: the way to translate, required by a model with the direction table
+// (`lm_coreml.direction`) and refused by one that takes it from the speech.
 
 import Foundation
 import HibikiCore
 
 let usage = """
     usage: hibiki translate INPUT [--model DIR] [--out OUT.wav] [--seed N]
-                            [--lm-units ane|gpu|cpu|all]
+                            [--lm-units ane|gpu|cpu|all] [--direction vi-en|en-vi]
            hibiki bench INPUT [--model DIR] [--minutes M] [--unpaced] [--out BASE]
-                        [--lm-units ane|gpu|cpu|all]
+                        [--lm-units ane|gpu|cpu|all] [--direction vi-en|en-vi]
 
     """
 // Frames after the input, the source EOS frame included: training's evaluation generates its
@@ -130,6 +132,16 @@ do {
         directory: URL(
             fileURLWithPath: option("--model") ?? "weights/student_slices14/pal6_snap6_ane6f"),
         lmComputeUnits: lmUnits)
+    let direction = option("--direction")
+    guard (direction == nil) == translator.config.directions.isEmpty,
+        direction.map(translator.config.directions.contains) ?? true
+    else {
+        let names = translator.config.directions
+        throw HibikiError.unsupported(
+            names.isEmpty ? "--direction for a model without the direction table"
+                : "--direction \(direction ?? "missing"): this model takes one of \(names)")
+    }
+    if let direction { translator.direction = direction }
     translator.seed(seed)
     let pcm = try Audio.read(input)
     try args[0] == "translate" ? translate(translator, pcm) : bench(translator, pcm)

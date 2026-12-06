@@ -12,6 +12,11 @@ and output projection and a heads student's parallel heads to 8 bits, group size
 that per layer in config.json's
 `quantization`, which both runtimes quantize by before loading strictly. 6 bits keeps bf16's
 chrF on FLEURS dev; 4 bits loses ~4 on VI->EN (docs/agent-memory/mlx-inference.md).
+
+A checkpoint with the direction table (`training/finetune/direction.py`) stages it as the vectors
+the model adds to every frame's input, `direction.weight` [entries, dim], one an entry of the
+config's table, for `export_lm_coreml.py`. The MLX runtime does not run the table, so such a
+model stages only in bf16, and MLX refuses to load it (`conditioners`).
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from mlx.utils import tree_flatten
 from hibiki_mlx.lm.lm import Lm, LmConfig
 from hibiki_mlx.model import W as WEIGHTS
 from hibiki_mlx.model import quantize
+from inference.tools.lm_step import directions
 
 # Upstream's tokenizer, which a checkpoint without `text_tokenizer` is on (training/paths.py
 # DEFAULT_TOKENIZER).
@@ -56,6 +62,19 @@ def checkpoint_tokenizer(checkpoint: Path) -> str:
     with open(checkpoint, "rb") as handle:
         header = json.loads(handle.read(struct.unpack("<Q", handle.read(8))[0]))
     return header.get("__metadata__", {}).get("text_tokenizer", BASE_TOKENIZER)
+
+
+def direction_vectors(cfg: dict, checkpoint: Path) -> mx.array | None:
+    """The direction table's entries as moshi's `lut` conditioner sums them into each frame's
+    input, every row naming its direction (no padding): `output_proj(embed[i])`, [entries, dim]
+    in fp32; None for a model without the table."""
+    entries = len(directions(cfg))
+    if not entries:
+        return None
+    w = mx.load(str(checkpoint))
+    prefix = "condition_provider.conditioners.direction."
+    table = w[prefix + "embed.weight"][:entries].astype(mx.float32)
+    return table @ w[prefix + "output_proj.weight"].astype(mx.float32).T
 
 
 def quantization_record(lm: nn.Module, bits: int) -> dict:
@@ -166,6 +185,10 @@ def convert(args: argparse.Namespace) -> None:
             f"missing {tokenizer}, the tokenizer {args.checkpoint} is on: "
             "copy it there or pass --tokenizer"
         )
+    direction = direction_vectors(cfg, args.checkpoint)
+    if direction is not None and args.bits:
+        raise ValueError(f"{args.checkpoint} has the direction table, which the MLX runtime does not run: "
+                         "stage it in bf16 for export_lm_coreml")
     model_name = f"hibiki.q{args.bits}.safetensors" if args.bits else "hibiki.bf16.safetensors"
     # A staged model's config may come in: its own record describes other weights.
     cfg.pop("quantization", None)
@@ -176,7 +199,8 @@ def convert(args: argparse.Namespace) -> None:
     parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=f".{args.out_dir.name}.", dir=parent))
     try:
-        lm_config = LmConfig.from_config_dict(cfg)
+        # The table is staged beside the LM (`direction.weight`), which has no part for it.
+        lm_config = LmConfig.from_config_dict({**cfg, "conditioners": {}})
         lm = Lm(lm_config)
         print(f"loading PyTorch weights from {args.checkpoint} ...", flush=True)
         load_pytorch_weights(lm, str(args.checkpoint), lm_config, strict=True)
@@ -187,7 +211,10 @@ def convert(args: argparse.Namespace) -> None:
             quantize(lm, cfg["quantization"])
         mx.eval(lm.parameters())
         print(f"saving MLX weights to {model_name} ...", flush=True)
-        lm.save_weights(str(temporary / model_name))
+        weights = dict(tree_flatten(lm.parameters()))
+        if direction is not None:
+            weights["direction.weight"] = direction.astype(mx.bfloat16)
+        mx.save_safetensors(str(temporary / model_name), weights)
 
         (temporary / "config.json").write_text(
             json.dumps(cfg, indent=2, sort_keys=True) + "\n",
