@@ -234,6 +234,11 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   | 400 | 38.56 | 39.90 | 38.30 | 51.89 | 67.41 | 2.0 / 0.6 s | yes, FLEURS mean 39.10 |
   | 600 | 38.91 | 40.01 | 38.04 | 52.62 | 67.88 | 1.5 / 0.6 s | no (39.03) |
   | 800 | 39.60 | 40.38 | 39.03 | 53.73 | 68.53 | 1.6 / 0.7 s | yes, FLEURS mean 39.71 |
+  | 1,000 | 39.88 | 40.66 | 39.31 | 54.43 | 68.88 | 1.5 / 0.8 s | yes, FLEURS mean 39.98 |
+
+  Stopped by hand after update 1,000's evaluation, still gaining (user, 2026-12-06: "grpo can stop after step
+  1000"): TERM to the launcher 09:19 UTC+7, its final sync then uploading the 1,000 pair. Its best is update 1,000
+  (`best_step001000.safetensors`, linked as `weights/upstream_grpo_best1000.safetensors` for the tests).
 
   Against `grpo_twoway` (the shipped teacher's run, [grpo](grpo.md#running)) on the 8 sets both validate, at update
   600: EN→VI ahead (FLEURS-en 38.04 against 37.08, `en-vi-val-en` 41.88 against 40.07, its 1,400's 41.98), VI→EN
