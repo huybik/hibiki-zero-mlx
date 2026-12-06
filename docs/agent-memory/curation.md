@@ -106,7 +106,7 @@ as the cache build decodes it (`audio/decode.py`):
 ## Results
 
 Final gate run (2026-11-30, every row measured): VI→EN **12,096 h** kept, EN→VI **7,843 h**
-(tables in `docs/data_50k_quality_cut.md`; the partial run of 2026-11-29 had 12,512 h and 7,858 h).
+(tables in [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md#3-existing-data-curation-curationparquet--done); the partial run of 2026-11-29 had 12,512 h and 7,858 h).
 
 ## State
 

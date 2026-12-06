@@ -1,6 +1,6 @@
 # Hibiki MLX — project context
 
-Last verified: 2026-12-05
+Last verified: 2026-12-06
 
 ## Purpose
 
@@ -52,7 +52,7 @@ inference/ (Apple Silicon)
   speech in both ways, its direction a toggle the user sets ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`
   ([teacher-next](docs/agent-memory/teacher-next.md)) is not run. The YODAS pilot showed
   no gain; the user then chose ~40k h of real speech, half each language, by
-  `docs/data_50k_quality_plan.md`, generated on the box ([data-40k](docs/agent-memory/data-40k.md)).
+  `docs/upstream_3b_plan/01_data_and_curation.md`, generated on the box ([data-40k](docs/agent-memory/data-40k.md)).
 
 ## Essential invariants
 
@@ -143,6 +143,7 @@ inference/ (Apple Silicon)
 | The real-Vietnamese tranche, its SFT results | [real-vi-tranche](docs/agent-memory/real-vi-tranche.md) | `tranche/{repo,ingest,filters,asr}.py` |
 | The box's translation: the tranche VI→EN, `--direction en-vi` | [tranche-translate](docs/agent-memory/tranche-translate.md) | `tranche/translate.py`, the `mt` env |
 | VieNeu TTS on the box, the ASR check | [tranche-tts](docs/agent-memory/tranche-tts.md) | `tranche/{voice,asr}.py`, `tranche/vieneu/` |
+| Optimizing VieNeu: its bench, levers, what is open | [vieneu-speed](docs/agent-memory/vieneu-speed.md) | `tranche/vieneu/`, `decode_attention.py` |
 | YODAS3's Vietnamese and English ingest, the pilot | [tranche-yodas](docs/agent-memory/tranche-yodas.md) | `tranche/yodas.py` |
 | The 40k-hour generation: sources, sizes, YODAS2's cutter, state | [data-40k](docs/agent-memory/data-40k.md) | `tranche/yodas2.py` |
 | The tranche's caches and row gates | [tranche-cache](docs/agent-memory/tranche-cache.md) | `tranche/cache.py` |

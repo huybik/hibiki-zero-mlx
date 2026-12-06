@@ -9,7 +9,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
 
 - The user (2026-11-28): "aim for 40k total with balance mix of both", on the RTX 5090 box, by the fastest route it
   has, one step at a time (real speech → translation → voicing → cache), following
-  [data_50k_quality_plan](../data_50k_quality_plan.md); the box's disk may be cleared of anything generation does
+  [01_data_and_curation](../upstream_3b_plan/01_data_and_curation.md); the box's disk may be cleared of anything generation does
   not need. A separate session cleans the current data by the same plan (training-time row exclusion,
   `training/finetune/curate.py`, [curation](curation.md)).
 - So ~20k h of real English and ~20k h of real Vietnamese in all. The cleanup session's first estimate of what
@@ -169,7 +169,15 @@ What each stage changed for the plan (its section in brackets):
   - A row whose translation failed every try (lists of names said the same in both languages: in 184 of yodas_en's
     first 265 shards and 13 of the Vietnamese sources') is left unvoiced; voice held such a shard back until
     2026-12-02, which would have left most of yodas_en unvoiced.
-- The user's record of the run: [docs/data_40k_generation.md](../data_40k_generation.md).
+  - **On box 64380350 from 2026-12-06 17:56 UTC+7** ([tranche-box](tranche-box.md#state)): yodas_more and yodas2
+    (1,517 shards; started by hand from `/workspace/hibiki-zero` on main, as `restart.sh voice`'s loop with only
+    these two, since its list starts with yodas; log `/workspace/logs/voice.log`, PID file `voice.pid`), the
+    sources whose shards fit its 58 GiB ([tranche-tts](tranche-tts.md#in-production)). ~55 attempts/s, 518× real
+    time at the host's 431 W cap, the GPU 90% busy. Still broken 20-22% on yodas_more's first shards, ~93% of them
+    on WER (median 0.30): conversational lines full of Vietnamese names, which the ASR spells otherwise
+    ("Hong Yen Thuy" heard "Hongyintui"), the case the plan's CER fallback is for. yodas, vietspeech and
+    yodas_en (17-30k references a shard) wait for the user's choice of a box or a bounded loader.
+- The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
 ## Synthetic voices
 
@@ -207,7 +215,7 @@ both, 0.974 and 0.947 on English. At thresholds that flag 1% of the human clips:
 ## Cleanup
 
 Before translation, each row of the new sources gets its first reason to drop, or none (`training/tranche/clean.py`,
-docs/upstream_3b_plan/01 3), in `<source>/clean/<shard>.parquet` (`id`, `drop`): translation leaves those rows
+[01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md#42-synthetic-voice-and-pre-translation-cleanup-done--2026-12-01)), in `<source>/clean/<shard>.parquet` (`id`, `drop`): translation leaves those rows
 untranslated, voicing skips them and the cache build drops them as `clean: <reason>` (`clean.dropped`).
 
 - Synthetic: `synth.py` scores rows with Spectra-AASIST3 alone (DF Arena's licence is non-commercial) on their first

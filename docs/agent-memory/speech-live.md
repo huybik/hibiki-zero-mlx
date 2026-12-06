@@ -4,7 +4,7 @@ Read when touching Speech Live, the iPhone app in
 [onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge) (`apps/ios/`), or judging
 how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
 level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
-[Session files](#session-files) · [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
+[Session files](#session-files) · [The screen's cost](#the-screens-cost) · [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
 [Voice in a live turn](#voice-in-a-live-turn) · [Replay on the Mac](#replay-on-the-mac) · [On the Mac](#on-the-mac). Which student ships is in
 [phone-student](phone-student.md#which-student-ships); the runtime it copies in
 [swift-runtime](swift-runtime.md).
@@ -33,6 +33,24 @@ to its text, a player each for its voice and translation, Share, Save (iPhone: a
 Android: Download/Speech Live) and Delete (its four files, the voice last).
 The Files app's Recents never lists an app's own folder, and Android hides it, so the judges reach
 the files only through Recordings.
+
+### The screen's cost
+
+Each change of the screen costs the render server (`backboardd`) a pass over the whole screen,
+~0.35 ms of GPU from cool and ~0.9 hot, however small the change, on the GPU the model uses (the
+MLX student's LM, the Core ML release's Mimi encode). So the screen changes only when something
+happens (#23, 2026-12-05): no wave strip (the user's call), the orb's halos take the voice's level
+12.5 times a second while someone speaks and stand still otherwise, its ring turns in Core
+Animation only while the model finishes a turn, and `hearing` follows the voice gate, one switch
+at the first speech and one when the gate closes (the user's call; the gate's frame flag dropped
+up to three times a second, and each switch animated the orb and status line at 60 fps).
+Against the old screen (iPhone 13 Pro Max, the MLX student, `ab-vi2en.wav`, 2 runs each): main
+thread 11.8 → 2.5% of a core, render server 19 → 7%, the screen's GPU 76 → 10–13 ms a second, the
+model 55–56 ms a frame either way. Show performance details costs ~0.3% of a core. Continuous Core
+Animation motion added render-server frames between the app's own (80–93 a second against 53),
+and a mask adds a pass every frame. Raw data and scripts:
+`/Volumes/data/hibiki-zero-evals/iphone/speechlive-motion/`; how to profile in
+`~/agent-memory/notes/iphone.md`.
 
 The loop (`SpeechLive/`): `AudioIO` (mic and speaker) → `Listener` and `VoiceGate` (Silero VAD) →
 `Interpreter`, one turn per stretch of speech: a turn starts at the first frame the gate passes and
