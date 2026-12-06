@@ -29,7 +29,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Data](#data)
   after training done"): the warmup-stable-decay run's stable phase (`--schedule constant`) for up to two epochs,
   ended earlier by `--patience 2 --min-gain 0.3` (user, 2026-12-05: "change early stop to less than 0.3 for two
   consecutive vals"; was `--patience 3` at +0.7): 2 validations in a row, 18,000 updates, without +0.3 chrF on the 11
-  sets' mean over the last gain's (`train.stale_validations`; inside the ~0.7 two evaluations of one model differ by,
+  sets' mean over the last gain's or, since 2026-12-06, the previous validation's (user: "apply both rule, either
+  fires should reset the count"; `train.stale_validations`; inside the ~0.7 two evaluations of one model differ by,
   so a noisy bump can count as a gain); no decay branches, so the stable phase continues from its last pair when more data
   (the 40k run's) lands; then GRPO on its promoted best ([GRPO](#grpo)). The plan's 50%/100% decay test is not run,
   and the second epoch replays the first's streams (the trainer's epochs; a fresh plan would be a new run).
@@ -218,7 +219,9 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   (37.75), so the next needed 38.05. 99,000 is the best (FLEURS mean 38.02, end offsets down to 4.6 / 2.1 s) but its
   mean fell to 37.16, the first of two without the gain. 108,000's mean was 37.78, so **the run ended there**
   (03:19 UTC+7 2026-12-06, 1.07 epochs), its best the last validation: FLEURS mean 38.97, both FLEURS sets still
-  rising (40.36 / 37.57) while the 11 sets' mean has sat near 37.2–37.8 since 90,000.
+  rising (40.36 / 37.57), the 11 sets' mean 0.03 over 90,000's. Under the rule that came after (a gain over the
+  previous validation also counts), 108,000 gained 0.62 over 99,000 and the run would have gone on: its 108,000 pair
+  is whole on the Hub (`upstream_stable/checkpoints/`) for a resume, 94,610 updates (~11.5 h) short of two epochs.
 - 03:20 UTC+7 2026-12-06: `upstream_grpo.sh` started `grpo_upstream` from `weights/upstream_stable_step108000.safetensors`
   on 715a55e5 (106.6 GB free at its preflight). Its evaluations (10 sets' mean chrF, the repeat sets aside; GRPO
   promotes only under 3 s FLEURS end offset):

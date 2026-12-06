@@ -47,9 +47,10 @@ toggle tells the model whether to translate. The table trains at --condition-lr.
 direction, scored against their own language's text; the repeat sets gate nothing.
 
 With --patience N the run ends early, after N validations in a row without a clear gain: no healthy
-validation whose mean chrF over its sets (the repeat sets aside) beat the last clear gain's by
---min-gain (`stale_validations`). The rate stays where it is, so a constant-rate run trains epoch
-after epoch until its validations stop improving, and a restart of a run that ended so ends again.
+validation whose mean chrF over its sets (the repeat sets aside) beat either the last clear gain's or
+the previous validation's by --min-gain (`stale_validations`). The rate stays where it is, so a
+constant-rate run trains epoch after epoch until its validations stop improving, and a restart of a
+run that ended so ends again.
 
 Checkpoint pairs (model + optimizer) are saved every --save-every steps from a pinned-memory
 snapshot written by a background thread, so a save stalls training only for the copy off the
@@ -268,7 +269,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--min-gain", type=float, default=CLEAR_GAIN,
-        help="The chrF a validation's mean must gain over the last gain's to count as one for --patience.",
+        help="The chrF a validation's mean must gain over the last gain's or the previous validation's to count "
+             "as one for --patience.",
     )
     parser.add_argument(
         "--batch-frames", type=int, default=4608,
@@ -417,17 +419,21 @@ def learning_rate(
 def stale_validations(items: list[dict[str, Any]], min_gain: float) -> int:
     """How many validations in a row, to the last of `items` (val_log.jsonl's, in order), brought no
     clear gain: a healthy validation whose mean chrF over its free-running sets, the repeat sets
-    aside, is at least `min_gain` above the last such validation's. The first healthy one is a gain.
-    Measured from the last gain, not the best since: a steady climb under `min_gain` a validation
-    still gains clearly over a few."""
-    reference, stale = None, 0
+    aside, is at least `min_gain` above either the last such validation's or the one just before's
+    (user, 2026-12-06: "apply both rule, either fires should reset the count"). The first healthy
+    one is a gain. The last gain's catches a steady climb under `min_gain` a validation; the one
+    before's, a recovery from a dip that has yet to pass the last gain."""
+    reference = previous = None
+    stale = 0
     for item in items:
         sets = [metrics for name, metrics in item["free_running"].items() if not name.endswith(REPEAT)]
         mean = sum(float(metrics["chrf"]) for metrics in sets) / len(sets)
-        if all(metrics["health_eligible"] for metrics in sets) and (reference is None or mean >= reference + min_gain):
+        gained = reference is None or mean >= min(reference, previous) + min_gain
+        if all(metrics["health_eligible"] for metrics in sets) and gained:
             reference, stale = mean, 0
         else:
             stale += 1
+        previous = mean
     return stale
 
 
