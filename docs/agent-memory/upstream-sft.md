@@ -237,7 +237,12 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   600: EN→VI ahead (FLEURS-en 38.04 against 37.08, `en-vi-val-en` 41.88 against 40.07, its 1,400's 41.98), VI→EN
   behind (FLEURS-vi 40.01 against 41.96, flat since update 0 while the old one rose) and far behind where the source is
   VieNeu's Vietnamese (`en-vi-val` 39.43 against 46.98, its noisy copy 37.02 against 44.13): this SFT trains VI→EN
-  on real Vietnamese only, the old one on VieNeu's too. Mean of the 8: 39.34 against 42.68.
+  on real Vietnamese only, the old one on VieNeu's too. Mean of the 8: 39.34 against 42.68. FLEURS-vi row by row
+  (sentence chrF, 600 against 600): the loss is on short clips (−5.3 a row under 8 s, −2.5 at 8–12 s, −0.5 over
+  12 s; 72 rows worse by over 10, 36 better), and the worst are mishearings (Byzantine → "bullet population", Islam →
+  "arduous soreness"), not format: the new model writes 3 rows with Vietnamese letters against 37, but 1.33 words a
+  reference word against 1.22. Its Vietnamese listening is younger: upstream never heard Vietnamese, and this SFT
+  gave it 1.07 epochs of 5,111 h, where the old start was tranche round 4's VI→EN model before 287,558 two-way updates.
   ~8 s an update (the plan said ~22), 200 updates and their evaluation in ~70 min; evaluations take ~190 s. By 400
   FLEURS-vi's length ratio rose (1.23 → 1.33) and its BLEU fell (10.88 → 9.36) at an even chrF; FLEURS-en's EOS share
   fell (377 → 353 of 392), as in the shipped run ([grpo](grpo.md#running)).
