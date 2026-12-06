@@ -207,11 +207,14 @@ not ducked, in one window, and quitting mid-session keeps the turn in progress (
 on the phone (`-model NAME`, `--file NAME` from that folder, `-speakAloud NO`).
 A model with the direction table shows a switch above the conversation (`LiveSession.direction`, kept in user
 defaults); `Interpreter` sets it at each turn's start, and the session log records it per turn.
-- The shipped 3B (`twoway_grpo1400_coreml6`) on the M4 Pro, `--file` of a FLEURS dev VI clip: 37 ms a frame p50
-  (p90 44), first words 3.6 s after the turn started, footprint 1.0 GB (2026-12-06).
+- #23's orb layers have an `NSView` twin. The window restores no saved state (`.restorationBehavior(.disabled)`):
+  macOS saves it under the content's type, and after a build that changed it the app ran with no window. Opened by
+  Finder or `open`, the app asks once for `~/Documents` and waits on that prompt, even under a locked screen.
+- M4 Pro, app `--file` of a FLEURS dev VI clip, screen on, two runs each (2026-12-06): #23 took the main thread from
+  32-34% to 10-13% of a core, the model unchanged at 47-51 ms a frame p50 (Core ML on the Neural Engine). The shipped 3B
+  and `grpo_upstream` update 1,000 run alike (48 and 48-49 ms). One run with the display off gave 37.
 - `grpo_upstream` update 1,000 at 6 bits (`weights/upstream_grpo1000/ane6`, 3.0 GB; export 31 min, peak 9.3 GB): two
-  FLEURS dev clips each way through `hibiki --direction` and the app's turn loop (the replay tool on its HibikiCore),
-  seed 1: each speaks the toggled language, its own direction a translation, the other said back (English cleanly,
-  Vietnamese garbled, as `fleurs-vi/dev/repeat`'s 54 chrF has it); trunk 23, depformer 14 ms a frame. Raw:
-  `/Volumes/data/hibiki-zero-evals/mac/coreml-direction-2026-12-06/`. A locked screen shows no window, so the
-  app loads nothing then: test it unlocked.
+  FLEURS dev clips each way through `hibiki --direction`, the app's turn loop (the replay tool on its HibikiCore) and the
+  app, seed 1: each speaks the toggled language, its own direction a translation, the other said back (English
+  cleanly, Vietnamese garbled, as `fleurs-vi/dev/repeat`'s 54 chrF has it). Raw:
+  `/Volumes/data/hibiki-zero-evals/mac/coreml-direction-2026-12-06/`.
