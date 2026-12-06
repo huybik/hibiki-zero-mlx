@@ -19,9 +19,11 @@ Modules, run from the repository root as `python -m training.finetune.<module>`:
 - `validate`: teacher-forced diagnostics on a cache's validation streams.
 - `eval`: correct-source free-running text/audio evaluation.
 - `packs`: per-shard packs of a cache, the only form a run reads (`--drop-shards` deletes the
-  packed shards); `rows`: the rows a run loads from them, memory-mapped, and where each target
-  may start; `streams`: stream planning and assembly, frame-budget batches; `rooms`: room noise
-  in the source between sentences.
+  packed shards); `rows`: the rows a run loads from them, memory-mapped, where each target
+  may start, and the direction toggle's repeat rows; `streams`: stream planning and assembly,
+  frame-budget batches; `rooms`: room noise in the source between sentences.
+- `direction`: the direction toggle, a table summed into every frame: adds it to a checkpoint and
+  gives each row's or stream's condition.
 - `lm_training`: moshi's LM made faster for training and generation, with the same math.
 - `model`: the model, tokenizer, policy, teacher and optimizer as every script loads them
   (importing it installs `lm_training`); `losses`: the loss kernel and teacher-forced losses;

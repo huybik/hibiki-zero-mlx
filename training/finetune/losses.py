@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import torch
-from moshi.run_inference import get_condition_tensors
 from torch.utils.data import DataLoader
+
+from training.finetune import direction
 
 
 @dataclass(frozen=True)
@@ -52,12 +53,6 @@ def audio_codebook_weights(lm: Any, weights: LossWeights, device: torch.device) 
     for cb in range(1, ar_end):
         cb_w[cb] = float(weights.acoustic_ar)
     return torch.tensor(cb_w, device=device, dtype=torch.float32).view(1, dep_q, 1)
-
-
-def batch_condition_tensors(lm: Any, model_type: str, batch_size: int) -> Any | None:
-    if lm.fuser is None:
-        return None
-    return get_condition_tensors(model_type, lm, batch_size=batch_size, cfg_coef=1.0)
 
 
 def loss_means(sums: dict[str, Any], weights: LossWeights) -> dict[str, Any]:
@@ -193,15 +188,14 @@ def evaluate_teacher_forced(
     lm: Any,
     dataloader: DataLoader,
     device: torch.device,
-    model_type: str,
     weights: LossWeights,
     max_batches: int = 0,
 ) -> dict[str, float | int]:
     """Corpus-level teacher-forced losses and text accuracies over `dataloader`, under the bf16
-    autocast that training computes its losses in (1.7x faster than fp32 weights without it)."""
+    autocast that training computes its losses in (1.7x faster than fp32 weights without it),
+    each stream under its direction (`direction.conditions`)."""
     was_training = bool(lm.training)
     lm.eval()
-    condition_cache: dict[int, Any | None] = {}
     keys = [f"{name}_{part}" for name in LOSS_SUMS for part in ("sum", "n")]
     keys += ["content_correct", "pad_correct"]
     totals = dict.fromkeys(keys, 0.0)
@@ -212,10 +206,8 @@ def evaluate_teacher_forced(
                 break
             codes = batch["codes"].to(device=device, dtype=torch.long)
             batch_size = int(codes.shape[0])
-            if batch_size not in condition_cache:
-                condition_cache[batch_size] = batch_condition_tensors(lm, model_type, batch_size)
             result = compute_batch_losses(
-                lm, codes, condition_cache[batch_size], weights, accuracy=True
+                lm, codes, direction.conditions(lm, batch["directions"]), weights, accuracy=True
             )
             for key in keys:
                 totals[key] += float(result[key])

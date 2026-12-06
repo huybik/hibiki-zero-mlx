@@ -172,7 +172,8 @@ one expires; everything a job writes goes to the Hub as it runs, so a new box re
 3. `cp training/tranche/box/*.sh /workspace/`; `/workspace/envs.sh [env ...]` builds, side by side, the `ingest`
    (YODAS's ingest), `vieneu` (voice.py and its engine, `vieneu/`), `asr` (the Qwen3-ASR server), `cache` (the cache builds, free-threaded
    3.14; installs Rust for safetensors) and `mt` (translate.py) envs, all without arguments, and downloads their models
-   at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet crawled at ~5 MB/s; HTTP ~140).
+   at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet ~5 MB/s; HTTP ~140), but under
+   ~10 MB/s keep Xet, as its chunks are smaller ([upstream-sft](upstream-sft.md#box)): time `rx_bytes` over 30 s first.
 4. The jobs read the tranche repos' parts locally under `/workspace/tranche/repo/<source>/<part>/`
    and fall back to the Hub (`repo.part_file`), so voice and the cache build need no download first.
 
@@ -261,6 +262,7 @@ quota's threads), training and validation caches and validation sets, set once b
 | voice | `voice.py run yodas yodas_more yodas2 vietspeech yodas_en`: the 40k run's en_audio and vi_audio for every shard with its translation and asr part, rerun as shards arrive ([tranche-tts](tranche-tts.md#running)) | it logs "0 shards to voice" |
 | voice-en-speech | `voice.py run en_speech`: the EN-VI dataset's Vietnamese heard, its broken rows voiced again ([tranche-tts](tranche-tts.md#vietnamese)) | it exits 0 after its last shard |
 | cache | every source's caches both ways in one pass ([tranche-cache](tranche-cache.md)) | every voiced shard has its caches on the Hub |
+| upstream-stable, upstream-grpo | the 3B from upstream with the direction toggle: the stable phase, real speech in both ways, up to two epochs (`--patience 2 --min-gain 0.3`) ([upstream-sft](upstream-sft.md#decision)); then, once it ends, GRPO on its best (`upstream_grpo.sh`, [upstream-sft](upstream-sft.md#grpo)), stopped as any (TERM to `grpo.pid`) | the stable phase's log's "Saved final full-model checkpoint"; GRPO has started `grpo_upstream` |
 | student-slices-5090, student-slices-decay-5090 | the slices student's Stage 1 and its decay ([student-slices](student-slices.md)) | its `--max-steps`, then `test_sets.sh` |
 | student-slices-refit-5090, student-slices-pal6-5090 | the slices' refit on the on-policy trunk and its 6-bit finish ([slices-runs](slices-runs.md#refit)) | the same |
 | student-slices-wide-5090, student-slices-wide-warm-5090, and their `-decay-5090` | the wide slices, from random or the teacher's depformer, then their decays ([student-slices](student-slices.md#training)) | the same |

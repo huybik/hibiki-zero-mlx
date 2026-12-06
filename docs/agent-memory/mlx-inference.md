@@ -225,9 +225,9 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   `*_step*.safetensors`, fp32 or bf16) into a new directory, quantized or BF16, and refuses to
   overwrite. It ships the tokenizer the checkpoint is on: its safetensors metadata `text_tokenizer`
   (else the base, as in training), from `weights/` or `--tokenizer`, whose file name must match; the
-  directory's `config.json` names it. A two-way checkpoint stages with the swap and no flag. The
-  12.5 GB fp32 GRPO checkpoint stages in under a minute, with a peak footprint of 6.3–6.6 GB at 4
-  bits, 7.5 at 6 and 10.7 in BF16 (2026-11-14).
+  directory's `config.json` names it; a two-way checkpoint stages with the swap and no flag; one with the
+  direction table in bf16 only, its entries as `direction.weight`, for Core ML ([lm-npu](lm-npu.md#export)), as
+  MLX refuses it. 12.5 GB of fp32 stage in under a minute, peak 6.3–6.6 GB at 4 bits, 7.5 at 6, 10.7 in BF16.
 
 ## Vendored moshi-mlx
 

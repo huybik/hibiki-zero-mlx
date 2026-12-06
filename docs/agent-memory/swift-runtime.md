@@ -21,7 +21,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
   - `NeuralDecoder.swift` runs Mimi's decoder on the Neural Engine, one frame per call, from the
     compiled Core ML model `mimi-decoder.mlmodelc` in the model directory
     ([mimi-npu](mimi-npu.md)).
-  - `HibikiConfig.swift` (`HibikiConfig`, the model directory's `config.json`; `HibikiError`;
+  - `HibikiConfig.swift` (`HibikiConfig`, the model directory's `config.json`, its direction
+    table's names in `directions`, which `Translator.direction` picks from; `HibikiError`;
     `URL.modelFile`, every check that a directory holds a file), `NeuralLM.swift` (the Core ML LM,
     [lm-npu](lm-npu.md); its host side, the embedding sums, input rows, Gumbel noise and output
     reads, in `NeuralLM+Host.swift`), `Generator.swift` (the delayed streams over it),
@@ -47,7 +48,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
   text at 2, 3 and 5 tokens per call.
 - `Translator.endInput()` ends a file's input: one LM step whose 16 source codes are all the
   source EOS (`card`) while Mimi codes a silent frame, as `file_mode.translate` does.
-- `Sources/hibiki/` is the macOS CLI: `translate` mirrors `inference/main.py` (the clip
+- `Sources/hibiki/` is the macOS CLI (`--direction vi-en|en-vi`, required by a model with the
+  direction table and refused by one without): `translate` mirrors `inference/main.py` (the clip
   zero-padded to whole frames, `endInput`, silence to 250 frames after the clip, stop at the
   first frame after `endInput` with the text EOS, seed 299792458; it has no quiet stop, so it
   runs the whole tail where main.py stops after 5 s without a word once the source has ended,

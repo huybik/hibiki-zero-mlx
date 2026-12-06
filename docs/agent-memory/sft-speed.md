@@ -8,6 +8,11 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Fast path](#fast-path) ·
 The trainer itself is in [sft-training](sft-training.md); the pod procedure in
 [docs/finetune.md](../finetune.md).
 
+The H100 and the RTX 5090 keep separate code paths (user, 2026-12-05: "we should separate code path for h100 and
+5090 dont mix them"): an H100 lever lives in code the 5090's path does not run. The 5090's levers (`--bf16-adamw`,
+the Blackwell `--fp8` kernels, `--park-states`; [sft-speed-5090](sft-speed-5090.md)) are flags the H100 may take
+too, as the user then allowed (`upstream_stable` runs `--bf16-adamw`, [upstream-sft](upstream-sft.md#speed)).
+
 ## Fast path
 
 `lm_training.install()` (run when `model` is imported) replaces six things in moshi 0.2.13
@@ -37,32 +42,30 @@ with the same math on the same weights:
   shape class, and past the limit a function's new variants run eagerly for the rest of the
   process. Training builds two graphs of `_rms_norm` (the LM's output norm); a process that
   resumes, validates, trains and validates again built 8 (2026-11-03, H200 NVL);
-- non-streaming CUDA `MimiModel.encode` dispatches to `training.cache.mimi_cuda.FastMimiEncoder.from_moshi`,
-  and `MimiModel._apply` clears `_fast_encoder` when Mimi moves
-  to CPU so parking Mimi during training frees GPU weights immediately. Together with batched CUDA
-  `rooms.room_codes` (`ROOM_BATCH_CUDA = 8`) and batched causal `generation.decode_wavs`
-  (`MIMI_DECODE_CHUNK_CUDA = 8`, `MIMI_CHUNK_ROWS_CUDA = 16`), RTX 5090 measurements (2026-11-28,
-  box `62513802`): `MimiModel.encode(8 × 16 s)` runs at `8.01 ms` (`15,976× RT`), `rooms.room_codes`
-  (32 × 40 s rooms) drops `2.577 s → 0.477 s` (**5.40×**, `cb0 = 99.93%`), and `decode_wavs(8 rows)`
-  drops `857.2 ms → 244.2 ms` (**3.51×**, `max_diff = 1.86e-4`).
+- non-streaming CUDA `MimiModel.encode` runs `training.cache.mimi_cuda.FastMimiEncoder.from_moshi`
+  (8 × 16 s in 8.01 ms on the RTX 5090, 15,976× real time; `rooms.room_codes`' batches of 8 use it,
+  [noisy-source](noisy-source.md#speed)), and `MimiModel._apply` drops `_fast_encoder` when Mimi
+  moves to the CPU, so parking Mimi frees its GPU weights at once. `generation.decode_wavs` decodes
+  8 rows at a time on CUDA (`MIMI_DECODE_CHUNK_CUDA`, causal; Mimi encodes 16,
+  `MIMI_CHUNK_ROWS_CUDA`): 857.2 → 244.2 ms for 8 rows (3.51×, within 1.86e-4; RTX 5090, 2026-11-28,
+  box 62513802).
 
-**A generation step's attention** (2026-11-25, RTX 5090, the heads student at 320 rows of 1,208
-steps): moshi reads the whole cache at every step, 37.7 of the 46.2 ms of kernels a step (profiled,
-eager; 43.7 ms of wall with CUDA graphs); narrowed, the whole rollout takes 19.2 s instead of 52.8
-(15.9 against 43.7 ms a step), the peak unchanged (23.4 GiB). Only the layout, no narrowing: 29.9 s.
-Seeded rollouts are token for token the same, with CUDA graphs on: the student at 320 rows, the 3B
-at 32, and all 7,375 outputs of the 13 test sets (`eval.py`, batch 64; its generation 259.5 →
-170.7 s). Its contract: only `LMGen` steps it, one frame a call, rows in sync and the context fixed
-while streaming (`support_out_of_sync` and steps past the cache's ring keep moshi's). In a GRPO run
-(`both_heads_z2` 921–1,200) a window's generation took ~107 s instead of ~257: 16.9 s an update
-instead of 24.3. That narrowing read whole widths of 64 slots through SDPA with a boolean mask
-(`fmha_cutlassF` 64×128, 49% of a slices GRPO's CUDA time) and captured the graph again at each
-width; the Triton kernel since (2026-11-28, RTX 5090) reads the exact count on the device, one
-graph for the whole stream: one layer's attention 18.5 / 100 / 195 µs at 64 rows of 100 / 600 /
-1,200 written slots (SDPA's 60 / 210 / 388), 945 at 320 rows of 1,200 (1,503), within 1e-3 to 4e-3
-of it in bf16. The slices release's free-running validation on the seven sets (`eval.py`, batch 64,
-seed 47) took 234 s instead of 254, its scores within sampling noise (chrF −0.4 to +0.8 a set,
-speaker similarity and HNR within 0.01 and 0.1 dB; records in
+**A generation step's attention**: moshi reads the whole KV cache at every step, 37.7 of the 46.2 ms
+of kernels a step (RTX 5090, the heads student at 320 rows of 1,208 steps, 2026-11-25; profiled
+eager, 43.7 ms of wall with CUDA graphs). Narrowed to the written slots, that rollout took 19.2 s
+instead of 52.8 (15.9 against 43.7 ms a step; the layout alone, no narrowing, 29.9 s) at the same
+23.4 GiB peak, and a GRPO window's generation (`both_heads_z2` 921–1,200) ~107 s instead of ~257
+(16.9 s an update instead of 24.3). Seeded rollouts are token for token the same, with CUDA graphs
+on: the student at 320 rows, the 3B at 32, and all 7,375 outputs of the 13 test sets (`eval.py`,
+batch 64; its generation 259.5 → 170.7 s). Its contract: only `LMGen` steps it, one frame a call,
+rows in sync and the context fixed while streaming (`support_out_of_sync` and steps past the cache's
+ring keep moshi's). The Triton kernel (2026-11-28) reads the written count on the device, so one
+CUDA graph serves the whole stream (SDPA over 64-slot widths with a boolean mask needed a capture a
+width): one layer's attention takes 18.5 / 100 / 195 µs at 64 rows of 100 / 600 / 1,200 written
+slots (SDPA's 60 / 210 / 388), 945 at 320 rows of 1,200 (1,503), within 1e-3 to 4e-3 of SDPA in
+bf16. The slices release's free-running validation on the seven sets (`eval.py`, batch 64, seed 47)
+took 234 s instead of 254, its scores within sampling noise (chrF −0.4 to +0.8 a set, speaker
+similarity and HNR within 0.01 and 0.1 dB; records in
 `/Volumes/data/hibiki-zero-evals/box-62513802/wide-slices-opt-2026-11-28/`).
 
 Checked against moshi as shipped (2026-11-03, H100 NVL): fp32 loss equal, logits within 1.7e-6
@@ -98,8 +101,7 @@ Measured on one H100 NVL (400 W, at its power limit) on 16 shards' real batches,
     (~12 ms a step): 285.8 ms of kernels a step against 271.8. Only the main transformer's linears
     convert; the depformer's 16 per-codebook steps hold about as much matmul work, and at ~4,000
     tokens a batch the casts cost more than FP8's matmuls save: matmuls stay bf16;
-  - math attention in the depformer 13,381; clipping inside fused AdamW through its
-    `grad_scale` (GradScaler's private hook) 13,584, +1.3%, not adopted;
+  - math attention in the depformer 13,381 (the clip inside fused AdamW: below);
   - `torch.compile(lm.transformer, dynamic=True)`: 14,390 (+7.3%, 1.5 GiB less), but two of its
     frames recompiled per batch shape up to the limit of 64 (warm-up 484 s, not 89).
 - 8-bit AdamW moments (bitsandbytes 0.50.2 `AdamW8bit`; PR #111, closed 2026-11-13) on the 700 W
@@ -121,23 +123,38 @@ Measured on one H100 NVL (400 W, at its power limit) on 16 shards' real batches,
   14,682 frames/s against 13,838 (+6.1%), 73.1 GiB reserved against 75.1, the same loss.
   Dynamo compiles it twice (batches under 4,096 frames get their own graph, an inductor fusion
   guard), so the 200 warm-up steps took 137 s against 126.
-- A warm step on the 700 W H100 SXM (2026-11-10, 4,608 frames, the dense loss; torch.profiler over
-  10 steps of 16 tranche and `en_speech` shards): 271.8 ms of kernels a step against 273.6 ms of
-  wall (the GPU 99% busy): matmuls ~45% (~600 TFLOP/s), fused AdamW 12.4% (33.6 ms; 84 GB moved:
-  memory-bound), the clip's norm and scale 5.3% (14.3 ms), the depformer's attention ~6%. Bench:
-  15,321 frames/s at 0.2697 s a step (steps 151–300). Round 4's 8,192-frame batches in
-  gradient-accumulated slices: 14,330 frames/s in slices of 3,584 (−6.5%), 14,115 in 3,072; whole
-  4,096-frame batches accumulated two to an update ran out of memory. Their profile (513 ms of
-  kernels an update against 529 ms of wall): each slice after the first adds its gradients into
-  the fp32 `.grad` (12 GB read twice and written once, ~29 ms an update over ~2 more slices), about
-  what halving the optimizer's share saves, and the slices are smaller than 4,608 batches (a
-  1,424-frame stream often alone in the last). So on the 80 GB card 4,608 is the fastest update;
-  8,192 cost ~6.5% (the two-way run's). SFT updates on 4,608 since, at a lower peak
+- A warm step on the 700 W H100 SXM (2026-11-10, 4,608 frames, the dense loss, 16 tranche and
+  `en_speech` shards): 15,321 frames/s at 0.2697 s a step (steps 151–300), 271.8 ms of kernels
+  against 273.6 of wall. Round 4's 8,192-frame batches in gradient-accumulated slices ran 14,330
+  frames/s in slices of 3,584 (−6.5%), 14,115 in 3,072; whole 4,096-frame batches accumulated two to
+  an update ran out of memory. Each slice after the first adds its gradients into the fp32 `.grad`
+  (12 GB read twice and written once, ~29 ms an update over ~2 more slices), about what halving the
+  optimizer's share saves, and the slices are smaller than 4,608 batches (a 1,424-frame stream often
+  alone in the last). So with fp32 AdamW 4,608 is the 80 GB card's fastest update; 8,192 cost ~6.5%
+  (the two-way run's). SFT updates on 4,608 by default since, at a lower peak
   ([sft-training](sft-training.md#trainer); user, 2026-11-13), and `train.py` has no micro-batches.
-- What is left (warm profile, H200 NVL): matmuls 59% of GPU time, compiled kernels 16%, fused
-  AdamW 8% and the grad norm 4% (bandwidth-bound: 87 GB per step), copies 5.5%, eager
-  elementwise 3%; the GPU idles 4%, and the loader takes 0.15 ms per step. The first step of
-  each new batch shape also builds cuDNN attention plans (~75 ms).
+- **The H100 SXM from upstream's start (2026-12-05, box 64159564, 700 W)**: 4,608-frame updates on the tranche's
+  PhoAudiobook and viVoice, torch.profiler over steps 200–210 (a box-only wrapper counting `AdamW.step`; no `nsys`
+  in the image). 0.2559 s a step over 101–200, 70.1 GiB peak, batches 89% full (4,117 padded frames, 99.1% of them
+  real). Kernels 246.8 ms a step against 260 of wall; the idle gaps 4.3 ms, mostly cuDNN attention plans for unseen
+  batch shapes:
+
+  | Kernels | ms a step | Share |
+  |---|---:|---:|
+  | matmuls (1,101 a step; ~785 TFLOP/s by the 3.53B weights a token uses, 79% of bf16 peak) | 124.3 | 50.3% |
+  | compiled (Triton: SiLU gating ~15, weight casts ~7, norms ~5, concatenations ~2.4, log-softmax ~1.7) | 49.5 | 20.0% |
+  | fused AdamW (87 GB at ~2.9 TB/s) | 30.0 | 12.1% |
+  | the clip's scale and the gradient norm | 8.7 + 4.1 | 5.2% |
+  | eager elementwise, attention (cuDNN's sm90 flash), embeddings, copies, memsets | ~28 | ~11% |
+
+  The depformer holds separate weights for each of its 16 steps (6 layers of 1,024): ~1.6B of the 3.13B parameters
+  and as many FLOPs a token as the main transformer, in ~770 small GEMMs a step.
+  - The clip inside fused AdamW (`train.py` sets its `grad_scale`): the scale's pass goes (−8.7 ms), but the kernel
+    then writes the unscaled gradients back (+4.8 ms): 0.2519 s a step (−1.6%), losses equal to 4 digits by step 200.
+  - The 5090's levers on it (`--fp8` slower, `--bf16-adamw` faster and room for 8,192-frame batches):
+    [upstream-sft](upstream-sft.md#speed).
+- The first step of each new batch shape builds cuDNN attention plans (~75 ms); the loader takes
+  0.15 ms a step (H200 NVL).
 - Generation (`LMGen`, ms per step at batch 16/32/64): fp32 57/93/164, bf16 31/47/80, bf16 with
   GQA 16/18/22.
 
@@ -156,26 +173,24 @@ The same benchmark by GPU (one epoch is about 131,700 steps at batch_frames=4608
 
 - The H200 NVL drew 536 W on average at 1,705 MHz (1,785 max) and 58 °C: under its 600 W limit.
 - **A run's length from its hours** (4,608-frame updates): ~15.6 updates an hour of source
-  (`full_epoch4e`: 131,659 for 8,456 h) and ~1.21 h of the 700 W SXM per 1,000 h with its
-  validation (05:51–16:05 UTC). Count hours, not another run's updates: `twoway_sft`'s 287,558
-  were of 8,192 frames (a 2026-11-23 estimate read them as 4,608 and came out 1.8× short). An
-  `en_speech` or tranche row's stream costs about the same either way, so a two-way pass costs
-  twice its `vi-en` part ([teacher-next](teacher-next.md#time-disk-and-box)).
+  (`full_epoch4e`: 131,659 for 8,456 h) and ~1.21 h of the 700 W SXM per 1,000 h with its validation
+  (05:51–16:05 UTC). Count hours, not another run's updates: `twoway_sft`'s 287,558 were of 8,192
+  frames. An `en_speech` or tranche row's stream costs about the same either way, so a two-way pass
+  costs twice its `vi-en` part ([teacher-next](teacher-next.md#time-disk-and-box)).
 - **RTX 5090 (32 GB, sm_120, $0.511/h)**: 3B SFT and student distillation on a 32 GB card
   (`--bf16-adamw`, `--fp8`, the FP8 kernels, the slices' distillation kernels) are in
   [sft-speed-5090](sft-speed-5090.md).
-- **H200 SXM, alone on the GPU (2026-11-09; round 4's caches, steps 200–300 after warm-up, at
-  ~690 W of its 700 W cap, 99–100% busy)**: kernels of 10 warm steps at 4,608: matmuls 48.6%, fused
-  AdamW and the clip's scaling 11.7%, the depformer's attention 6.4%, the loss's boolean-mask gather
-  (IndexBackward, index_put) 4.5%. The loss now weighs masked positions 0 over the full logits in a
-  compiled CE (`losses.token_ce`): +4.5%. It replaced the indexed loss everywhere on 2026-11-10
-  (validation ran the indexed one until then): on three validation batches the losses equal the
-  indexed ones to 1e-7 and teacher-forced validation to 1e-6, and its bf16 gradients sit as far
-  from an fp32 reference as the previous kernel's (per-parameter norms: median 1.2e-3, max 9–17%,
-  both). Then by
-  `--batch-frames` (dense loss): 4,608 ~16,600 frames/s at 72.7 GiB; 8,192 18,420 at 97 GiB;
-  12,288 19,360 at 124.7 GiB. Round 4 runs 8,192 (12,288's +5% leaves ~16 GiB for validation).
-  Power-bound: only less work per frame helps from here.
+- **H200 SXM, alone on the GPU (2026-11-09; round 4's caches, steps 200–300 after warm-up, at ~690 W
+  of its 700 W cap, 99–100% busy)**: kernels of 10 warm steps at 4,608: matmuls 48.6%, fused AdamW
+  and the clip's scaling 11.7%, the depformer's attention 6.4%, the loss's boolean-mask gather
+  (IndexBackward, index_put) 4.5%. So the loss weighs masked positions 0 over the full logits in a
+  compiled CE (`losses.token_ce`), +4.5%: on three validation batches its losses equal the indexed
+  ones to 1e-7 and teacher-forced validation to 1e-6, and its bf16 gradients sit as far from an fp32
+  reference as the indexed kernel's (per-parameter norms: median 1.2e-3, max 9–17%, both). By
+  `--batch-frames` (dense loss): 4,608 ~16,600 frames/s at 72.7 GiB; 8,192 18,420 at 97 GiB; 12,288
+  19,360 at 124.7 GiB. Round 4 ran 8,192 (12,288's +5% leaves ~16 GiB for validation). Power-bound:
+  only less work per frame helps from here. `--batch-frames` is a resume key: a resume keeps its
+  run's.
 - **RTX PRO 6000 Blackwell Workstation Edition** (600 W, 96 GB, sm_120; 2026-11-19, Vast
   61345966). It runs the trainer unchanged; `h100.sh` accepts it.
   - The card: bf16 GEMMs at the model's shapes reach 380–444 TFLOP/s, FP8 (`torch._scaled_mm`,
@@ -203,38 +218,25 @@ The same benchmark by GPU (one epoch is about 131,700 steps at batch_frames=4608
     H100 ([phone-student](phone-student.md#checks)).
   - The heads student at 16 codebooks: 0.694 s a step (+23%; 16,900 frames/s) and a 50.9 GiB peak,
     the teacher's depformer now running all 16 steps ([student-heads](student-heads.md#speed)).
-- **H200 batch_frames lever (2026-11-09, estimate before the measurement above)**: default 4608; H200 has 141 GB VRAM vs H100's 80 GB.
-  Increasing batch_frames amortizes fixed per-step costs (AdamW 8%, grad norm 4%, copies 5.5% ≈ 17.5%
-  of step time) over more frames. At 8192 (1.78×): peak ≈ 93 GiB (48 GiB param+opt + 45 GiB
-  activations), validation headroom ~11 GiB → total ~104 GiB, expected +~14% throughput. Round 4b
-  (full_epoch4b) uses `--batch-frames 8192`. Do not use this batch_frames to resume from a run that
-  used 4608: batch_frames is a RESUME_KEY in run_config.json and must match.
-
-- Of four H100 SXM pods rented on 2026-11-03, the three on EPYC 9454 hosts (Germany, Latvia)
-  were capped at 500 W; the capped one benchmarked sat at its limit 99% of the time, at a mean
-  798 MHz SM clock (1,980 max), with no allocator retries. The uncapped one (Australia) drew
-  577 W at 1,887 MHz and 63–68 °C under load. `nvidia-smi -q -d POWER` shows a pod's limit.
-- An 80 GB card fits: CUDA sees 79.2 GiB of it and the allocator gets 78.7 GiB. Training
-  peaked at 73.6 GiB allocated and 75.1 GiB reserved there before the compiled main transformer,
-  and translating FLEURS dev with an 8 s tail at 74.4 GiB; with it, 71.6 and 73.1 GiB on both
-  the H200 NVL (where main also reserved 75.1) and the 700 W SXM, with no allocator retries. The
-  validation's bf16 generator sits in moshi's reference cycles, so only `gc.collect()` frees its
-  5.8 GiB: without it the first training step after a validation ran out of memory there
-  (76.8 GiB allocated), which a 141 GB card hides.
-- About 33 GiB of that 74.4 GiB was Mimi coding all 64 rows at once in fp32 (0.8 GiB per 40 s
-  row, measured on CPU). With the 20 s tail FLEURS dev's biggest batch (64 rows of up to 17 s)
-  would have needed about 89 GiB in total, so Mimi codes a batch in chunks of rows (16 on CUDA,
-  `generation.MIMI_CHUNK_ROWS_CUDA`) and validation should peak well below training.
-- Since 2026-11-03 validation also translates the 360 `en-vi-val` rows (54 minutes of speech)
-  in the same batches as FLEURS dev: 12 batches instead of 6, the biggest 64 rows of up to
-  22.1 s and the last 17 rows of up to 32 s, at most 4,918 generation steps against 2,647.
-- The second run's validation at step 18,000 (H100 SXM, 2026-11-04; five sets, 1,081 rows,
-  moshi's full KV cache) took 5.5 min, peaking at 76.1 GB in use (nvidia-smi):
-  - the teacher-forced pass took ~110 s with the GPU mostly idle, bound by the pod's 7.7-CPU
-    quota, of which an upload took 1.3;
-  - generation took 157 s in 17 batches, at 64.6 GB, with CPU gaps between batches.
-- From step 36,000 the same validation runs with the batch-sized KV cache (below): 212 s, not
-  330 (2026-11-04).
+- A host can cap an H100 SXM at 500 W (three of four pods on 2026-11-03, all on EPYC 9454 hosts):
+  the capped one sat at its limit 99% of the time at a mean 798 MHz SM clock (1,980 max), with no
+  allocator retries; an uncapped one drew 577 W at 1,887 MHz and 63–68 °C. `nvidia-smi -q -d POWER`
+  shows a pod's limit.
+- An 80 GB card fits: CUDA sees 79.2 GiB of it and the allocator gets 78.7 GiB. Training with the
+  compiled main transformer peaks at 71.6 GiB allocated and 73.1 reserved (H200 NVL and 700 W SXM,
+  no allocator retries; 73.6 and 75.1 before it). The validation's bf16 generator sits in moshi's
+  reference cycles, so only `gc.collect()` frees its 5.8 GiB: without it the first training step
+  after a validation ran out of memory there (76.8 GiB allocated), which a 141 GB card hides.
+- Mimi coding a batch's 64 rows at once in fp32 took ~33 GiB (0.8 GiB per 40 s row, on CPU; FLEURS
+  dev's biggest batch would need ~89 GiB in all with the 20 s tail), so it codes a batch in chunks
+  of rows (16 on CUDA, `generation.MIMI_CHUNK_ROWS_CUDA`) and validation peaks well below training.
+- FLEURS dev and the 360 `en-vi-val` rows (54 minutes of speech; the default `--eval-pairs`) make 12
+  batches, the biggest 64 rows of up to 22.1 s and the last 17 rows of up to 32 s: at most 4,918
+  generation steps.
+- The second run's validation (H100 SXM, 2026-11-04; five sets, 1,081 rows) took 212 s with the
+  batch-sized KV cache, 330 with moshi's full one (peaking at 76.1 GB in use). Its teacher-forced
+  pass took ~110 s with the GPU mostly idle, bound by the pod's 7.7-CPU quota (an upload took 1.3 of
+  it).
 - Training holds 76 GB of the 80, so validation cannot run beside it.
 - On an idle H100 with `eval.py`, the KV cache sized to the batch's steps
   ([sft-evaluation](sft-evaluation.md#side-tools)) cut the five sets' generation from 151 to 109 s
@@ -244,9 +246,8 @@ The same benchmark by GPU (one epoch is about 131,700 steps at batch_frames=4608
   1,429 streams on the capped SXM against 83 s on fp32 weights without it; the loss moves by
   0.01% and PAD accuracy by 1 point (base model). Loader workers save nothing: assembling the
   300 batches takes 0.8 s.
-- Translating FLEURS dev (bf16, batch 64, 8 s tail, 1,747 steps): 42 s on the H200 NVL,
-  48–53 s on the capped SXM. Batch 96 takes 34 s but 100.3 GiB. Before these changes (fp32,
-  batch 16) it took 382 s.
+- Translating FLEURS dev (bf16, batch 64, 8 s tail, 1,747 steps): 42 s on the H200 NVL, 48–53 s on
+  the capped SXM. Batch 96 takes 34 s but 100.3 GiB.
 - Translating FLEURS dev alone on the idle 700 W SXM (run 2's final model, `eval.py
   --text-only`, `--seed 43`, 20 s tail; 2026-11-04), by `--batch-size`:
 

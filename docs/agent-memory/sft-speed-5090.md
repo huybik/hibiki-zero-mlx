@@ -26,6 +26,10 @@ RTX 5090: 32 GB, sm_120, $0.511/h, ~515 W (2026-11-26, box 62513802). Full-model
   - `bf16_adamw`: 22,466 fr/s (+26%), 12.96 GiB, `mean_last10=2.2132` (`mean|diff|=0.00033`,
     `last10=+0.00001`);
   - `bf16_adamw + --fp8`: `mean_last10=2.2152` (`+0.00207`, slower on small student batches).
+  - From a bf16 weight (upstream's, any bf16 export) `--fp8` misleads: 0.45% of its weights sit exactly on an FP8
+    rounding tie, and the first tiny update tips them all downhill a whole FP8 step, so the FP8 loss drops ~0.9
+    while the bf16 model barely moves (H100, 2026-12-05, [upstream-sft](upstream-sft.md#speed)). The parity above
+    started from fp32-trained weights.
 - **Selective checkpointing (`--grad-checkpoint --grad-checkpoint-layers N`) and `--fp8`**
   (`training/finetune/fp8_linear.py`, rowwise E4M3 `torch._scaled_mm` on the main transformer's
   linears, and a depformer's or its slices' with `depformer_in`, in training): whole-loop compiled

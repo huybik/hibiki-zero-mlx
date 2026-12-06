@@ -20,7 +20,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   it trains from there: cosine 0.945 to PAD's after round 3, 0.88 after round 4. `eval.py`, the
   trainers' validation and a resumed pair keep a checkpoint's own row; a tool that loads a
   checkpoint through `get_moshi` resets it. Only the frames after a sampled EOS can differ, and
-  evaluation cuts a row's text at its first EOS (found 2026-11-10).
+  evaluation cuts a row's text at its first EOS.
 - Inputs are one or more `--cache-dir` grounded caches plus one or more `--val-cache-dir`
   (each direction's, each the others' pair; each is planned and scored apart), and every row's
   pair in the other direction, from those or from `--pair-cache-dir` ([Target
@@ -53,17 +53,17 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   speaks (earlier models kept talking into the silence after a file ended). The last row keeps the
   source and text EOS, as upstream models termination, and the source after its EOS holds encoded
   silence, as upstream inference feeds there (`-1`, an empty input, never comes at inference). A
-  tenth of the streams (`streams.SINGLE_ROW_STREAMS`, from 2026-11-04) hold one row, lead to both
-  EOS, as a single-sentence evaluation feeds it: the first run, on 30–120 s streams only, never saw
-  the source end after one sentence and never ended a third of the FLEURS rows.
+  tenth of the streams (`streams.SINGLE_ROW_STREAMS`) hold one row, lead to both EOS, as a
+  single-sentence evaluation feeds it: the first run, on 30–120 s streams only, never saw the source
+  end after one sentence and never ended a third of the FLEURS rows.
 - Late starts: 5% of rows, in any stream (`streams.LATE_START`), start their target at a frame drawn
   from [half the source, 1 s past its end] instead of their start ([Target timing](#target-timing))
   when that is later; one that would push its stream past the longest keeps its start. The cache
   draws every delay from U[0, 0.5 × the source's duration] (`cache.rows.target_delay_s`), so a first
-  word rarely comes after its source has ended: measured on the box (2026-11-11, 12 packs a cache),
-  0.04% of the GigaSpeech 2 and `en-vi` validation rows, 0.87% of the `en_speech` train rows and
-  1.7% of the `vi-en` validation rows (2.6% of its CV27 rows, 0% of its Libriheavy ones: the English
-  Common Voice clip's own leading silence). Planned into streams, where a target also waits for the
+  word rarely comes after its source has ended: on the box (12 packs a cache), 0.04% of the
+  GigaSpeech 2 and `en-vi` validation rows, 0.87% of the `en_speech` train rows and 1.7% of the
+  `vi-en` validation rows (2.6% of its CV27 rows, 0% of its Libriheavy ones: the English Common
+  Voice clip's own leading silence). Planned into streams, where a target also waits for the
   previous one, 8% of `vi-en` validation rows had their first word after the source, 0.05% of
   `en-vi` ones. A model whose start slipped past a short clip's end then stayed silent through the
   evaluation's 20 s tail: the two-way run at step 36,000 left 16 of FLEURS-vi dev's 361 rows and 48
@@ -75,8 +75,8 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   as continuous speech gives; rows with a first word after their source go from 0.05% to 1.2%
   (`en-vi`) and 8.0% to 10.2% (`vi-en`), while the median onset moves ~0.1 s (`en-vi` 2.00 → 2.08 s,
   `vi-en` 2.80 → 2.88 s). Starts slipping more than ~1.5 s past an `en-vi` source stay unseen: if
-  short clips still go silent, widen `LATE_START_FRAMES`. Late starts change every stream plan, the
-  teacher-forced validation streams included, so validation losses do not compare across them.
+  short clips still go silent, widen `LATE_START_FRAMES`. Late starts and single-row streams change
+  every plan, the validation streams' too, so validation losses do not compare across either.
 - The MLX and Swift runtimes end a file's input as the evaluation does (the source EOS, then up
   to 20 s of silence, stopping at the text EOS), so a start in the silence after a short clip has
   the same room there as in training's validation ([mlx-inference](mlx-inference.md#runtime)).
@@ -96,35 +96,33 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   Mimi's 10 s context). Encoding each clip after a silence pre-roll would be the full fix (a
   Mimi-only re-encode, about half the cache build).
 - The plan is drawn once with `--seed` (42); streams are length-sorted and grouped into batches of
-  at most `--batch-frames` (4,608, as 16 rows of 288 frames before) padded frames (cost tracks
-  frames, not rows: attention is ~2.5% of compute at 1,500 frames), whose order is shuffled once;
-  every epoch replays it, and resume skips the planned batches. Each batch is one update, computed
-  whole: 4,608 frames fit an 80 GB card, round 4's 8,192 need ~97 GiB (the H200; the two-way run
-  sliced them on the H100, 6.5% slower, and `train.py` has no accumulation since:
-  [sft-speed](sft-speed.md)). Two whole 4,096-frame batches accumulated ran out of memory there: the
-  first's 12 GB of fp32 gradients stay while the second's activations build. Validation streams and
-  their batch order use the fixed `VALIDATION_SEED`, so `validate.py` scores the same streams and
-  `--val-batches` takes a random subset of each cache's.
+  at most `--batch-frames` (4,608) padded frames (cost tracks frames, not rows: attention is ~2.5%
+  of compute at 1,500 frames), whose order is shuffled once; every epoch replays it, and resume
+  skips the planned batches. Each batch is one update, computed whole: 4,608 frames fit an 80 GB
+  card, round 4's 8,192 need ~97 GiB with fp32 AdamW (the H200; the two-way run sliced them on the
+  H100, 6.5% slower, and `train.py` has no accumulation since: [sft-speed](sft-speed.md)). Two whole
+  4,096-frame batches accumulated ran out of memory there: the first's 12 GB of fp32 gradients stay
+  while the second's activations build. Validation streams and their batch order use the fixed
+  `VALIDATION_SEED`, so `validate.py` scores the same streams and `--val-batches` takes a random
+  subset of each cache's.
 - Multi-row streams run 68 s median (p10 37, p90 104), 6 rows each, with 21% of the Vietnamese
   side silent; the 2 s overhang cap binds at the median join. Batches hold 4 streams median,
   filling 98.9% of the padded frames and 88.5% of the 4,608-frame budget (6,152 rows of four
   shards, 2026-11-02, before single-row streams).
-- Single-row streams changed every plan, the validation streams' too, so teacher-forced
-  validation losses do not compare across that change (2026-11-04).
-- Rows load from per-shard packs (`packs.pack_shard`: one flat int32 `codes.bin` plus an
-  index and each row's doc and seq, in `<cache-dir>/.packed/<shard>/`, rebuilt when a shard's
-  size or mtime changes or `PACK_VERSION` does: 7 since each pack lists its OCR-damaged rows, 6
-  the rows its build rejected for the frame grids, both 2026-11-22, [Target timing](#target-timing); 5 recorded its shard's
-  direction and tokenizer and the rows' text tracks in `text.bin`, [two-way](two-way.md)),
-  memory-mapped with `torch.from_file`, which keeps no file descriptor (numpy's memmap holds one
-  per shard, past the 1,024 limit). Packing all 1,832 shards takes ~30 s on 32 forked workers;
-  a start then loads the rows in 9 s with 3 GiB resident, against 455 s and ~75 GiB unpickling
-  the shards. The trainer reads only packs: `python -m training.finetune.packs --drop-shards
-  DIR...` packs and then deletes the shards (only once the Hub lists them), marking each pack
-  `dropped`. A pack so marked loads without its shard if it is of the current `PACK_VERSION` (a
-  new version needs the shard fetched again); one left without its shard any other way raises, so
-  deleting a shard never leaves its rows in a run unnoticed. A dropped shard keeps its place in the
-  name order, so the plan does not change. `--num-workers` (4) assemble streams in the background.
+- Rows load from per-shard packs (`packs.pack_shard`, in `<cache-dir>/.packed/<shard>/`: one flat
+  int32 `codes.bin` plus an index, each row's doc and seq, the rows' text tracks in `text.bin` and
+  the shard's direction and tokenizer ([two-way](two-way.md)), the rows its build rejected for the
+  frame grids and its OCR-damaged ones ([Target timing](#target-timing)); rebuilt when a shard's
+  size or mtime changes or `PACK_VERSION` (7) does), memory-mapped with `torch.from_file`, which
+  keeps no file descriptor (numpy's memmap holds one per shard, past the 1,024 limit). Packing all
+  1,832 shards takes ~30 s on 32 forked workers; a start then loads the rows in 9 s with 3 GiB
+  resident, against 455 s and ~75 GiB unpickling the shards. The trainer reads only packs: `python
+  -m training.finetune.packs --drop-shards DIR...` packs and then deletes the shards (only once the
+  Hub lists them), marking each pack `dropped`. A pack so marked loads without its shard if it is of
+  the current `PACK_VERSION` (a new version needs the shard fetched again); one left without its
+  shard any other way raises, so deleting a shard never leaves its rows in a run unnoticed. A
+  dropped shard keeps its place in the name order, so the plan does not change. `--num-workers` (4)
+  assemble streams in the background.
 - Defaults:
   - 1 epoch (`--max-steps` overrides);
   - 4,608-frame batches at peak LR 2.25e-6 (user, 2026-11-13): round 4's 3e-6 at 8,192 frames
@@ -155,15 +153,13 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
     shortest first in batches of `--eval-batch-size` 64 that mix the sets, each batch generated
     until every row ends or 20 s past its longest row: at most 4,918 generation steps. Mimi codes 16
     rows at a time on CUDA (`generation.MIMI_CHUNK_ROWS_CUDA`; 8 elsewhere, `MIMI_CHUNK_ROWS`).
-- Precision: fp32 master weights, bf16 autocast, TF32 matmul "high". On 32 GB GPUs (RTX 5090),
-  `--bf16-adamw` keeps 2D+ weights, gradients, and AdamW moments in bf16 with fused Triton
-  stochastic rounding and fused gradient clipping (1D norms/scales stay fp32; 8 bytes/param),
-  paired with `--grad-checkpoint` (optionally `--grad-checkpoint-layers N`), `--park-states`, and
-  optional `--fp8` (rowwise E4M3 on the main transformer's and a depformer's linears) ([sft-speed-5090](sft-speed-5090.md)).
-  Batches pad to 16-frame buckets (`streams.FRAME_BUCKET`), and training requires torch compile
-  (moshi's and `lm_training`'s), meaning `NO_TORCH_COMPILE` must be unset. `training.finetune` is
-  CUDA-only (`train.py` has no device flag); the `training.en_vi_dataset` and `training.cache` steps, the cache build included
-  ([sft-data-caches](sft-data-caches.md)), run on the Mac.
+- Precision: fp32 master weights, bf16 autocast, TF32 matmul "high"; for a 32 GB card (RTX 5090)
+  `--bf16-adamw` keeps weights, gradients and AdamW's moments in bf16 (8 bytes a parameter), beside
+  `--grad-checkpoint`, `--park-states` and `--fp8` ([sft-speed-5090](sft-speed-5090.md)). Batches
+  pad to 16-frame buckets (`streams.FRAME_BUCKET`), and training requires torch compile (moshi's and
+  `lm_training`'s), meaning `NO_TORCH_COMPILE` must be unset. `training.finetune` is CUDA-only
+  (`train.py` has no device flag); the `training.en_vi_dataset` and `training.cache` steps, the
+  cache build included ([sft-data-caches](sft-data-caches.md)), run on the Mac.
 
 ## Target timing
 
@@ -189,27 +185,27 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   | viVoice | 60% | 1.36, 2.88 s | 2.00 → 2.96 s | 17% | 0.48, 1.36 s | 1.76 → 1.76 s |
 
   No more than 0.04% of targets start after their source ends, as before.
-- `load_rows` leaves out a row whose pair is missing because the other direction's build
-  rejected it for a low alignment score: speech and text disagree (1.2% of those rows; 2.4% of
-  GigaSpeech 2's `vi-en` rows). A row the other build rejected for its frame grids
-  (`cache.timing.CAPACITY_REASONS`: more characters than CTC frames, more tokens than 80 ms
-  frames) is fast or dense speech and sound: it trains at its cached delay, its source untimed
-  (2.8% of GigaSpeech 2's `vi-en` rows, 2.0% of PhoAudiobook's; each pack lists them as
-  `capacity`). The user kept them (2026-11-22: "yes keep them"). The CTC ones came from a length
-  check stricter than the CTC path, fixed in the build ([cache-build](cache-build.md#rows)):
-  re-aligned under it, 232 of 239 GigaSpeech 2 rows it had rejected align (median score 0.93, none
-  over the tail limit), 3 fail the score gate, 4 token timing. Untimed, a kept row can start
-  ahead of its source: by words spread evenly over the clip, 39% of the kept `vi-en` rows and 56%
-  of the `en-vi` ones (the English aligner's rejects) do, by ~0.3 s median, ~0.4% of all rows.
-  The source tail gate can't see a kept row either; it had too little audio for its text, so it
-  is unlikely to babble. Also left out: a row whose pair's target clip is not its source's length
-  within a frame (the delay's rounding), whose id then names another recording (none locally; a
-  shard where every pair is so raises); one whose Vietnamese, its own or its pair's, runs on more
-  than 1.5 s past its last text token (`Aligner.max_tail_s`, 0.7%; the build now rejects these,
-  [cache-build](cache-build.md#rows)); and a Libriheavy row whose English is OCR-damaged
-  (`ocr_damaged`, 1.7%, [en-speech-corpus](en-speech-corpus.md#quality-filters); validation losses
-  do not compare across that drop, 2026-11-22); and, with `--curation`, every row a curation leaves out
-  of its direction ([curation](curation.md)). Its log line counts each and the later starts.
+- `load_rows` leaves out a row whose pair is missing because the other direction's build rejected it
+  for a low alignment score: speech and text disagree (1.2% of those rows; 2.4% of GigaSpeech 2's
+  `vi-en` rows). A row the other build rejected for its frame grids
+  (`cache.timing.CAPACITY_REASONS`: more characters than CTC frames, more tokens than 80 ms frames)
+  is fast or dense speech and sound: it trains at its cached delay, its source untimed (2.8% of
+  GigaSpeech 2's `vi-en` rows, 2.0% of PhoAudiobook's; each pack lists them as `capacity`). The user
+  kept them (2026-11-22: "yes keep them"). The CTC ones came from a length check stricter than the
+  CTC path, since fixed ([cache-build](cache-build.md#rows)): re-aligned, 232 of 239 such GigaSpeech
+  2 rows align (median score 0.93, none over the tail limit), 3 fail the score gate, 4 token timing.
+  Untimed, a kept row can start ahead of its source: by words spread evenly over the clip, 39% of
+  the kept `vi-en` rows and 56% of the `en-vi` ones (the English aligner's rejects) do, by ~0.3 s
+  median, ~0.4% of all rows. The source tail gate can't see a kept row either; it had too little
+  audio for its text, so it is unlikely to babble. Also left out: a row whose pair's target clip is
+  not its source's length within a frame (the delay's rounding), whose id then names another
+  recording (none locally; a shard where every pair is so raises); one whose Vietnamese, its own or
+  its pair's, runs on more than 1.5 s past its last text token (`Aligner.max_tail_s`, 0.7%; the
+  build now rejects these, [cache-build](cache-build.md#rows)); and a Libriheavy row whose English
+  is OCR-damaged (`ocr_damaged`, 1.7%, [en-speech-corpus](en-speech-corpus.md#quality-filters);
+  validation losses do not compare across that drop); and, with `--curation`, every row a curation
+  leaves out of its direction ([curation](curation.md)). Its log line counts each and the later
+  starts.
 - The Vietnamese tail gate: VieNeu sometimes keeps speaking past its text, which the alignment
   score does not see. On Common Voice shard 22's `en-vi` rows (8,019), 109 (1.4%) are loud over
   0.6 s from 1 s past the last token; a tail over 1.5 s flags 2.4% of rows and catches all 109,
@@ -238,19 +234,22 @@ first distillation at 32,000 with the rate still high, which then needed a separ
 decides where to decay when the run is judged, not when it starts (2026-11-21; it matches cosine
 at the same compute, Hägele et al. 2024, arXiv 2405.18392):
 
-- `--schedule constant`: the warmup, then the peak until the run stops (by `--epochs` or
-  `--max-steps`, or stopped by hand when validation stops improving).
-- `--schedule decay`: a new run from one of the constant run's pairs, its model as
-  `--model-weight` and its `trainer_stepNNNNNN.pt` as `--optimizer-state`
-  (`checkpoints.load_optimizer_state`: the trainer file names its model, which must sit beside it
-  under that name and be `--model-weight`, a hard link counting; AdamW's moments continue, the
-  run's own betas and weight decay apply). It requires `--optimizer-state` and
-  `--warmup-fraction 0`, since the moments need no warmup. The rate falls from the peak to 0 as
-  1 − sqrt of the progress over the run's `--max-steps`. The pair is read only at the start, but a
-  running constant run prunes it (`--keep-checkpoints`): hard-link both files, under their own
-  names, into a directory of their own (`weights/<run>_stepNNNNNN/`) and branch from there. Give the
-  decay a new `--seed` for fresh streams, as `student_dep10_anneal` had. Several decays can branch
-  from different pairs of one constant run.
+- `--schedule constant`: the warmup, then the peak until the run stops, by `--epochs`, `--max-steps`
+  or `--patience N`: N validations in a row without a gain of `--min-gain` chrF (0.7 unless given,
+  the noise between two evaluations of one model) on the free-running sets' mean over the last
+  gain's or the previous validation's (`train.stale_validations`; user, 2026-12-06: "apply both
+  rule, either fires should reset the count": the last gain's catches a slow climb, the previous
+  one's a recovery from a dip). A run so ended ends again on restart, before loading the model.
+- `--schedule decay`: a new run from one of the constant run's pairs, its model as `--model-weight`
+  and its `trainer_stepNNNNNN.pt` as `--optimizer-state` (`checkpoints.load_optimizer_state`: the
+  trainer file names its model, which must sit beside it under that name and be `--model-weight`, a
+  hard link counting; AdamW's moments continue, the run's own betas and weight decay apply). It
+  requires `--optimizer-state` and `--warmup-fraction 0`, since the moments need no warmup. The rate
+  falls from the peak to 0 as 1 − sqrt of the progress over the run's `--max-steps`. The pair is
+  read only at the start, but a running constant run prunes it (`--keep-checkpoints`): hard-link
+  both files, under their own names, into a directory of their own (`weights/<run>_stepNNNNNN/`) and
+  branch from there. Give the decay a new `--seed` for fresh streams, as `student_dep10_anneal` had.
+  Several decays can branch from different pairs of one constant run.
 - **Averaging** (`python -m training.finetune.average --out OUT WEIGHT...`): the mean of a run's
   checkpoints (the same tensors and tokenizer; floats averaged in fp32), with the first one's
   metadata and `averaged_from`. Score it as any checkpoint: `eval.py` with the run's
@@ -273,9 +272,8 @@ The fast path (`lm_training`), its measurements and the speed by GPU are in
 codebook 0 was 1/16 of the audio loss and no PAD after the first word had a loss, so nothing taught
 when not to emit a word, and the PhoMT run's length ratio grew 1.06 → 1.28 → 2.05), as weighted sums
 of one kernel, `losses.token_ce`: each target token's cross-entropy over the full logits, 0 where
-the forward's
-mask is off. Training, teacher-forced validation and GRPO's token logprobs (its negative at the
-sampling temperature) all run it, so a change to it needs all three checked
+the forward's mask is off. Training, teacher-forced validation and GRPO's token logprobs (its
+negative at the sampling temperature) all run it, so a change to it needs all three checked
 ([sft-speed](sft-speed.md#by-gpu) has why it is dense):
 
 - Audio: the weighted mean CE over the 16 English target codebooks, codebook 0 (semantic)

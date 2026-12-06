@@ -46,6 +46,12 @@ Its findings, for tuning:
      still pushes the next source later (median gap after a late row 4.8 s against 2.2 s, `vi-en`);
   2. CPU workers compute the rewards as each generation batch lands;
   3. the policy scores every rollout, giving π_old's logprobs.
+- **A direction-toggle model** ([upstream-sft](upstream-sft.md#direction)) is told each stream's direction, under
+  autocast, in its rollouts, π_old's pass, the update and the teacher's forward (`direction.conditions`, which
+  gives a model without the table what moshi gives it; built outside autocast, the table's projection ran in fp32
+  and the first ratio read 1.0009, 0.16% clipped). It takes `--repeat-cache-dir` as its SFT did (the repeat rows'
+  reference is the clip's own text, so the rewards keep the toggle trained) and is evaluated on the repeat sets
+  too, which gate nothing; a model without the table refuses repeat caches.
 - **A phone student** (`--config-path` its cut's config) gets streams cut to its codebooks, as the
   SFT trainer's are: built at the cache's 16, its rollouts heard at its own `dep_q`.
 - **Rooms** (`--room-share` 0.5, `--bank-dir`, which `grpo_launch.sh` fills): half the streams
@@ -104,26 +110,23 @@ Its findings, for tuning:
   a KL anchor: [exposure-bias](exposure-bias.md#anchored-grpo).
 - **Evaluation** runs at update 0 and every `--eval-every` (200) updates, SFT validation's
   free-running pass on `EVAL_PAIRS`' ten sets, both directions (user, 2026-11-10): FLEURS dev both
-  ways, `en-vi-val` and `en-vi-val-en`, each clean and noisy (the last since 2026-11-23), with
-  AdamW's states and a teacher parked on the host (2026-11-24). The
-  first set of each direction selects (`eval_rows.selecting_sets`, by the audio a set is heard in):
-  promotion goes to the best mean chrF over them among checkpoints that pass every set's gates
-  and whose median end offset on each is at most `LATENCY_LIMIT_S` (3 s).
-  The rewards need nothing per direction: a row's reference is its own text track decoded with
-  the run's tokenizer (the start weight's, the Vietnamese swap), Vietnamese for an `en-vi` row.
-  - The limit: quality first (user, 2026-11-22: "latency can be bit more relax"). The start's
-    offset (update 0's) plus 0.5 s blocked every `both_heads_z2` checkpoint, so since 2026-11-25 it
-    is 3 s fixed, both ways and every run (the user asked whether it should be; the agent
-    implemented it and the user has not objected). 3B starts are 2.7–4.1 s (VI→EN) and 3.4–3.7
-    (EN→VI), so update 0 can be late. A silent start no longer stops the run. Blocked is not kept.
+  ways, `en-vi-val` and `en-vi-val-en`, each clean and noisy, with AdamW's states and a teacher
+  parked on the host. The first set of each direction selects (`eval_rows.selecting_sets`, by the
+  audio a set is heard in): promotion goes to the best mean chrF over them among checkpoints that
+  pass every set's gates and whose median end offset on each is at most `LATENCY_LIMIT_S` (3 s). The
+  rewards need nothing per direction: a row's reference is its own text track decoded with the run's
+  tokenizer (the start weight's, the Vietnamese swap), Vietnamese for an `en-vi` row.
+  - The limit: quality first (user, 2026-11-22: "latency can be bit more relax"): 3 s fixed, both
+    ways and every run (2026-11-25, on the user's question), as the start's offset plus 0.5 s
+    blocked every `both_heads_z2` checkpoint. 3B starts are 2.7–4.1 s (VI→EN) and 3.4–3.7 (EN→VI),
+    so update 0 can be late. A silent start does not stop the run. Blocked is not kept.
   - `val_log.jsonl` records each evaluation's `healthy`, `on_time` and `promoted` (now the best).
 - **Length:** `--updates` defaults to the paper's 2,000; a run that stops improving is stopped
   (every evaluation promotes); extending one is by hand ([sft-recovery](sft-recovery.md#checkpoints-and-recovery)).
-- **Losing work:** `hf_sync` uploads only evaluation-step pairs, so a lost pod costs up to
-  `--eval-every` (200) updates. A preemption on the same disk costs at most a window.
-- **Saves** land on window boundaries (`--save-every` 20 updates, and `--updates` a multiple of
-  τ). A resume starts its window again with the same seeds, unique to each window and batch
-  (32-bit, from `SeedSequence((seed, step, batch))`).
+- **Saves** land on window boundaries (`--save-every` 20 updates, `--updates` a multiple of τ): a
+  preemption on the same disk costs at most a window, a lost pod up to `--eval-every` (200) updates,
+  as `hf_sync` uploads only evaluation-step pairs. A resume starts its window again with the same
+  seeds, unique to each window and batch (32-bit, `SeedSequence((seed, step, batch))`).
 - **Reward workers** are forked when the pool starts, before CUDA and any thread (a fork pool
   starts all its workers at the first submit only from Python 3.11, which GRPO requires). They
   hold the launcher's run lock and a pool never notices its parent dying, so each sets
@@ -159,11 +162,11 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   8-bit AdamW states were measured and rejected ([sft-speed](sft-speed.md#measurements)).
 - **The GPU's idle between stages** (2026-11-14, 40 updates from the two-way model, each host step
   timed; `/Volumes/data/hibiki-zero-evals/box-60447659/idle_prof/`): a steady window (20 updates,
-  406 s) idled ~14 s: ~8 s of `gc.collect()` after each generation batch (1.9 s each), ~1 s the
-  one after the window's generator is dropped, 1.9 s moving the states, ~2 s each batch's warm-up
-  and graph capture, 0.4 s `empty_cache`. Without the per-batch collection generation's gaps fell
-  8.4 → 0.7 s a window, but the window's end collection rose 1.1 → 5.2 s (~2.6M objects) and
-  updates spiked to 8–12 s against 6.5–7.1: at best ~1%, inside one run's noise, so it stays.
+  406 s) idles ~14 s: ~8 s of `gc.collect()` after each generation batch (1.9 s each), ~1 s the one
+  after the window's generator is dropped, 1.9 s moving the states, ~2 s each batch's warm-up and
+  graph capture, 0.4 s `empty_cache`. Without the per-batch collection generation's gaps fell 8.4 →
+  0.7 s a window, but the window's end collection rose 1.1 → 5.2 s (~2.6M objects) and updates
+  spiked to 8–12 s from 6.5–7.1: at best ~1%, inside one run's noise, so it stays.
 - **Profile first, on the pod**, with `nvidia-smi` sampled beside it: `python -m
   training.finetune.grpo_profile --cache-dir … --pair-cache-dir … --model-weight START --out-dir …`
   times generation at each `--gen-batch` (after compilation, graph captures in), the rewards
@@ -182,7 +185,6 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   | Rewards, 128 groups | 2.3 s serial, 0.47 s in 8 workers |
   | π_old's logprobs, micro-batch 2 | 49,300 frames/s |
   | Update, micro-batch 2 | 15,400 frames/s, peak 68 GiB |
-  | First update's ratio | exactly 1 |
 
   The profiler's estimate for the first window at its own lengths (640 streams; rollouts average
   819 frames and forwards 635 after the EOS cut; 90% end) at `--gen-frames 614400` (512 rows of
@@ -229,12 +231,11 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   against SFT's ~8–15): the loss sums over every kept token of the update's 128 rollouts
   (Σ_q c_q Σ_t, as the paper writes it). Clip 1.0 rescales it, AdamW's step ignores scale, and a
   clipped parameter gradient (~2e-5) stays far above eps 1e-8, so it changes nothing.
-- **The two-way run** (user, 2026-11-13): `grpo_launch.sh grpo_twoway
-  weights/twoway_final.safetensors`, the two-way SFT's final model
-  (`runs/twoway_sft/model_step287558.safetensors`, hard-linked into `weights/`), `--updates
-  2000` (the rate is constant), judged at 800 against update 0 too and continued while the
-  selecting chrF still rose beyond noise. Its caches: the tranche's real Vietnamese speech to
-  English, English to Vietnamese from its voice-cloned English and `en_speech`'s recordings.
+- **The two-way run** (user, 2026-11-13) started from the two-way SFT's final model
+  (`runs/twoway_sft/model_step287558.safetensors`, hard-linked into `weights/`): `grpo_launch.sh
+  grpo_twoway weights/twoway_final.safetensors`, `--updates 2000` (the rate is constant). Its
+  caches: the tranche's real Vietnamese speech to English, English to Vietnamese from its
+  voice-cloned English and `en_speech`'s recordings.
   - **Its evaluations** (`runs/grpo_twoway/val_log.jsonl`; "selecting" is the mean chrF of FLEURS
     dev both ways, "of 8" the mean over all eight sets, "EOS" the share of the eight sets' 1,833
     rows that emit the text EOS; every set passes its gates at every update):
@@ -252,12 +253,10 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
     | 1,600 | 40.24 | 44.17 | 0.9 / 1.3 s | 0.70 |
     | 1,800 | 40.14 | 43.80 | 0.8 / 1.2 s | 0.71 |
 
-    800 looked like a plateau; the user had it go on to 1,000 ("maybe try one more 1k before we
-    stop it", 2026-11-13), which set a new best. It went on toward 2,000, to stop after two
-    evaluations in a row without a new best while the mean of 8 stopped rising too (a set's chrF
-    moves ~±0.7 between evaluations: 1,200's +0.1 was noise, 1,400's +0.8, both directions up, is
-    not). 200 updates take ~70 min with their evaluation. 1,800 met the rule, so the run was
-    stopped there (TERM to the launcher, 2026-11-14 06:51 UTC+7); its best is update 1,400.
+    Past 800's plateau the user had it go on (2026-11-13: "maybe try one more 1k before we stop
+    it"), to stop after two evaluations in a row without a new best while the mean of 8 stops rising
+    too (chrF moves ~±0.7 between evaluations: 1,200's +0.1 was noise, 1,400's +0.8, both ways, is
+    not). 1,800 met it; the best is 1,400. 200 updates take ~70 min with their evaluation.
   - **Its EOS share falls** while the train log's `eos_rate` rises (0.93 at update 1 to 0.96):
     no reward pays for an EOS, and one before a stream's last row loses the rest of its text, so
     on validation's single rows the policy holds it back more often, while the last word comes
@@ -278,9 +277,9 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   `--config-path`, `--text-weight 50` and its profile's sizes). `h100.sh` claims, locks,
   preflights and syncs as `run` does ([sft-recovery](sft-recovery.md#launcher)); its boot-hook
   line and a restore use `grpo` where an SFT run's use `run`, and fail on the other's run.
-  - **Its caches** (from 2026-11-23): the tranche's VI→EN rows; EN→VI, the tranche's noisy copies
-    and round 4e's 500 `en_speech` shards clean and noisy, timed by their `vi-en` copy
-    (`--pair-cache-dir`): [envi-data](envi-data.md#the-runs-on-it).
+  - **Its caches**: the tranche's VI→EN rows; EN→VI, the tranche's noisy copies and round 4e's 500
+    `en_speech` shards clean and noisy, timed by their `vi-en` copy (`--pair-cache-dir`):
+    [envi-data](envi-data.md#the-runs-on-it).
   - **Start weight:** `--model-weight` loads on every resume, before the pair replaces it: keep it
     in `weights/`, not in an SFT run directory that gets cleared.
   - **Sizes** ([sft-recovery](sft-recovery.md#launcher)): disk 131 GiB on the 3B (94 at

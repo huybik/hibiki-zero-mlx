@@ -15,11 +15,15 @@ from inference.hibiki_mlx.level import Leveller
 from training.paths import require_file
 
 EVAL_SET = "eval_set"  # the column read_eval_sets adds: the set a row belongs to
-# The columns it adds for a row's direction: the clip heard and the text its translation is
-# scored against. A pairs file holds the audio of one language (the key) and is translated into
-# the other's text.
-SOURCE, REFERENCE = "source_audio", "reference_text"
+# The columns it adds for a row's direction: the clip heard, the text its translation is scored
+# against and the direction (the toggle, `direction.py`). A pairs file holds the audio of one
+# language (the key) and is translated into the other's text.
+SOURCE, REFERENCE, DIRECTION = "source_audio", "reference_text", "direction"
 EVAL_DIRECTIONS = {"vi_audio": "text_en", "en_audio": "text_vi"}
+HEARD_DIRECTIONS = {"vi_audio": "vi-en", "en_audio": "en-vi"}
+# A repeat set (`repeat_sets`): a set's clips under the other direction, which says them back
+# (rows.repeat_rows), scored against their own language's text.
+REPEAT, SAME_TEXT = "/repeat", {"vi_audio": "text_vi", "en_audio": "text_en"}
 
 
 def read_eval_rows(path: Path) -> list[dict[str, str]]:
@@ -56,7 +60,7 @@ def read_eval_sets(paths: list[Path]) -> dict[str, list[dict[str, str]]]:
         if len(audio) != 1:
             raise ValueError(f"{path} must hold one of the columns {', '.join(EVAL_DIRECTIONS)}, has {audio}")
         for index, row in enumerate(rows):
-            if taken := {EVAL_SET, SOURCE, REFERENCE} & set(row):
+            if taken := {EVAL_SET, SOURCE, REFERENCE, DIRECTION} & set(row):
                 raise ValueError(f"{path} has columns {sorted(taken)} of its own")
             if [column for column in EVAL_DIRECTIONS if column in row] != audio:
                 raise ValueError(f"{path} row {index} is heard in other audio than its first row's {audio[0]}")
@@ -64,8 +68,24 @@ def read_eval_sets(paths: list[Path]) -> dict[str, list[dict[str, str]]]:
                 raise ValueError(f"{path} row {index} is missing columns: {', '.join(sorted(missing))}")
             row[EVAL_SET] = name
             row[SOURCE], row[REFERENCE] = row[audio[0]], row[EVAL_DIRECTIONS[audio[0]]]
+            row[DIRECTION] = HEARD_DIRECTIONS[audio[0]]
         sets[name] = rows
     return sets
+
+
+def repeat_sets(names: list[str], rows: list[dict[str, str]]) -> tuple[list[str], list[dict[str, str]]]:
+    """The toggle's check: each set of `names` again as `<name>/repeat`, its clips under the other
+    direction, so a model that follows the toggle says them back in their own language, scored
+    against that language's text; each row's id gets the suffix too."""
+    repeats: list[dict[str, str]] = []
+    for row in (row for row in rows if row[EVAL_SET] in names):
+        audio = next(column for column in EVAL_DIRECTIONS if column in row)
+        if SAME_TEXT[audio] not in row:
+            raise ValueError(f"{row[EVAL_SET]} row {row['id']} has no {SAME_TEXT[audio]} for its repeat set")
+        source, target = row[DIRECTION].split("-")
+        repeats.append({**row, "id": row["id"] + REPEAT, EVAL_SET: row[EVAL_SET] + REPEAT,
+                        REFERENCE: row[SAME_TEXT[audio]], DIRECTION: f"{target}-{source}"})
+    return [name + REPEAT for name in names], repeats
 
 
 def selecting_sets(eval_sets: list[str], rows: list[dict[str, str]]) -> list[str]:

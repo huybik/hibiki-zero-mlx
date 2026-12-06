@@ -26,6 +26,11 @@ speech domains as SFT:
 - **Drop stale TTS-heavy rollout caches** (such as voice-cloned English sources for EN→VI) so GRPO
   does not optimize latency and language-ID on synthetic input distributions.
 
+Done 2026-12-05 with the caches the box holds: `grpo_launch.sh` rolls out on the SFT's real-speech folders under
+the curation (no `yodas`, `yodas2`, `vietspeech`, `yodas_en` or short turns there yet), and the toggle's repeat rows;
+`restart.sh upstream-grpo` lines the run up after the SFT, anchored at 0.02 without the β probe or a profile
+([upstream-sft](../agent-memory/upstream-sft.md#grpo)).
+
 ---
 
 ## 2. Profiling and Anchored GRPO recipe
@@ -91,21 +96,15 @@ Ship the new 3B as the replacement teacher **only if** it passes these gates.
 
 ---
 
-## 4. Contingency: explicit direction conditioning (only if needed)
+## 4. Explicit direction toggle
 
-Do **not** add direction conditioning to the initial upstream 3B run. Test whether balanced real
-EN + real VI + noisy English + short conversational turns eliminate wrong-language outputs on
-`onevoice-en` and `user5/` naturally—an unconditioned model is simpler and works automatically in
-hands-free two-way conversation.
-
-If wrong-language failures still persist on quiet or ambiguous clips after SFT + GRPO:
-- Moshi's `lut` direction conditioner failed in closed PRs #125/#126 because every training row's
-  audio already revealed the direction, so the model ignored the condition
-  ([two-way](../agent-memory/two-way.md#wrong-language)).
-- To make a direction condition actually work, train it with **~5% "repeat/copy" rows** built from
-  the existing caches (Vietnamese in → Vietnamese out under `en-vi`, English in → English out under
-  `vi-en`) so the condition—not the input audio alone—decides the target language. Evaluate whether
-  that is worth requiring users to pick a speaking direction in the UI.
+Taken into the SFT run itself (user, 2026-12-05: "also we should train for explicit en-vi or vi-en toggle not auto
+detect anymore"), in place of hoping balanced real speech removes wrong-language outputs: a `direction` table summed
+into every frame, taught by ~5% repeat rows (speech in the toggled target language said back), so the toggle and not
+the voice decides the output language. Design, data and checks: [upstream-sft](../agent-memory/upstream-sft.md#direction).
+Moshi's `lut` table alone failed in closed PRs #125/#126 because every row's audio already revealed the direction
+([two-way](../agent-memory/two-way.md#wrong-language)). The wrong-language gate above still applies, with each
+clip under its toggle; the runtimes and apps need the direction (PR #126's port) before the model ships.
 
 ---
 

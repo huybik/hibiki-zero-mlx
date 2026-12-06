@@ -13,10 +13,18 @@ delay. A row whose Vietnamese runs on past its last word (`Aligner.max_tail_s`) 
 
 So is a Libriheavy row whose English text a bad book scan garbled (`packs.ocr_damaged`), and, with a
 curation (`curate.py`'s table), every row it leaves out of the row's direction.
+
+Repeat rows teach the direction toggle (`direction.py`): a cache row's real target clip is heard and
+said back after the smallest lag `start_floor` allows, its own text aligned to it, under the row's
+direction, so the toggle, not the language heard, decides whether the model translates or repeats:
+
+    toggle en-vi   EN in   [I can't bear to go away]  ->  VI out  translation rows
+    toggle en-vi   VI in   [em không chịu nổi]         ->  VI out  [em không chịu nổi]  repeat rows
 """
 from __future__ import annotations
 
 import json
+import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +43,9 @@ from training.paths import swap_slots
 # began before the English speaker in 4-23% (sft-training.md#target-timing).
 START_MARGIN = 4  # 0.32 s
 LAST_TOKEN = 5  # the source's last token is heard 0.4 s after it starts; any other by the next one's start
+# Repeat rows' source hours, as a share of the source hours of the trained rows of their direction
+# (the plan's ~5%, docs/upstream_3b_plan/03_grpo_and_eval.md); fewer if the clips run out.
+REPEAT_SHARE = 0.05
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,75 @@ class _Pack:
     ocr: np.ndarray  # rows whose English is OCR-damaged (`packs.ocr_damaged`)
 
 
+def _codes(shard_path: Path) -> np.ndarray:
+    """A pack's codes.bin as int32, mapped privately: no file descriptor stays open (numpy's memmap
+    holds one per shard, past the usual limit of 1,024), writable for torch.from_numpy, never written."""
+    path = pack_dir(shard_path) / "codes.bin"
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} is missing: a trained or repeat cache needs its codes")
+    return torch.from_file(str(path), shared=False, size=path.stat().st_size // 4, dtype=torch.int32).numpy()
+
+
+def repeat_rows(shards: list[_Pack], trained: list[Row], layout: Layout, max_frames: int,
+                left_out: dict[str, set[str]]) -> list[Row]:
+    """Repeat rows from `shards`, caches whose targets are real speech (the clean recording: a
+    noisy cache's augmentation is on its source): each row's target clip, its text and text EOS, as
+    both the source and the target, the target `start_floor` frames later (no token before the next
+    one is heard), under the shard's direction. A row qualifies as the trained rows do (its text on
+    the run's tokenizer, not OCR-damaged, kept in its direction by the curation, no long tail past
+    its last word, fitting `max_frames`); a clip in two shards counts once. Each direction takes
+    REPEAT_SHARE of its trained rows' source hours, the qualifying rows in a fixed order (their ids'
+    CRC-32), so every run and resume picks the same."""
+    source_frames: dict[str, int] = defaultdict(int)
+    for row in trained:
+        source_frames[row.direction] += row.source_frames
+    candidates: dict[str, dict[str, tuple[int, int, int]]] = defaultdict(dict)  # by direction, id: shard, row, lag
+    for number, shard in enumerate(shards):
+        counts = np.diff(shard.tokens.offsets)
+        spans = shard.tokens.spans
+        tokens, _ = shard.tokens.rows(np.arange(len(counts)))
+        lag = start_floor(tokens, counts, tokens, counts)
+        keep = shard.readable & ~shard.ocr & (counts > 0) & (lag + spans + 1 <= max_frames)
+        if left_out:
+            keep &= np.array([row_id not in left_out[shard.direction] for row_id in shard.ids], dtype=bool)
+        limit = ALIGNERS[shard.direction.split("-")[1]].max_tail_s
+        if limit is not None:
+            keep &= tails(shard.tokens.frames, counts, spans) <= round(limit * FRAME_RATE)
+        found = candidates[shard.direction]
+        for row in np.nonzero(keep)[0].tolist():
+            found.setdefault(shard.ids[row], (number, row, int(lag[row])))
+    codes = {number: _codes(shards[number].path)
+             for number in sorted({number for found in candidates.values() for number, _, _ in found.values()})}
+    q, out = layout.dep_q, []
+    for direction, found in sorted(candidates.items()):
+        budget = REPEAT_SHARE * source_frames.get(direction, 0)
+        taken = pool = 0
+        for row_id in sorted(found, key=lambda row_id: zlib.crc32(row_id.encode())):
+            number, row, lag = found[row_id]
+            offset, frames, _, target_frames, delay = shards[number].index[row].tolist()
+            span = target_frames - delay
+            pool += span
+            if taken >= budget:
+                continue
+            cached = codes[number][offset : offset + layout.rows * frames].reshape(layout.rows, frames)
+            clip = cached[1 : 1 + q, delay:target_frames]
+            repeat = np.full((layout.rows, lag + span + 1), -1, dtype=np.int32)
+            repeat[0, : lag + span] = layout.pad_id
+            repeat[0, lag : lag + span + 1] = cached[0, delay : target_frames + 1]  # the text and its EOS
+            repeat[1 : 1 + q, lag : lag + span] = clip
+            repeat[1 + q :, :span] = clip
+            repeat[1 + q :, span] = layout.card  # the source EOS
+            out.append(Row(id=f"{row_id}/repeat", codes=repeat, source_frames=span, target_frames=lag + span,
+                           delay_frames=lag, start_frames=lag, doc=None, seq=0, direction=direction))
+            taken += span
+        hours = 3600 * FRAME_RATE
+        print(f"[streams] {sum(row.direction == direction for row in out)} {direction} repeat rows, "
+              f"{taken / hours:.0f} h: {taken / max(1, source_frames.get(direction, 0)):.1%} of its trained rows' "
+              f"{source_frames.get(direction, 0) / hours:.0f} source hours, from {len(found)} qualifying clips of "
+              f"{pool / hours:.0f} h", flush=True)
+    return out
+
+
 def curated_out(curation: Path) -> dict[str, set[str]]:
     """By direction, the ids a curation (`curate.py`'s table) leaves out: those with a gate in its
     `vi_en` or `en_vi` column."""
@@ -142,7 +222,8 @@ def curated_out(curation: Path) -> dict[str, set[str]]:
 
 def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
               pair_dirs: list[Path] | tuple[Path, ...] = (),
-              curation: Path | None = None) -> tuple[list[Row], Layout]:
+              curation: Path | None = None,
+              repeat_dirs: list[Path] | tuple[Path, ...] = ()) -> tuple[list[Row], Layout]:
     """Every row of the grounded cache shards in `cache_dirs` that fits `max_frames` once its target
     starts where `start_floor` puts it, whose text reads the same on `tokenizer`, the run's, and
     whose pair is found.
@@ -160,6 +241,9 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
     `curation` leaves it out of its direction (`curated_out`). A shard none
     of whose rows has a pair raises: its other direction was not given.
 
+    `repeat_dirs` are caches whose targets are real speech (`repeat_rows`): their rows' clips add
+    repeat rows to the trained rows' directions, REPEAT_SHARE of each direction's source hours.
+
     Rows load memory-mapped from each shard's pack (`packs.pack_shard`), built in parallel the first
     time a shard is seen or after it changes. Startup then reads the indexes and text tracks, and
     the codes (69 GiB for the full `en_speech` cache) stay on disk until a stream needs them.
@@ -169,12 +253,14 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
     holds a few (two-way.md). Any other mismatch raises."""
     shard_paths = pack(cache_dirs)
     trained = set(shard_paths)
+    repeated = set(pack(list(repeat_dirs)))
     left_out = curated_out(curation) if curation is not None else {}
     layout: Layout | None = None
     swapped: dict[str, np.ndarray] = {}  # by a shard's tokenizer: the slots the run's reassigned
     packs: list[_Pack] = []
     untimed: dict[str, set[str]] = defaultdict(set)  # by direction: the ids its build could not time
-    for shard_path in shard_paths + [path for path in pack(list(pair_dirs)) if path not in trained]:
+    others = [path for path in dict.fromkeys(pack(list(pair_dirs)) + sorted(repeated)) if path not in trained]
+    for shard_path in shard_paths + others:
         directory = pack_dir(shard_path)
         meta = json.loads((directory / "pack.json").read_text())
         shard_layout = Layout(**meta["layout"])
@@ -186,7 +272,7 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
         text, tokens = read_tokens(directory, index, layout.pad_id)
         readable = np.ones(len(index), dtype=bool)
         on = meta["tokenizer"]
-        if shard_path in trained and on != Path(tokenizer).name:
+        if (shard_path in trained or shard_path in repeated) and on != Path(tokenizer).name:
             if on not in swapped:
                 try:
                     swapped[on] = np.array(swap_slots(tokenizer, on))
@@ -278,14 +364,8 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
         unfloored += int((keep & (where == -3)).sum())
         if not keep.any():
             continue
-        # A private mapping that keeps no file descriptor open (numpy's memmap holds one per
-        # shard, past the usual limit of 1,024), writable for torch.from_numpy, never written.
-        directory = pack_dir(shard.path)
-        path = directory / "codes.bin"
-        codes = torch.from_file(
-            str(path), shared=False, size=path.stat().st_size // 4, dtype=torch.int32
-        ).numpy()
-        docs = json.loads((directory / "docs.json").read_text())
+        codes = _codes(shard.path)
+        docs = json.loads((pack_dir(shard.path) / "docs.json").read_text())
         for row in np.nonzero(keep)[0].tolist():
             offset, frames, source_frames, target_frames, delay_frames = shard.index[row].tolist()
             doc = docs[row]
@@ -304,6 +384,9 @@ def load_rows(cache_dirs: list[Path], max_frames: int, tokenizer: Path,
             )
     if not rows:
         raise RuntimeError(f"No usable shard_*.pt cache rows in {cache_dirs}")
+    if repeated:
+        rows += repeat_rows([shard for shard in packs if shard.path in repeated], rows, layout, max_frames,
+                            left_out)
     moved = np.concatenate(later)
     print(
         f"[streams] kept {len(rows)} rows; left out {dropped['reassigned']} whose text uses a slot "

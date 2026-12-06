@@ -14,58 +14,59 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
 
 ## Checkpoint selection
 
-- Checkpoints are chosen on free-running translation of real Vietnamese (decided 2026-11-02):
-  the PhoMT run's teacher-forced loss kept improving while its translations got worse
-  ([exposure-bias](exposure-bias.md#why)), and its FLEURS validation loss rose 5.8426 → 7.2782
-  from step 18,000 to 135,000 while unseen PhoMT's fell: its 5% FLEURS share replayed 1,392 rows
-  25.8 times an epoch, so validating on the training domain alone would have promoted step
-  135,000 and hidden the regression. Each
-  validation logs the teacher-forced losses of each validation cache's streams, then translates
-  `--eval-pairs` (default FLEURS dev, `en-vi-val/cv27` and `en-vi-val/libriheavy`, so build the
-  [evaluation sets](#evaluation-sets) before training; rows need `duration_s`) with `eval.py`'s
-  sampling, reseeded per batch from `--seed`.
+- Checkpoints are chosen on free-running translation of real Vietnamese (decided 2026-11-02): the
+  PhoMT run's teacher-forced loss kept improving while its translations got worse
+  ([exposure-bias](exposure-bias.md#why)), and its FLEURS validation loss rose 5.8426 → 7.2782 from
+  step 18,000 to 135,000 while unseen PhoMT's fell: its 5% FLEURS share replayed 1,392 rows 25.8
+  times an epoch, so validating on the training domain alone would have promoted step 135,000 and
+  hidden the regression. Each validation logs the teacher-forced losses of each validation cache's
+  streams, then translates `--eval-pairs` (default FLEURS dev, `en-vi-val/cv27` and
+  `en-vi-val/libriheavy`, so build the [evaluation sets](#evaluation-sets) before training; rows
+  need `duration_s`) with `eval.py`'s sampling, reseeded per batch from `--seed`.
 - Each pairs file is scored as its own set, named `<folder>/<stem>` (`metrics.score_sets`;
   decided 2026-11-03). One blended score would hide the gap between the training data's own
   domain and real speech, weigh sets by their length (corpus chrF and BLEU) and let one set's
   rows carry another's gates.
-- `best_step*.safetensors` is a hard link to the checkpoint whose every set passes the
-  generation health gates (`metrics.generation_health`: at most a tenth of its rows empty, at
-  most 12 in 128 repeating a 4-gram, a mean length ratio of at most 2)
-  with a strictly higher mean corpus chrF over the first set of each direction
-  (`eval_rows.selecting_sets`, by the column a set's audio is in): FLEURS dev for a VI→EN run, because
-  the phone hears real speech; FLEURS dev both ways for a two-way run (user, 2026-11-11: the
-  VI→EN set alone kept the early checkpoints, before EN→VI had learned)
-  (`best.json`: `step`, `model`, `metric` `selecting_chrf`, `chrf`; a `best.json` of the earlier
-  `free_running_chrf`, the first set's alone, does not load). A run whose
-  checkpoints all fail the gates promotes none. The EOS count is reported, not gated (decided
-  2026-11-04): no checkpoint of either stream run reached the 91% it once needed (at best 268 of
-  361 FLEURS rows) while chrF rose, so it blocked every promotion. `val_log.jsonl` holds
-  `teacher_forced` (by validation cache since 2026-11-10), the validation's `seconds` and, under `free_running`, each set's metrics per
+- `best_step*.safetensors` is a hard link to the checkpoint whose every set passes the generation
+  health gates (`metrics.generation_health`: at most a tenth of its rows empty, at most 12 in 128
+  repeating a 4-gram, a mean length ratio of at most 2) with a strictly higher mean corpus chrF over
+  the first set of each direction (`eval_rows.selecting_sets`, by the column a set's audio is in):
+  FLEURS dev for a VI→EN run, because the phone hears real speech; FLEURS dev both ways for a
+  two-way run (user, 2026-11-11: the VI→EN set alone kept the early checkpoints, before EN→VI had
+  learned) (`best.json`: `step`, `model`, `metric` `selecting_chrf`, `chrf`; a `best.json` of the
+  earlier `free_running_chrf`, the first set's alone, does not load). A run whose checkpoints all
+  fail the gates promotes none. The EOS count is reported, not gated (decided 2026-11-04): no
+  checkpoint of either stream run reached the 91% it once needed (at best 268 of 361 FLEURS rows)
+  while chrF rose, so it blocked every promotion. `val_log.jsonl` holds `teacher_forced` (by
+  validation cache), the validation's `seconds` and, under `free_running`, each set's metrics per
   step; `eval/stepNNNNNN/predictions.csv` has an `eval_set` column.
 - Training's chrF ranks the checkpoints of one run. Training (`generation.validate_free_running`,
   which SFT and GRPO share) and `eval.py` both translate through `generation.translate_rows`, rows
-  sorted by `duration_s`, in bf16 batches of 64 by default, and `eval.py`
-  passes every row of every `--pairs` file in one call, so given the trainer's `--eval-pairs` in
-  order and its `--seed`, `eval.py` builds the trainer's batches; device numerics still differ.
-  A set's score depends on the rows it shares batches with (batches are reseeded by index, and a
-  row that never ends generates until its batch does), so FLEURS chrF from mixed batches does not
-  compare with FLEURS scored alone: compare checkpoints under one `--pairs` list, seed and batch
-  size.
+  sorted by `duration_s`, in bf16 batches of 64 by default, and `eval.py` passes every row of every
+  `--pairs` file in one call, so given the trainer's `--eval-pairs` in order and its `--seed`,
+  `eval.py` builds the trainer's batches; device numerics still differ. A set's score depends on the
+  rows it shares batches with (batches are reseeded by index, and a row that never ends generates
+  until its batch does), so FLEURS chrF from mixed batches does not compare with FLEURS scored
+  alone: compare checkpoints under one `--pairs` list, seed and batch size.
+- A batch's voice scores and writing run between batches, row by row, on the CPU and in small kernels: ~4 s of
+  every ~11.5 s batch of 256 on the H100 (~15% busy; `upstream_stable`, 2026-12-05). They cannot overlap the next
+  batch's generation: moshi captures its CUDA graphs in global mode (`moshi/utils/compile.py`) as a batch's
+  generation starts, and another thread's CUDA calls, even on their own stream, invalidate the capture (0f0033ce,
+  reverted: "operation failed due to a previous error during capture" in `upstream_stable`'s 72,000 validation,
+  where plain matmuls had passed). Such a lever must leave the GPU to the generation's thread while it captures.
 - How far a score can be trusted (round 4's final model, 2026-11-10):
   - The same checkpoint, pairs, seed and batch size in two processes gave `en-vi-val/cv27`
     chrF 43.84 and 43.13 (79 and 80 rows ended): which graphs a process has compiled moves bf16
     near-ties, and sampled text diverges after one. Under ~1 chrF on a 180-row set, or ~0.6 on
     FLEURS dev, is noise; compare rounds on the test sets, in one call.
-  - A row's text ends at its first EOS, as upstream's decode cuts it, even when the EOS comes
-    before the source ends (the MLX and Swift runtimes' file mode goes on past such an EOS,
-    [mlx-inference](mlx-inference.md)). 8–12 of
-    FLEURS dev's 361 rows end that way at each of round 4's validations, worth at most 0.2–0.5
-    chrF there.
+  - A row's text ends at its first EOS, as upstream's decode cuts it, even when the EOS comes before
+    the source ends (the MLX and Swift runtimes' file mode goes on past such an EOS,
+    [mlx-inference](mlx-inference.md)). 8–12 of FLEURS dev's 361 rows end that way at each of round
+    4's validations, worth at most 0.2–0.5 chrF there.
   - 2–5% of the `en-vi-val` Common Voice rows (clips under ~6 s) get no word and no EOS at all,
-    depending on the seed. The non-empty gate allowed 8 of 180 until 2026-11-10 and a two-update
-    GRPO dry run failed it with nine, at its start and again two updates later; it now allows a
-    tenth of a set (18 of 180, 36 of FLEURS dev's 361), which sampling cannot reach from 5% and a
-    collapse into silence still fails. chrF already counts an empty row as a miss.
+    depending on the seed (nine of 180 failed a gate of 8 in a GRPO dry run), so the non-empty gate
+    allows a tenth of a set (18 of 180, 36 of FLEURS dev's 361): sampling cannot reach it from 5%,
+    and a collapse into silence still fails it. chrF already counts an empty row as a miss.
 
 ## Side tools
 
@@ -134,9 +135,9 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
   - Before a box ends, copy every run directory to the Mac, leaving out weights, optimizer
     states and WAVs. That covers `val_log.jsonl`, `best.json`, `train_args.json` and `eval/`.
     Copy `/workspace/evals/` too: every test's `metrics.json` and `predictions.csv`.
-  - The destination is `/Volumes/data/hibiki-zero-evals/box-<id>/`. Box 60447659's was copied
-    2026-11-15. `/Volumes/data/hibiki-zero-evals/all_metrics.py FOLDER` flattens every value in a
-    copied box into `FOLDER/all_metrics.csv`, one row per run, step, mode and set.
+  - The destination is `/Volumes/data/hibiki-zero-evals/box-<id>/`.
+    `/Volumes/data/hibiki-zero-evals/all_metrics.py FOLDER` flattens every value in a copied box
+    into `FOLDER/all_metrics.csv`, one row per run, step, mode and set.
   - Mac runs (the gate, noise tests) write their outputs under `/Volumes/data/hibiki-zero-evals/mac/`,
     never only to a session's scratch directory.
 
@@ -144,9 +145,8 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
 
 `training.finetune.eval_sets` (huggingface_hub, pyarrow, sphn, soxr and torch, and for
 `giga-heldout` PyAV and num2words, so it runs on the Mac or the pod) writes `eval.py` pair files
-under `data/eval/`; they are never trained on. FLEURS and MultiMed-ST built and checked on
-2026-11-01, `en-vi-val` on 2026-11-03. Since 2026-11-04 they are also in the dataset repo under
-`eval/`, audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod)):
+under `data/eval/`; they are never trained on. They are also in the dataset repo under `eval/`,
+audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod)):
 
 | File | Rows | Hours | Use |
 |---|---:|---:|---|
@@ -167,11 +167,11 @@ under `data/eval/`; they are never trained on. FLEURS and MultiMed-ST built and 
 - FLEURS is quiet, `fleurs-en` most: its clips peak at a median −39.6 dBFS (191 of 392 under −40),
   `fleurs-vi`'s at −14.5 (135 of 361 under −20), against −2 to −7 for `en-vi-val`, `en-vi-val-en`
   and MultiMed-ST: [input level](#input-level).
-- `giga-heldout` (built 2026-11-09) samples, with `random.Random(0)`, 1,000 rows of GigaSpeech 2
-  archives 86 and 98 (`repo.SOURCES["giga"].heldout`; 572 and 428 rows from 366 recordings,
-  clips 0.7–17.6 s, median 3.38 s), from the rows `filters.vi_gate` keeps that share no run with
-  the training text. Those archives are held out of training whole: voice.py and the cache
-  build skip them, and nothing had voiced or cached them when they were chosen.
+- `giga-heldout` samples, with `random.Random(0)`, 1,000 rows of GigaSpeech 2 archives 86 and 98
+  (`repo.SOURCES["giga"].heldout`; 572 and 428 rows from 366 recordings, clips 0.7–17.6 s, median
+  3.38 s), from the rows `filters.vi_gate` keeps that share no run with the training text. Those
+  archives are held out of training whole: voice.py and the cache build skip them, and nothing had
+  voiced or cached them when they were chosen.
 - Holding out archives does not hold out the text: GigaSpeech 2's recordings repeat stories,
   forecasts and outros across archives, and the same Vietnamese got the same machine English
   (`98-40-23` and the cached `147-317-17` share their reference). Of the 44,038 rows the gate keeps,
@@ -233,10 +233,9 @@ the levelled source, what the model heard); `main.py` levels a file's first chan
 session, `Translator` a session (`reset` starts a new one); `prime` feeds its primers as recorded,
 at −6 dBFS already. Scores do not compare across settings: none from before the stage (2026-11-12)
 with later ones, most of all on FLEURS, nor from before 2026-11-26, when the first settings (−20,
-−40 and 30 dB; the "Why" and "On the model" measurements below) all moved 14 dB louder: four models
-lost nothing beyond noise on the 11 test sets' mean, quiet FLEURS-vi clips gained where a model had
-lost them, EN→VI FLEURS lost a little, and noise alone drew no more words (fewer in two 3B models)
-([the test](exposure-bias-runs.md#the-level-stage-test), which holds the numbers).
+−40 and 30 dB; the "Why" and "On the model" measurements below) all moved 14 dB louder: no loss
+beyond noise on the 11 test sets' mean, quiet FLEURS-vi gained, EN→VI FLEURS lost a little, and
+noise alone drew no more words ([the test](exposure-bias-runs.md#the-level-stage-test)).
 
 Why (2026-11-12, the two-way run's predictions at 60,000 and 72,000; true sample peaks):
 

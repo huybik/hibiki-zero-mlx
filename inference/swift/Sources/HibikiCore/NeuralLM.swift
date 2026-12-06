@@ -7,6 +7,7 @@ import Foundation
 /// all slices with in-graph top-k Gumbel-max sampling).
 ///
 ///     host:   x = text_emb[text] + sum of audio_embs[q][audio q]     (lm-embeddings.bin, fp16)
+///                 + the chosen direction's entry, for a model with the table (lm-direction.bin)
 ///     trunk:  x, cos, sin, mask, slot -> hidden, text_logits        (KV cache: Core ML state)
 ///             (or its chunks in order, `lm_coreml.trunk`, each with its own cache: those
 ///              before the last return the residual stream, the next one's x)
@@ -46,6 +47,10 @@ final class NeuralLM {
     /// The input tables, memory-mapped: text_emb [text_card + 1, dim], then each audio_embs
     /// [card + 1, dim].
     let tables: Data
+    /// The direction table's entries (`lm-direction.bin`, [directions, dim] fp16), and the one
+    /// every frame adds: none for a model without the table.
+    let directionRows: [[Float]]
+    var direction: Int?
     private let textSampler: Sampler
     private let audioSampler: Sampler
     var rng = SplitMix64(seed: UInt64.random(in: 0...UInt64.max))
@@ -80,6 +85,17 @@ final class NeuralLM {
         let rows = cfg.textCard + 1 + cfg.nQ * (cfg.card + 1)
         guard tables.count == rows * cfg.dim * MemoryLayout<Float16>.size else {
             throw HibikiError.unsupported("lm-embeddings.bin of \(tables.count) bytes")
+        }
+        if cfg.directions.isEmpty {
+            directionRows = []
+        } else {
+            let table = try Data(contentsOf: file("lm-direction.bin"))
+            guard table.count == cfg.directions.count * cfg.dim * MemoryLayout<Float16>.size else {
+                throw HibikiError.unsupported("lm-direction.bin of \(table.count) bytes")
+            }
+            let values = table.withUnsafeBytes { $0.bindMemory(to: Float16.self).map(Float.init) }
+            directionRows = cfg.directions.indices.map { Array(values[($0 * cfg.dim)..<(($0 + 1) * cfg.dim)]) }
+            direction = 0
         }
         let d = cfg.depformerDim
         if let depformerTable {
@@ -175,6 +191,15 @@ final class NeuralLM {
 
     func seed(_ value: UInt64) {
         queue.sync { rng = SplitMix64(seed: value) }
+    }
+
+    /// The entry of the direction table every frame adds, by index into `cfg.directions`.
+    var directionIndex: Int? {
+        get { queue.sync { direction } }
+        set {
+            precondition(newValue.map(cfg.directions.indices.contains) ?? false, "direction \(String(describing: newValue)) of \(cfg.directions)")
+            queue.sync { direction = newValue }
+        }
     }
 
     /// Starts the step of a frame from the previous text token and the 32 delayed audio tokens;
