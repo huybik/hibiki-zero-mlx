@@ -137,14 +137,14 @@ ram"). The kernel profile is in [sft-speed](sft-speed.md#measurements). Steps 10
 
 ## Box
 
-Vast 64159564 (rented by the user 2026-12-05): an H100 SXM 80 GB at 700 W, Washington US, $1.83/h with its 350 GiB
-disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease ends 2026-12-07 23:00 UTC+7.**
-- Destroy it when the SFT and its GRPO are done (user, 2026-12-06: "can destroy the box after training and grpo
+Vast 64159564 (rented by the user 2026-12-05, **destroyed 2026-12-06 12:13 UTC+7**): an H100 SXM 80 GB at 700 W,
+Washington US, $1.83/h with its 350 GiB disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04.
+- Destroyed once the SFT and its GRPO were done (user, 2026-12-06: "can destroy the box after training and grpo
   done"): first the plan's test sets ([03_grpo_and_eval](../upstream_3b_plan/03_grpo_and_eval.md#3-full-evaluation--ship-gates))
-  on GRPO's best, the SFT's best and `grpo1400` in one `eval.py` call, seed 43; the records copied to
-  `/Volumes/data/hibiki-zero-evals/box-64159564/`; every weight checked on the Hub by SHA-256; then
-  `vastai destroy instance 64159564 -y`. The SFT is not resumed on it, though the later rule would not have ended it
-  (user, 2026-12-06: "teardown when done grpo"). SHA-256 on the box equals the Hub's for the SFT's 108,000 model
+  on GRPO's best, the SFT's best and `grpo1400` in one `eval.py` call, seed 43; the records, the tests' speech too
+  (40.5 GB, 66,393 files), copied to `/Volumes/data/hibiki-zero-evals/box-64159564/` and checked against the box by
+  checksum; every weight checked on the Hub by SHA-256. The SFT was not resumed, though the later rule would not have
+  ended it (user, 2026-12-06: "teardown when done grpo"). SHA-256 on the box equals the Hub's for the SFT's 108,000 model
   (`d4350a8a…`), GRPO's 1,000 model (`c040a0f7…`) and its trainer state (`5a90b477…`); the start weight
   (`55dd8de4…`) is not on the Hub: `restart.sh` rebuilds it from upstream's weight and the init map.
 - Its line is a cable ISP's (Charter, 66.189.182.26), not a datacenter's: ~9.3 MB/s down in all however many
