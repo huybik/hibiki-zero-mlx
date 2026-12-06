@@ -233,6 +233,7 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   | 200 | 38.20 | 40.31 | 37.63 | 51.48 | 67.71 | 2.7 / 0.8 s | yes, FLEURS mean 38.97 |
   | 400 | 38.56 | 39.90 | 38.30 | 51.89 | 67.41 | 2.0 / 0.6 s | yes, FLEURS mean 39.10 |
   | 600 | 38.91 | 40.01 | 38.04 | 52.62 | 67.88 | 1.5 / 0.6 s | no (39.03) |
+  | 800 | 39.60 | 40.38 | 39.03 | 53.73 | 68.53 | 1.6 / 0.7 s | yes, FLEURS mean 39.71 |
 
   Against `grpo_twoway` (the shipped teacher's run, [grpo](grpo.md#running)) on the 8 sets both validate, at update
   600: EN→VI ahead (FLEURS-en 38.04 against 37.08, `en-vi-val-en` 41.88 against 40.07, its 1,400's 41.98), VI→EN
