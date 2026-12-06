@@ -233,6 +233,11 @@ disk, a 26.88-CPU quota, 684 GiB of RAM (cgroup), driver 610.57.04. **Its lease 
   | 400 | 38.56 | 39.90 | 38.30 | 51.89 | 67.41 | 2.0 / 0.6 s | yes, FLEURS mean 39.10 |
   | 600 | 38.91 | 40.01 | 38.04 | 52.62 | 67.88 | 1.5 / 0.6 s | no (39.03) |
 
+  Against `grpo_twoway` (the shipped teacher's run, [grpo](grpo.md#running)) on the 8 sets both validate, at update
+  600: EN→VI ahead (FLEURS-en 38.04 against 37.08, `en-vi-val-en` 41.88 against 40.07, its 1,400's 41.98), VI→EN
+  behind (FLEURS-vi 40.01 against 41.96, flat since update 0 while the old one rose) and far behind where the source is
+  VieNeu's Vietnamese (`en-vi-val` 39.43 against 46.98, its noisy copy 37.02 against 44.13): this SFT trains VI→EN
+  on real Vietnamese only, the old one on VieNeu's too. Mean of the 8: 39.34 against 42.68.
   ~8 s an update (the plan said ~22), 200 updates and their evaluation in ~70 min; evaluations take ~190 s. By 400
   FLEURS-vi's length ratio rose (1.23 → 1.33) and its BLEU fell (10.88 → 9.36) at an even chrF; FLEURS-en's EOS share
   fell (377 → 353 of 392), as in the shipped run ([grpo](grpo.md#running)).
