@@ -170,7 +170,8 @@ What each stage changed for the plan (its section in brackets):
     first 265 shards and 13 of the Vietnamese sources') is left unvoiced; voice held such a shard back until
     2026-12-02, which would have left most of yodas_en unvoiced.
   - **On box 64380350 from 2026-12-06 17:56 UTC+7** ([tranche-box](tranche-box.md#state)): yodas_more and yodas2
-    (1,517 shards, from `/workspace/wt-voice`; log `/workspace/logs/voice.log`, PID file `voice.pid`), the
+    (1,517 shards; started by hand from `/workspace/hibiki-zero` on main, as `restart.sh voice`'s loop with only
+    these two, since its list starts with yodas; log `/workspace/logs/voice.log`, PID file `voice.pid`), the
     sources whose shards fit its 58 GiB ([tranche-tts](tranche-tts.md#in-production)). ~55 attempts/s, 518× real
     time at the host's 431 W cap, the GPU 90% busy. Still broken 20-22% on yodas_more's first shards, ~93% of them
     on WER (median 0.30): conversational lines full of Vietnamese names, which the ASR spells otherwise
