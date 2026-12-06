@@ -13,7 +13,7 @@ every other mapped port time out though the IP answers ping: the host's firewall
 - The host caps the GPU at 431 W (its default and max 575), and a renter can't raise it (`nvidia-smi -pl`:
   "Insufficient Permissions"). Voicing drew ~440 W on box 62513802.
 - Driver 610.57.04, a Ryzen 5 9600 with an 11.5-CPU quota (`nproc` 12), 58 GiB of cgroup RAM, 30 GB
-  `/dev/shm`: voicing's shards of up to ~13k references fit it, the larger ones don't
+  `/dev/shm`: voicing makes references a window at a time, so shards of any size fit it
   ([tranche-tts](tranche-tts.md#in-production)).
 - The Hub gives ~42 MB/s on one stream and ~84 MB/s over eight, and uploads run ~20 MB/s: `envs.sh vieneu
   asr` with the models took ~8 min.
