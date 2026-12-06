@@ -35,11 +35,21 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Models](#models)
   `SessionFiles.kt`, `ui/RecordingsScreen.kt`; Save copies to Download/Speech Live through
   MediaStore, Share goes through a `FileProvider`), and the model list read from the Hub (onevoice
   #15, #17).
-- Lighter UI while the model runs, as iOS commit `13b3d13`: each part of `MainScreen` reads only
-  the state it shows; the orb and the wave strip draw from a 30 fps clock read in the draw phase
-  (`Controls.kt` `timeline`), paused while still; running surfaces are flat panels. On the
-  release build the main thread takes 18% of one core during a session, the app 129%; measure on
-  the release build (the debug one is unminified and debuggable: 42% and 147%).
+- The screen changes only when something happens, as the iPhone's
+  ([speech-live](speech-live.md#the-screens-cost); onevoice #25, 2026-12-06): each part of
+  `MainScreen` reads only the state it shows; no wave strip; `hearing` follows the voice gate;
+  the halos read the voice's level in the draw phase, 12.5 times a second while someone speaks;
+  the ring is drawn once and turned by its layer 30 times a second while a turn finishes; still
+  dots on an empty card. Each frame costs the render thread and SurfaceFlinger CPU and the GPU
+  (not the model's: it runs on the NPU), and the display runs at 60 or 120 Hz
+  (`dumpsys display` `renderFrameRate`), so a Compose animation draws up to 120 frames a second.
+  One session each, back to back (warm, 60 Hz; the student w8, a 69 s clip of five turns): app
+  frames 44.6 → 30.4 a second, main thread 17 → 10% of a core, render thread 17 → 11%,
+  SurfaceFlinger 20 → 16%, GPU busy 26 → 17%; the model's 76–77 ms a frame unchanged. Show
+  performance details costs ~1% of a core. Raw data and the measuring script (`/proc` per
+  thread, `gfxinfo` frames, `kgsl-3d0/gpubusy`): `/Volumes/data/hibiki-zero-evals/android/
+  speechlive-motion/`. Measure on the release build (the debug one is unminified and
+  debuggable: 42% and 147% of a core).
 
 ## Models
 
