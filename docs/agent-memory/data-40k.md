@@ -159,8 +159,8 @@ What each stage changed for the plan (its section in brackets):
 - Voicing: `restart.sh voice` ([tranche-tts](tranche-tts.md#running)) from a checkout of main: yodas, yodas_more, yodas2 and vietspeech into English, then yodas_en into Vietnamese.
   - Each row is cloned from its clearest 8 s (PR #250, merged 2026-12-02;
     [tranche-tts](tranche-tts.md#the-reference): +0.25 dB output HNR on the long rows it moves, no change in voice
-    match or broken rows), its clearest 6 s from yodas_en's ~80th shard on (the user's choice, 2026-12-07: 17.8%
-    faster, voice match −0.009).
+    match or broken rows), its clearest 6 s from yodas_en 0078 on (0000–0077 at 8 s; the user's choice,
+    2026-12-07: 17.8% faster, voice match −0.009).
   - ~23.4k h of kept sources: ~39 h of the 5090 at the 602× measured on YODAS's English (yodas_en's Vietnamese not
     yet timed).
   - Disk: it reads ~455 GB of segments from the Hub (yodas_en 255, yodas2 75, yodas 0023–0079 ~54, yodas_more 51,
@@ -175,7 +175,9 @@ What each stage changed for the plan (its section in brackets):
     ~00:30 UTC+7, once references were made a window at a time ([tranche-tts](tranche-tts.md#in-production)).
     yodas_more's 76 shards were voiced before, with part of yodas2, and yodas 0023–0025 in the windowed loader's
     check. ~55 attempts/s, ~520× real time at the host's 431 W cap, the GPU ~90% busy; beside the ASR under MPS
-    since 2026-12-07 ~09:30 UTC+7, +8% on the bench ([tranche-tts](tranche-tts.md#in-production)). Still broken 20-22% on
+    since 2026-12-07 ~09:30 UTC+7, +8% on the bench ([tranche-tts](tranche-tts.md#in-production)). yodas2 and
+    vietspeech were done by 2026-12-07 15:48 UTC+7; yodas_en then ran 68.7 rows/s at 8 s references (~4.5 min a
+    shard, 4.4% broken), and from 0078 (22:00) at 6 s. Still broken 20-22% on
     yodas_more's first shards and 17-20% on yodas 0023–0025, ~93% of them on WER (median 0.30): conversational
     lines full of Vietnamese names, which the ASR spells otherwise ("Hong Yen Thuy" heard "Hongyintui"), the case
     the plan's CER fallback is for.

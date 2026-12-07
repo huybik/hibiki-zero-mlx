@@ -99,6 +99,12 @@ which owns running it.
     as inline (64.0), the GPU ~87% busy at ~384 W. With enrolment's results replayed (none done) the same rows ran
     84.1, the GPU 72% busy at 310 W: enrolment's GPU energy (~2.2 J of a row's ~5.9) is that 31%, and at the
     host's 431 W cap there is no room to overlap it. Only less enrolment work moves the run.
+  - Slower: the speaker encoder on the CPU's threads (the SDK's ONNX in onnxruntime, one thread a run, on the
+    voicer's 8 soxr threads; 2026-12-07, `bench2.py` at 6 s references, records in
+    `/Volumes/data/hibiki-zero-evals/box-64380350/voice-ref6-spk-2026-12-07/`). On the GPU it is ~0.6 ms of a row's
+    ~15; on a core ~47 ms a 6 s reference, which the run's other CPU work leaves no room for: yodas_en 0100's 6,144
+    rows ran 55.3 and 55.9 rows/s against 73.1 and 70.0 on the GPU, runs alternated, enrolment 57–58 s against
+    34–35, the GPU 64% busy at 293 W. Its embeddings matched (cosine ≥ 0.99995) and the codes were bit-equal.
 - No gain: two processes on the GPU (25.5 rows/s against one's 27.8: without MPS they take turns), a second CUDA
   stream beside the frames (overlaps ~25% of the shorter stage), denoiser batches of 32, `cudnn.benchmark`, longer
   decode chunks or bigger decode batches, and TensorRT 11.5 for the denoiser (fp16 no faster than the compiled
