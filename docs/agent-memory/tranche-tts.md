@@ -107,6 +107,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tran
 - The server spends ~92% of its time in decode steps (0.67 s a request against 0.06 s of prefill; ~53
   transcript tokens a row), each mostly a read of its weights, so a bigger batch costs it little more a step.
   Runaway transcripts (to the 512-token cap) are 0.6% of its decode tokens: no lower cap.
+- No gain beside the voicer: 512 sequences at 0.35 of the GPU, with 512 checks in flight. Alone it heard 201.5
+  rows/s against 256's 186, but under MPS with the voicer yodas_en's bench ran 64.5 rows/s against 64.1
+  (2026-12-07, [in production](#in-production)).
 - Rejected: Qwen3-ASR-0.6B served 122 requests/s against the 1.7B's 138 and agreed with it on broken on 89% of
   rows (the 1.7B with itself on the Opus round trip: 95%), flagging 3 points more.
 
@@ -130,6 +133,15 @@ gated on its `asr_en` (`filters.en_gate`).
   Vietnamese name the ASR spells otherwise ("Binh Dinh" heard as "Benin") is over 20% of the words. Of 12 sampled,
   5 were that ASR noise and 7 real faults (a word repeated or dropped, a number changed, a Vietnamese clause), so
   the rule stays and the cache drops them (`en_broken`).
+- VieNeu's broken rows by cause (2026-12-07, box 64380350, `bench2.py`, `causes.py` and `ends.py` in
+  `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`): of yodas_en 0100's 6,144 voiced
+  rows (Vietnamese) 5.0% broken, ~45% of them with the first word wrong and ~40% a repeated tail (3+ words more);
+  of 5,039 yodas2 rows (English) 15.8%, half with the first word wrong, often a Vietnamese name. On yodas2 3.4% of
+  voiced rows are broken by names alone, the rest of the line right; the plan's CER fallback would keep 1.3%.
+  - The chunk's end at `EOS_P` ([In production](#in-production)) cut the repeated tails and overruns.
+  - No help: sampling temperature 0.6 (as 0.8) or 0.4 (8.1% broken, more repeats); 0.32 s of silence after the
+    reference's codes, so generation starts past a pause (first word wrong 7.8 → 6.2% of yodas2's rows, but
+    repeated tails 2.4 → 3.0%: net within noise). Seven unchanged runs of the yodas_en rows broke 4.57–5.40%.
 - Prompted with the Vietnamese transcript, VoxCPM2 sometimes spoke a Vietnamese clause before the English (~0.05%
   of rows pass the WER check, e.g. pho/00003/00588), so the cache build also drops rows whose `en_asr` has
   Vietnamese letters absent from `text_en` ([tranche-cache](tranche-cache.md#gates)).
@@ -188,6 +200,18 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   match under 0.25 from 3.9% to 1.8%. The plan's hope of a closer voice (upstream_3b_plan/01 §5.1) did not show; the
   clarity did. `clearest` takes each frame's autocorrelation once (exactly `hnr_db` of each stretch, matching the
   experiment's choice on all 393 rows), ~5 ms of a loader process a 16 s row.
+- Shorter references voice faster and match the voice less (2026-12-07, box 64380350, `bench2.py` beside the ASR
+  under MPS, with `EOS_P`, against 8 s on the same rows; records in
+  `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`). Each shortens enrolment (the denoiser's
+  work, [vieneu-speed](vieneu-speed.md#enrolment-in-production)) and the prompt. Voice match is `score2.py`'s
+  cosine to the row's own clip (~0.49 on yodas_en, ~0.59 on yodas2):
+
+  | `REF_S` | yodas_en rows/s | Voice match | yodas2 rows/s | Voice match | Broken | HNR |
+  |---|---:|---:|---:|---:|---|---|
+  | 7 s | +5.4% | −0.0043 ± 0.0008 | +2.8% | −0.0013 ± 0.0008 | as 8 s | +0.02–0.04 dB |
+  | 6 s | +17.8% | −0.0093 ± 0.0008 | +15.2% | −0.0055 ± 0.0009 | yodas2 +0.9 ± 0.5 points | +0.06–0.07 dB |
+
+  8 s stays until the user weighs the voice against the time.
 
 ## Running
 
@@ -238,11 +262,22 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 - Rows enter as slots free (`SLOTS` 512), from a queue of 512 chunks whose prompt embeddings a thread builds
   ahead. A chunk made again (too short, or suspected of babble) goes to the queue's front. Chunks are decoded once
   512 wait, sorted by length into batches of 64, or all that wait once nothing generates.
+- A chunk ends at the first frame whose end token has at least `EOS_P` (0.3) of the text head's probability,
+  argmax or not (`frame.acoustic_frame`; the SDK ends on the argmax alone). On the bench's rows (2026-12-07,
+  [the check](#the-check)): yodas_en broken 5.0 → 4.3%, 3+ extra words 1.7–1.9 → 1.2% of rows, slow 0.62 →
+  0.46%; yodas2 15.8 → 14.9%, kept rows/s +3% (kept rows 0.9% shorter). No line end lost: the last word is
+  missing from 6.1% of transcripts against the unchanged runs' 6.4–6.8% (yodas2 8.2 against 8.4%); voice match
+  and HNR within noise.
 - The checks: 32 processes (`CHECKERS`), each hearing 8 rows at once on threads (`CHECK_ROWS`), so 256 requests
   are in flight, the server's `--max-num-seqs` (fixed, not a CPU share: they are requests, not CPU work). With 32
   in flight the checks fell ~5,000 rows behind the voicer (~40 rows/s); with 256 they keep up. A checker loads
   transformers without torch (`USE_TORCH=0`), for Whisper's normalizer alone: 169 MB a process against 705, the
   32 ~5 GiB (2026-12-06).
+- The ASR server and the voicer share the GPU under MPS, whose daemon `restart.sh` starts for both: time-sliced,
+  the two made exactly the sum of their times alone, under MPS 8% more. On yodas_en 0100's 6,144 rows (every
+  third; `bench2.py` in `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`): the voicer alone
+  80.9 rows/s (GPU 75% busy), the FP8 ASR alone 186, the two time-sliced 57.1 (12.4 + 5.4 ms a row), under MPS
+  61.8 (GPU 85%, 371 W); vLLM's `--async-scheduling` added nothing either way (2026-12-07).
 - End to end (2026-11-28, box 62513802; `voice.run` on YODAS shards 0000–0001, 21,930 rows, ~100 h of English,
   beside the ASR server under MPS, nothing pushed, `prod_e2e.py` in the records; timed from the voicer's start-up,
   compiles out, to the last shard written): 36.6 rows/s, 602× real time, still broken 7.3% and 8.5%; with 32

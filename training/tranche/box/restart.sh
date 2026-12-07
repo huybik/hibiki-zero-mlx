@@ -17,6 +17,10 @@ stop() {
   fi
 }
 stop $job
+# The ASR server and the voicer share the GPU through MPS, which runs their kernels side by side: time-sliced, the two
+# made exactly the sum of their times alone, and under MPS 8% more rows/s (tranche-tts.md#in-production). A process
+# joins MPS when its CUDA starts, so after the daemon first starts restart asr, then voice.
+if [[ $job == asr || $job == voice* ]]; then pgrep -f nvidia-cuda-mps-control > /dev/null || nvidia-cuda-mps-control -d; fi
 # The container's CPU quota (cgroup cpu.max), not nproc (the host's cores): threads and pools follow it.
 read -r q per < /sys/fs/cgroup/cpu.max; if [[ $q == max ]]; then N=$(nproc); else N=$(( q / per )); fi
 ASR_SNAP=/workspace/.hf_home/hub/models--Qwen--Qwen3-ASR-1.7B/snapshots/7278e1e70fe206f11671096ffdd38061171dd6e5

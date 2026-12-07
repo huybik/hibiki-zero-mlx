@@ -173,7 +173,8 @@ What each stage changed for the plan (its section in brackets):
     from `/workspace/hibiki-zero` on main (all five sources; log `/workspace/logs/voice.log`) since 2026-12-07
     ~00:30 UTC+7, once references were made a window at a time ([tranche-tts](tranche-tts.md#in-production)).
     yodas_more's 76 shards were voiced before, with part of yodas2, and yodas 0023–0025 in the windowed loader's
-    check. ~55 attempts/s, ~520× real time at the host's 431 W cap, the GPU ~90% busy. Still broken 20-22% on
+    check. ~55 attempts/s, ~520× real time at the host's 431 W cap, the GPU ~90% busy; beside the ASR under MPS
+    since 2026-12-07 ~09:30 UTC+7, +8% on the bench ([tranche-tts](tranche-tts.md#in-production)). Still broken 20-22% on
     yodas_more's first shards and 17-20% on yodas 0023–0025, ~93% of them on WER (median 0.30): conversational
     lines full of Vietnamese names, which the ASR spells otherwise ("Hong Yen Thuy" heard "Hongyintui"), the case
     the plan's CER fallback is for.

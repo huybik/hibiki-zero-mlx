@@ -274,11 +274,11 @@ test sets.
 Each job logs to `/workspace/logs/<job>.log` with its PID in `<job>.pid`; each runs as its own
 process group. Stop one with `kill -- -$(cat /workspace/logs/<job>.pid)` or restart it with
 `restart.sh <job>`, never `pkill -f` (voice's spawned workers look like vLLM's processes).
-Under MPS (`nvidia-cuda-mps-control -d`), a GPU process that dies abnormally (killed out of
-memory) faults the MPS server, which then refuses every new client ("Server teardown in
-progress", error 807) until all its clients exit: restart asr, then voice (2026-11-26). Its
-spawned workers outlive a killed process, in the job's group: `restart.sh` stops the whole group
-even when its leader is gone (36 of voice's, ~16 GB, were left so).
+`restart.sh` starts MPS's daemon for asr and voice (+8%, [tranche-tts](tranche-tts.md#in-production));
+every CUDA process started after joins it (`echo quit | nvidia-cuda-mps-control` ends it). One that
+dies abnormally (killed out of memory) faults the MPS server, which then refuses every new client
+("Server teardown in progress", error 807) until all its clients exit: restart asr, then voice
+(2026-11-26). Spawned workers outlive a killed process: `restart.sh` stops the job's whole group.
 
 ## Operating
 
