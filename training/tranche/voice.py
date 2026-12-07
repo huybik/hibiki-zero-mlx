@@ -77,9 +77,9 @@ LOADER_SHARE = 4  # processes phonemizing the next shard's lines and making refe
 OPUS_AT_ONCE = 4
 PUSH_S = 1800
 MAX_OPEN = 3  # shards in the voicer at once: those finishing their slowest rows, and the next
-# References made at once ahead of the voicer, ~2.3-2.9 GB (1.1-1.4 MB a row: 8 s at most at 44.1 kHz in float32): a
-# shard's whole set made a shard ahead grew the process to 30.5 GiB on yodas 0023's 19,294 rows, and with the next
-# shard's beside it the run was killed out of memory on a 58 GiB box (2026-12-06).
+# References made at once ahead of the voicer, ~1.7-2.2 GB (0.8-1.1 MB a row: REF_S at most at 44.1 kHz in
+# float32): a shard's whole set of 8 s references made a shard ahead grew the process to 30.5 GiB on yodas 0023's
+# 19,294 rows, and with the next shard's beside it the run was killed out of memory on a 58 GiB box (2026-12-06).
 REF_WINDOW = 2048
 REF_TASK = 32  # rows a loader task takes
 
