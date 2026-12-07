@@ -1,8 +1,8 @@
 """VieNeu-TTS v3 Turbo's engine for voice.py, its SDK's steps batched on the GPU
 ([tranche-tts](../../../docs/agent-memory/vieneu-speed.md)). Per row, as vieneu
 3.7.1's `generate_batch` after `_enroll_reference(denoise=True, use_ref_codes=True)`:
-- the reference: the row's clip trimmed of silence at 30 dB, its clearest 8 s (where the SDK takes the first), cut
-  to whole quarter seconds so the clips batch at 32 lengths, at 44.1 kHz (`reference`, in voice.py's loader
+- the reference: the row's clip trimmed of silence at 30 dB, its clearest 6 s (where the SDK takes the first 8 s),
+  cut to whole quarter seconds so the clips batch at 24 lengths, at 44.1 kHz (`reference`, in voice.py's loader
   processes, a window ahead); on the GPU, ENROL_PIECE rows at a time as the voicer takes them, a window's shortest
   first: the resemble-enhance denoiser (onnx_graph.py, fp16, compiled per length; clean references skip it), the
   speaker encoder (onnx_graph.py) on a Kaldi fbank of the clean clip at 16 kHz, and MOSS's codes of it at 48 kHz
@@ -28,8 +28,9 @@ MODEL_FILES = ["config.json", "update/*", "denoiser.onnx", "speaker_encoder.onnx
 CODEC = ("OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano", "6aa02b01e445cc585582cf0ba480bc3ea6c8dd68")
 DENOISE_RATE, SPEAKER_RATE, OUT_RATE = 44100, 16000, 48000
 # The reference, as _enroll_reference cuts it, then to whole BUCKET_S: equal lengths batch, and each length is one
-# compiled denoiser graph (32 of them)
-TRIM_DB, REF_S, BUCKET_S = 30, 8.0, 0.25
+# compiled denoiser graph (24 of them). 6 s, not the SDK's 8, voiced yodas_en 17.8% faster and matched the voice a
+# little less (-0.009 of ~0.49, tranche-tts#the-reference): the user's choice (2026-12-07).
+TRIM_DB, REF_S, BUCKET_S = 30, 6.0, 0.25
 # A longer clip's REF_S with the highest HNR (`hnr.clearest`), its start on this grid, rather than its first: on 393
 # yodas_en rows of 10-16 s voiced on the Mac (2026-12-01, tranche-tts#the-reference), the 73% it moved came out
 # +0.25 dB clearer (+-0.05), voice match +0.003 (+-0.004) and broken -1.8 points (+-1.5): no worse on either
@@ -39,9 +40,9 @@ DENOISE_BATCH = 16  # a batch padded to it with copies of its last clip (instanc
 # with and without the denoiser, those rows broke no more undenoised (5.5% against 5.7%) and matched the voice a
 # little better; past ~40% skipped, broken rows grow. Without the denoiser at all, 11.9% broke against 6.8%.
 CLEAN_SPREAD_DB = 40.0
-# Inductor's default: the first compile of the 32 lengths takes ~14 min, later runs of the same code read its cache
-# (/tmp/torchinductor_root) in about a minute. max-autotune-no-cudagraphs ran the bench 4% faster but compiles ~54 min
-# cold, and this module's first run on the box missed the bench's cache.
+# Inductor's default: the first compile of 8 s references' 32 lengths took ~14 min, later runs of the same code read
+# its cache (/tmp/torchinductor_root) in about a minute. max-autotune-no-cudagraphs ran the bench 4% faster but
+# compiles ~54 min cold, and this module's first run on the box missed the bench's cache.
 DENOISE_MODE = "default"
 ENROL_BATCH = 64  # references per speaker-encoder and codec batch
 # Rows enrolled at once, as the voicer takes them (a multiple of both batches): their 16 kHz and 48 kHz copies

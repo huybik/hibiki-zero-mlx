@@ -181,9 +181,10 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 
 ## The reference
 
-- A row's reference is its clip trimmed of silence at 30 dB, then its clearest 8 s: the 8 s with the highest HNR
-  (`audio/hnr.py`'s `clearest`, starts 0.5 s apart; `engine.reference`), a clip of 8 s or less whole. The SDK takes
-  the first 8 s, as every voicing before 2026-12-01 did (the Mac's MLX path still does: [vi-tts](vi-tts.md)).
+- A row's reference is its clip trimmed of silence at 30 dB, then its clearest 6 s (`REF_S`): the 6 s with the highest
+  HNR (`audio/hnr.py`'s `clearest`, starts 0.5 s apart; `engine.reference`), a clip of 6 s or less whole; 8 s until
+  2026-12-07 (the table below). The SDK takes the first 8 s, as every voicing before 2026-12-01 did (the Mac's MLX
+  path still does: [vi-tts](vi-tts.md)).
 - Measured 2026-12-01 on the Mac (`/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/refwin.py`): 393
   yodas_en rows of 10–16 s after the trim (2 a video at most), each voiced into Vietnamese by MLX VieNeu from
   three references through the box's reference path (trim, quarter-second buckets, the denoiser under
@@ -211,7 +212,7 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   | 7 s | +5.4% | −0.0043 ± 0.0008 | +2.8% | −0.0013 ± 0.0008 | as 8 s | +0.02–0.04 dB |
   | 6 s | +17.8% | −0.0093 ± 0.0008 | +15.2% | −0.0055 ± 0.0009 | yodas2 +0.9 ± 0.5 points | +0.06–0.07 dB |
 
-  8 s stays until the user weighs the voice against the time.
+  The user chose 6 s (2026-12-07): the 40k run from yodas_en's ~80th shard on ([data-40k](data-40k.md#state)).
 
 ## Running
 
@@ -242,7 +243,7 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 `voice.py` runs the `Voicer` of `vieneu/engine.py`, streamed:
 
 - The loader's processes phonemize a shard's lines as it loads, and trim, cut and resample its references a
-  window at a time (`References`, `REF_WINDOW` 2,048 rows, ~2.3–2.9 GB at 8 s at 44.1 kHz in float32 a row): the
+  window at a time (`References`, `REF_WINDOW` 2,048 rows, ~1.7–2.2 GB, `REF_S` at 44.1 kHz in float32 a row): the
   first window as the shard loads, each next one as the voicer takes the one before. The next shard loads once the
   voicer opens the one before, so three windows are held at most, whatever a shard's size. Whole shards' references
   (~17 GB a 13k-row shard) needed ~100 GiB of RAM: yodas 0023's 19,294 grew the voicer's process to 30.5 GiB and

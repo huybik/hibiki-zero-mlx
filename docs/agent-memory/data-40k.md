@@ -159,7 +159,8 @@ What each stage changed for the plan (its section in brackets):
 - Voicing: `restart.sh voice` ([tranche-tts](tranche-tts.md#running)) from a checkout of main: yodas, yodas_more, yodas2 and vietspeech into English, then yodas_en into Vietnamese.
   - Each row is cloned from its clearest 8 s (PR #250, merged 2026-12-02;
     [tranche-tts](tranche-tts.md#the-reference): +0.25 dB output HNR on the long rows it moves, no change in voice
-    match or broken rows).
+    match or broken rows), its clearest 6 s from yodas_en's ~80th shard on (the user's choice, 2026-12-07: 17.8%
+    faster, voice match −0.009).
   - ~23.4k h of kept sources: ~39 h of the 5090 at the 602× measured on YODAS's English (yodas_en's Vietnamese not
     yet timed).
   - Disk: it reads ~455 GB of segments from the Hub (yodas_en 255, yodas2 75, yodas 0023–0079 ~54, yodas_more 51,

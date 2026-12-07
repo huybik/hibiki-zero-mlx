@@ -61,7 +61,7 @@ which owns running it.
     97.9% of codes as fp32's (codebook 0 99.9%; bf16 76%).
   - Shapes: Dynamo specializes a batch of one and a codec stage that fits one flex_attention block (under 33 code
     frames), and each such shape recompiles for 25–50 s. So the encode runs at one static shape (64 references
-    padded to 8 s; causal layers keep the padding out of real frames), and decode batches pad to at least two rows
+    padded to `REF_S`; causal layers keep the padding out of real frames), and decode batches pad to at least two rows
     and 33 frames (`DECODE_MIN_FRAMES`).
   - Continuous batching (`frame.py`): the SDK's fused CUDA-graph frame (`vieneu.v3_turbo_serve.fused`, its
     repetition penalty on the GPU inside it) with each row's own cache position, frame counter and repetition
