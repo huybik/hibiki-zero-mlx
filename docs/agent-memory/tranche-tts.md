@@ -130,6 +130,15 @@ gated on its `asr_en` (`filters.en_gate`).
   Vietnamese name the ASR spells otherwise ("Binh Dinh" heard as "Benin") is over 20% of the words. Of 12 sampled,
   5 were that ASR noise and 7 real faults (a word repeated or dropped, a number changed, a Vietnamese clause), so
   the rule stays and the cache drops them (`en_broken`).
+- VieNeu's broken rows by cause (2026-12-07, box 64380350, `bench2.py`, `causes.py` and `ends.py` in
+  `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`): of yodas_en 0100's 6,144 voiced
+  rows (Vietnamese) 5.0% broken, ~45% of them with the first word wrong and ~40% a repeated tail (3+ words more);
+  of 5,039 yodas2 rows (English) 15.8%, half with the first word wrong, often a Vietnamese name. On yodas2 3.4% of
+  voiced rows are broken by names alone, the rest of the line right; the plan's CER fallback would keep 1.3%.
+  - The chunk's end at `EOS_P` ([In production](#in-production)) cut the repeated tails and overruns.
+  - No help: sampling temperature 0.6 (as 0.8) or 0.4 (8.1% broken, more repeats); 0.32 s of silence after the
+    reference's codes, so generation starts past a pause (first word wrong 7.8 → 6.2% of yodas2's rows, but
+    repeated tails 2.4 → 3.0%: net within noise). Seven unchanged runs of the yodas_en rows broke 4.57–5.40%.
 - Prompted with the Vietnamese transcript, VoxCPM2 sometimes spoke a Vietnamese clause before the English (~0.05%
   of rows pass the WER check, e.g. pho/00003/00588), so the cache build also drops rows whose `en_asr` has
   Vietnamese letters absent from `text_en` ([tranche-cache](tranche-cache.md#gates)).
@@ -238,6 +247,12 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 - Rows enter as slots free (`SLOTS` 512), from a queue of 512 chunks whose prompt embeddings a thread builds
   ahead. A chunk made again (too short, or suspected of babble) goes to the queue's front. Chunks are decoded once
   512 wait, sorted by length into batches of 64, or all that wait once nothing generates.
+- A chunk ends at the first frame whose end token has at least `EOS_P` (0.3) of the text head's probability,
+  argmax or not (`frame.acoustic_frame`; the SDK ends on the argmax alone). On the bench's rows (2026-12-07,
+  [the check](#the-check)): yodas_en broken 5.0 → 4.3%, 3+ extra words 1.7–1.9 → 1.2% of rows, slow 0.62 →
+  0.46%; yodas2 15.8 → 14.9%, kept rows/s +3% (kept rows 0.9% shorter). No line end lost: the last word is
+  missing from 6.1% of transcripts against the unchanged runs' 6.4–6.8% (yodas2 8.2 against 8.4%); voice match
+  and HNR within noise.
 - The checks: 32 processes (`CHECKERS`), each hearing 8 rows at once on threads (`CHECK_ROWS`), so 256 requests
   are in flight, the server's `--max-num-seqs` (fixed, not a CPU share: they are requests, not CPU work). With 32
   in flight the checks fell ~5,000 rows behind the voicer (~40 rows/s); with 256 they keep up. A checker loads

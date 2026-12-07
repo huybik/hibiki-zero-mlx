@@ -40,6 +40,12 @@ def sample_topk_first(logits: torch.Tensor, temperature: float, top_k: int, top_
     return idx.gather(-1, pick).squeeze(-1)
 
 
+# A frame whose end token has at least this probability ends the chunk, argmax or not (the SDK's: argmax alone). On
+# the bench's rows it cut repeated tails and overruns (broken 5.0 -> 4.3% on yodas_en, 15.8 -> 14.9% on yodas2) and
+# lost no line's end (tranche-tts.md#in-production, 2026-12-07).
+EOS_P = 0.3
+
+
 def acoustic_frame(model, hidden: torch.Tensor, rep: "SlotRepetition", *, temperature: float, top_k: int,
                    top_p: float, repetition_penalty: float) -> tuple[torch.Tensor, torch.Tensor]:
     """fused.acoustic_frame_gpu with sample_topk_first, the local decoder's attention (one query over at most 17
@@ -64,7 +70,9 @@ def acoustic_frame(model, hidden: torch.Tensor, rep: "SlotRepetition", *, temper
         tok = torch.stack([hidden.to(dt), model.text_embeddings(start).to(dt)], dim=1)
         pos = torch.arange(2, device=hidden.device, dtype=torch.long)
         out, pk, pv = dec.cached_step(tok, pos, [None] * len(dec.layers), [None] * len(dec.layers))
-        is_eos = model.text_lm_head(out[:, 0]).float().argmax(-1) == cfg.speech_generation_end_token_id
+        stop = model.text_lm_head(out[:, 0]).float()
+        eos = cfg.speech_generation_end_token_id
+        is_eos = (stop.argmax(-1) == eos) | (stop.softmax(-1)[:, eos] >= EOS_P)
         codes = [sample(0, out[:, 1])]
         for ch in range(1, cfg.n_vq):
             emb = model.audio_embeddings[ch - 1](codes[-1]).to(dt)
