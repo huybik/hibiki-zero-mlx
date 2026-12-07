@@ -212,7 +212,8 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   | 7 s | +5.4% | −0.0043 ± 0.0008 | +2.8% | −0.0013 ± 0.0008 | as 8 s | +0.02–0.04 dB |
   | 6 s | +17.8% | −0.0093 ± 0.0008 | +15.2% | −0.0055 ± 0.0009 | yodas2 +0.9 ± 0.5 points | +0.06–0.07 dB |
 
-  The user chose 6 s (2026-12-07): the 40k run from yodas_en's ~80th shard on ([data-40k](data-40k.md#state)).
+  The user chose 6 s (2026-12-07): the 40k run from yodas_en 0078 on ([data-40k](data-40k.md#state)); on
+  yodas_en 0100's bench rows 73.1 and 70.0 rows/s (8 s: 61.3–62.7).
 
 ## Running
 
