@@ -107,6 +107,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tran
 - The server spends ~92% of its time in decode steps (0.67 s a request against 0.06 s of prefill; ~53
   transcript tokens a row), each mostly a read of its weights, so a bigger batch costs it little more a step.
   Runaway transcripts (to the 512-token cap) are 0.6% of its decode tokens: no lower cap.
+- No gain beside the voicer: 512 sequences at 0.35 of the GPU, with 512 checks in flight. Alone it heard 201.5
+  rows/s against 256's 186, but under MPS with the voicer yodas_en's bench ran 64.5 rows/s against 64.1
+  (2026-12-07, [in production](#in-production)).
 - Rejected: Qwen3-ASR-0.6B served 122 requests/s against the 1.7B's 138 and agreed with it on broken on 89% of
   rows (the 1.7B with itself on the Opus round trip: 95%), flagging 3 points more.
 
@@ -197,6 +200,18 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   match under 0.25 from 3.9% to 1.8%. The plan's hope of a closer voice (upstream_3b_plan/01 §5.1) did not show; the
   clarity did. `clearest` takes each frame's autocorrelation once (exactly `hnr_db` of each stretch, matching the
   experiment's choice on all 393 rows), ~5 ms of a loader process a 16 s row.
+- Shorter references voice faster and match the voice less (2026-12-07, box 64380350, `bench2.py` beside the ASR
+  under MPS, with `EOS_P`, against 8 s on the same rows; records in
+  `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`). Each shortens enrolment (the denoiser's
+  work, [vieneu-speed](vieneu-speed.md#enrolment-in-production)) and the prompt. Voice match is `score2.py`'s
+  cosine to the row's own clip (~0.49 on yodas_en, ~0.59 on yodas2):
+
+  | `REF_S` | yodas_en rows/s | Voice match | yodas2 rows/s | Voice match | Broken | HNR |
+  |---|---:|---:|---:|---:|---|---|
+  | 7 s | +5.4% | −0.0043 ± 0.0008 | +2.8% | −0.0013 ± 0.0008 | as 8 s | +0.02–0.04 dB |
+  | 6 s | +17.8% | −0.0093 ± 0.0008 | +15.2% | −0.0055 ± 0.0009 | yodas2 +0.9 ± 0.5 points | +0.06–0.07 dB |
+
+  8 s stays until the user weighs the voice against the time.
 
 ## Running
 
