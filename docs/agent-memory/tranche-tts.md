@@ -243,6 +243,11 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   in flight the checks fell ~5,000 rows behind the voicer (~40 rows/s); with 256 they keep up. A checker loads
   transformers without torch (`USE_TORCH=0`), for Whisper's normalizer alone: 169 MB a process against 705, the
   32 ~5 GiB (2026-12-06).
+- The ASR server and the voicer share the GPU under MPS, whose daemon `restart.sh` starts for both: time-sliced,
+  the two made exactly the sum of their times alone, under MPS 8% more. On yodas_en 0100's 6,144 rows (every
+  third; `bench2.py` in `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`): the voicer alone
+  80.9 rows/s (GPU 75% busy), the FP8 ASR alone 186, the two time-sliced 57.1 (12.4 + 5.4 ms a row), under MPS
+  61.8 (GPU 85%, 371 W); vLLM's `--async-scheduling` added nothing either way (2026-12-07).
 - End to end (2026-11-28, box 62513802; `voice.run` on YODAS shards 0000–0001, 21,930 rows, ~100 h of English,
   beside the ASR server under MPS, nothing pushed, `prod_e2e.py` in the records; timed from the voicer's start-up,
   compiles out, to the last shard written): 36.6 rows/s, 602× real time, still broken 7.3% and 8.5%; with 32
