@@ -30,14 +30,14 @@ DEVICE = "cuda"  # the torch device of CUDAModels
 
 def cuda_mimi(mimi_weight: Path, num_codebooks: int) -> Any:
     """The encode-only CUDA Mimi (`mimi_cuda.FastMimiEncoder`: FP16 SEANet and transformer linears,
-    FP32 norms and RVQ). Sets `CUDA_TF32` process-wide."""
+    FP32 norms and RVQ), its transformer compiled. Sets `CUDA_TF32` process-wide."""
     import torch
 
     from training.cache.mimi_cuda import FastMimiEncoder
 
     torch.backends.cuda.matmul.allow_tf32 = CUDA_TF32
     torch.backends.cudnn.allow_tf32 = CUDA_TF32
-    return FastMimiEncoder.from_checkpoint(mimi_weight, num_codebooks=num_codebooks, device=DEVICE)
+    return FastMimiEncoder.from_checkpoint(mimi_weight, num_codebooks=num_codebooks, device=DEVICE, compiled=True)
 
 
 def batches(lengths: list[int], budget: int) -> list[list[int]]:
@@ -128,11 +128,14 @@ class CUDAModels:
         delays: list[int] | None = None,
     ) -> Any:
         """`group`'s clips (optionally left-padded by `delays[i]`) right-padded to `length` in the
-        next pinned buffer, copied to the GPU without blocking."""
+        next pinned buffer, copied to the GPU on a stream of its own, so the copy runs beside the
+        batch before it (on the compute stream it held the kernels ~3% of a window); the compute
+        stream waits for it."""
         import torch
 
         if not hasattr(self, "_pinned"):
             self._pinned, self._copied, self._turn = [torch.empty(0)] * 2, [None, None], 0
+            self._copy_stream = torch.cuda.Stream()
         k = self._turn
         self._turn ^= 1
         if self._copied[k] is not None:
@@ -150,9 +153,13 @@ class CUDAModels:
             view[row, 0, pad : pad + n] = clips[i]
             if pad + n < length:
                 view[row, 0, pad + n :] = 0.0
-        batch = host.to(DEVICE, non_blocking=True)
-        self._copied[k] = torch.cuda.Event()
-        self._copied[k].record()
+        compute = torch.cuda.current_stream()
+        with torch.cuda.stream(self._copy_stream):
+            batch = host.to(DEVICE, non_blocking=True)
+            self._copied[k] = torch.cuda.Event()
+            self._copied[k].record()
+        compute.wait_event(self._copied[k])
+        batch.record_stream(compute)  # allocated on the copy stream, freed after the compute stream's use
         return batch
 
     def mimi_codes(self, clips: list[np.ndarray], delays: list[int] | None = None) -> list[np.ndarray]:

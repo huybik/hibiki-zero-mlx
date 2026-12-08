@@ -14,7 +14,9 @@ evaluation (`lm_training`'s `MimiModel.encode` on CUDA: `rooms.py`, `generation.
   downsample shift-add+bias, and RVQ nearest-centroid lookup; stage 3's residual block (C=512,
   few frames) runs in PyTorch.
 - Zero-copy strided downsampling (`kernel = 2 * stride`) via a single cuBLAS GEMM per stage.
-- Cached RoPE tables + cached sliding-window SDPA masks, eager.
+- Cached RoPE tables + cached sliding-window SDPA masks; the transformer's layers compiled for the long batch
+  jobs (`compiled`, 4% of the cache build's window: its residual, LayerScale and RoPE elementwise ops fused),
+  eager for the trainer's encodes.
 """
 from __future__ import annotations
 
@@ -366,7 +368,11 @@ class FastMimiEncoder(nn.Module):
         weights: dict[str, torch.Tensor],
         num_codebooks: int = 16,
         device: torch.device | str = "cuda",
+        compiled: bool = False,
     ):
+        """`compiled`: the transformer's layers under `torch.compile` (dynamic shapes), for the long batch jobs
+        (`cuda.cuda_mimi`: the cache build, the noisy re-encode), which pay its compiles once; the trainer's encodes
+        (`from_moshi`) stay eager."""
         super().__init__()
         self._device = torch.device(device)
         if self._device.type != "cuda":
@@ -470,6 +476,7 @@ class FastMimiEncoder(nn.Module):
 
         self._rope_cache: dict[tuple[torch.device, int], tuple[torch.Tensor, torch.Tensor]] = {}
         self._mask_cache: dict[tuple[torch.device, int], torch.Tensor] = {}
+        self._run_layers = torch.compile(self._layers, dynamic=True) if compiled else self._layers
 
     def _load_codebook(self, weights: dict[str, torch.Tensor], prefix: str) -> tuple[torch.Tensor, torch.Tensor]:
         emb_sum = weights[f"{prefix}.embedding_sum"].to(self._device, dtype=torch.float32)
@@ -484,11 +491,12 @@ class FastMimiEncoder(nn.Module):
         mimi_weight: str | Path,
         num_codebooks: int = 16,
         device: torch.device | str = "cuda",
+        compiled: bool = False,
     ) -> "FastMimiEncoder":
         from safetensors.torch import load_file
 
         weights = load_file(str(mimi_weight), device="cpu")
-        return cls(weights, num_codebooks=num_codebooks, device=device).eval()
+        return cls(weights, num_codebooks=num_codebooks, device=device, compiled=compiled).eval()
 
     @classmethod
     def from_moshi(
@@ -597,6 +605,11 @@ class FastMimiEncoder(nn.Module):
         T, D = xs.shape[1], xs.shape[2]
         rotr, roti = _rope_tables(T, D // NUM_HEADS, xs.device, self._rope_cache)
         attn_mask = None if T <= CONTEXT else _window_mask(T, xs.device, self._mask_cache)
+        return self._run_layers(xs, rotr, roti, attn_mask)
+
+    def _layers(
+        self, xs: torch.Tensor, rotr: torch.Tensor, roti: torch.Tensor, attn_mask: torch.Tensor | None
+    ) -> torch.Tensor:
         for layer in self.transformer_layers:
             xs = layer(xs, rotr, roti, attn_mask)
         return xs

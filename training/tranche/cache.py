@@ -10,9 +10,9 @@ shares (`training.cache.build`, [cache-build](../../docs/agent-memory/cache-buil
                       CTC (the `timing` Viterbi) and both clips Mimi-encoded (FP16 on CUDA, float32 in MLX), each
                       sample with its `doc` and `seq` so the trainer joins a document's rows in
                       order. Pushes each source's folder every 30 min and at its end, in a thread
-                      beside the build (`repo.Pushes`), and logs `done:` once the last is in; a
-                      rerun skips the shards written or pushed, and first pushes any written but not
-                      yet pushed.
+                      beside the build (`repo.Pushes`), deleting each shard here once it is in, and
+                      logs `done:` once the last is in; a rerun skips the shards written or pushed,
+                      and first pushes any written but not yet pushed.
                       With --direction en-vi the languages trade places for two-way training (the
                       Vietnamese text timed by the Vietnamese aligner, the Vietnamese clip the target,
                       the English one the source, tokenized by the Vietnamese swap), into
@@ -269,7 +269,7 @@ def build(args: argparse.Namespace) -> None:
     with exclusive(args.root / ".cache.lock", f"another cache build uses {args.root}"):
         todo, unpushed = todo_shards(args)
         log(f"{len(todo)} shards to build: " + ", ".join(f"{s} {sum(t[0] == s for t in todo)}" for s in args.sources))
-        pushes = Pushes(args.root, "cache")
+        pushes = Pushes(args.root, "cache", drop=True)  # the 40k run's caches would not fit the disk
         try:  # the lock is held until the last push ends, after a failure too
             for key in unpushed:
                 pushes.push(key)

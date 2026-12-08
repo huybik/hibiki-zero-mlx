@@ -4,7 +4,7 @@ Read when touching `training/finetune/curate.py`, `curate_audio.py`, `speaker_an
 a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: which rows of the
 current training data each direction leaves out, by the 40k data-quality plan, and the measures
 behind it.
-Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Gates](#gates) · [Audio](#audio) ·
+Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [The 40k caches](#the-40k-caches) · [Gates](#gates) · [Audio](#audio) ·
 [Results](#results) · [State](#state) · [Running](#running)
 
 ## Decision
@@ -19,6 +19,19 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [Gates](#gate
 - Asymmetric, as the plan says: noisy, 16 kHz or reverberant recordings stay as sources; a
   target must be full band (10.5–12 kHz for real recordings), clear (high HNR) and its speaker's
   voice. GigaSpeech 2 (noisy) and PhoAudiobook (16 kHz) are VI→EN only.
+
+## The 40k caches
+
+`curate.py` covers the first data only (`TRANCHE`, `en_speech`). The 40k run's caches (yodas 0023–0079, yodas_more,
+yodas2, vietspeech, yodas_en; [data-40k](data-40k.md)) hold every voiced row both ways, the TTS's flagged ones too
+([tranche-cache](tranche-cache.md#gates)), and a row the curation does not name trains. So their curation (the
+plan's Tier 1, [01](../upstream_3b_plan/01_data_and_curation.md) section 6) must leave out of the direction whose
+target is the TTS: `en_broken` (`vi-en` of a Vietnamese source) and `vi_broken` (`en-vi` of yodas_en), except
+where the plan's proper-noun fallback keeps them (WER ≤ 0.25, CER ≤ 0.10, normal pace; `en_wer`, `en_asr`,
+`en_duration_s` in the TTS part); and in `vi-en`, an `en_asr` with Vietnamese letters `text_en` lacks (a lead-in
+the TTS spoke in Vietnamese; the cache build's rule before 2026-12-08, in git). The same rows' real clips stay fit as
+repeat-row targets and pairs. The pilot's tars 0000–0022 were cached before `clean.py`: their curation also leaves
+out its drops (`<source>/clean/`).
 
 ## Gates
 

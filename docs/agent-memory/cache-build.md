@@ -169,7 +169,9 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   (320 s) of audio, shortest first (`batches`; both clips of a window in one sort for Mimi, delay
   silence applied zero-copy in `_stage`). `encode` runs in the build's GPU thread
   (`threaded`) with preallocated double-buffered pinned H2D/D2H pools (`_PinnedOutputPool`), one window
-  queued behind it.
+  queued behind it; `_stage` copies each batch to the GPU on a stream of its own, so the copy runs beside
+  the batch before it. `cuda_mimi` compiles `FastMimiEncoder`'s transformer layers (dynamic shapes);
+  the trainer's encodes (`lm_training`, `from_moshi`) run them eager.
 - Workers (`cache.rows.prepare_rows` / `prepare_dual_rows`) pack each 32-row decode job into ONE
   contiguous `/dev/shm` `.f32` slab file instead of per-row files, each row's 24 kHz clips and its
   normalized 16 kHz target. `cache.timing.CTCWordAligner` runs the Viterbi in a C99 shared library
@@ -177,9 +179,11 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   the source is newer); without a compiler, or if the build or load fails, it raises, on MLX too.
   `cache.en_speech` writes shards on a background thread; `tranche.cache` prefetches up to `--prefetch 3` Hub shards and gates metadata columns before
   reading audio bytes.
-- `FastWav2Vec2CTC` keeps `c0_conv`, the Triton two-pass masked GroupNorm+GELU statistics, and `lm_head`
-  in FP32, runs `c1..c6` as channels-last FP16 `conv2d`, folds `pos_conv_embed` `weight_norm` once at
-  load, fuses QKV (`768 -> 2304`), runs SDPA with an additive float key mask (cuDNN attention), and
+- `FastWav2Vec2CTC` fuses `c0_conv` with its masked GroupNorm and GELU in two Triton kernels (statistics over
+  the clip's valid frames, then normalize and write FP16 channels-last, each recomputing the FP32 convolution,
+  so its `[B, 512, T]` output is never stored), keeps `lm_head` in FP32, runs `c1..c6` as channels-last FP16
+  `conv2d`, folds `pos_conv_embed` `weight_norm` once at load, fuses QKV (`768 -> 2304`), runs SDPA with an
+  additive float key mask in memory-efficient attention (cuDNN's builds a plan per new shape, idling the GPU), and
   compiles the convolutions and the 12 layers (`torch.compile`, always). `mimi_cuda` and
   `wav2vec2_cuda` import Triton at the top and refuse any device but CUDA, so the CUDA path runs only
   on a box with Triton (`box/envs.sh`'s cache env). Measured RTX 5090 parity and speed, and the
