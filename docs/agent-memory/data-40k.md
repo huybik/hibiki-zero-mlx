@@ -206,7 +206,9 @@ What each stage changed for the plan (its section in brackets):
   ([tranche-cache](tranche-cache.md#running)). ~7,900× real time a shard after the speed work of 2026-12-08
   ([cache-speed-cuda](cache-speed-cuda.md#the-40k-build-on-the-rtx-5090)), ~100k h of Mimi audio: ~13 h, to
   ~06:30 UTC on 12-09. The TTS-flagged rows are in the caches for the curation to drop per direction
-  ([curation](curation.md#the-40k-caches)). The bench's records: `cache-bench-records.tgz` (7 MB, sha256
+  ([curation](curation.md#the-40k-caches)). It stopped at 18:45 after 53 shards (yodas 0023–0075), when dropping the
+  inputs of an empty shard deleted the blob the next empty one shared, and ran again from 18:55 with the fix (#281;
+  [tranche-cache](tranche-cache.md)), past every empty shard. The bench's records: `cache-bench-records.tgz` (7 MB, sha256
   93ef27e2…9517) on the box, for `/Volumes/data/hibiki-zero-evals/box-64380350/` (the volume was not mounted).
 - The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
