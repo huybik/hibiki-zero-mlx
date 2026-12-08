@@ -200,6 +200,14 @@ What each stage changed for the plan (its section in brackets):
     remedy. Neither was run (user, 2026-12-08: the cache build next).
   - Its logs, GPU and memory samples and the bench records: `voice-40k-records.tgz` (45 MB, sha256 2b8b4717…93a1),
     for `/Volumes/data/hibiki-zero-evals/box-64380350/`.
+- Caches: **on box 64380350 from 2026-12-08 17:25 UTC** (00:25 UTC+7), `restart.sh cache` from `/workspace/hibiki-zero`
+  (log `/workspace/logs/cache.log`): 1,936 shards both ways (yodas 0023–0079, yodas_more 80, yodas2 1,437,
+  vietspeech 27, yodas_en 335; the pilot's 0000–0022 were cached before), each shard deleted on the box once pushed
+  ([tranche-cache](tranche-cache.md#running)). ~7,900× real time a shard after the speed work of 2026-12-08
+  ([cache-speed-cuda](cache-speed-cuda.md#the-40k-build-on-the-rtx-5090)), ~100k h of Mimi audio: ~13 h, to
+  ~06:30 UTC on 12-09. The TTS-flagged rows are in the caches for the curation to drop per direction
+  ([curation](curation.md#the-40k-caches)). The bench's records: `cache-bench-records.tgz` (7 MB, sha256
+  93ef27e2…9517) on the box, for `/Volumes/data/hibiki-zero-evals/box-64380350/` (the volume was not mounted).
 - The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
 ## Synthetic voices
