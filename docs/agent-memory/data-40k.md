@@ -89,7 +89,7 @@ What each stage changed for the plan (its section in brackets):
   translation per 1,000 h.
 - Voicing (`voice.py run yodas yodas_en`, [tranche-tts](tranche-tts.md)): English for `yodas`, Vietnamese for
   `yodas_en` (`vi_audio`), each from the row's own clip, every try heard by the ASR ([6]).
-- Cache (`cache.py build yodas yodas_en --direction both`, [tranche-cache](tranche-cache.md)): every row both ways
+- Cache (`cache.py build yodas yodas_more yodas2 vietspeech yodas_en --direction both`, [tranche-cache](tranche-cache.md)): every row both ways
   (a row's pair times its source); which rows train which direction is the trainer's row selection, by the stored
   quality columns ([1], [7]). English rows are dropped when they share 13 words with a FLEURS en sentence.
 
@@ -182,7 +182,7 @@ What each stage changed for the plan (its section in brackets):
     lines full of Vietnamese names, which the ASR spells otherwise ("Hong Yen Thuy" heard "Hongyintui"), the case
     the plan's CER fallback is for.
   - **Done 2026-12-08 15:02 UTC+7**, every shard on the Hub: 24,010 h voiced, 9.7% of the rows broken (kept in the
-    shards as `{lang}_broken`; the cache build drops them), ~21,700 h not: English ~7,500 of 9,140 h, Vietnamese
+    shards as `{lang}_broken`; the cache build keeps them both ways, for the curation to drop: [curation](curation.md#the-40k-caches)), ~21,700 h not: English ~7,500 of 9,140 h, Vietnamese
     ~14,200 of 14,870. yodas_en from 0078 at 6 s: 11,421 h in 17.1 h, ~670× real time. The box cost ~$29.
 
     | Source | Shards | Rows | Broken | Hours voiced |
