@@ -132,7 +132,8 @@ gated on its `asr_en` (`filters.en_gate`).
   broken rows fail on WER, 78 on pace; clips under 2 s break most (23%, against 7% from 3 to 8 s), where one
   Vietnamese name the ASR spells otherwise ("Binh Dinh" heard as "Benin") is over 20% of the words. Of 12 sampled,
   5 were that ASR noise and 7 real faults (a word repeated or dropped, a number changed, a Vietnamese clause), so
-  the rule stays and the cache drops them (`en_broken`).
+  the rule stays: `en_broken` marks them, and the curation drops them from the direction the TTS is the target of
+  ([curation](curation.md#the-40k-caches); the caches before the 40k run dropped them).
 - VieNeu's broken rows by cause (2026-12-07, box 64380350, `bench2.py`, `causes.py` and `ends.py` in
   `/Volumes/data/hibiki-zero-evals/box-64380350/voice-broken-2026-12-07/`): of yodas_en 0100's 6,144 voiced
   rows (Vietnamese) 5.0% broken, ~45% of them with the first word wrong and ~40% a repeated tail (3+ words more);
@@ -143,8 +144,9 @@ gated on its `asr_en` (`filters.en_gate`).
     reference's codes, so generation starts past a pause (first word wrong 7.8 → 6.2% of yodas2's rows, but
     repeated tails 2.4 → 3.0%: net within noise). Seven unchanged runs of the yodas_en rows broke 4.57–5.40%.
 - Prompted with the Vietnamese transcript, VoxCPM2 sometimes spoke a Vietnamese clause before the English (~0.05%
-  of rows pass the WER check, e.g. pho/00003/00588), so the cache build also drops rows whose `en_asr` has
-  Vietnamese letters absent from `text_en` ([tranche-cache](tranche-cache.md#gates)).
+  of rows pass the WER check, e.g. pho/00003/00588), so rows whose `en_asr` has Vietnamese letters absent from
+  `text_en` are dropped too: by the cache build before the 40k run, by the curation since
+  ([tranche-cache](tranche-cache.md#gates)).
 - The kept audio is Ogg Opus from 24 kHz (Mimi's rate), which decodes at 48 kHz whatever its input: readers
   resample. VoxCPM2 overshot full scale on 3% of PhoAudiobook rows and 15% of viVoice's (at most 0.23% of
   samples, hard-clipped by the encode).

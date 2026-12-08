@@ -476,7 +476,9 @@ class FastMimiEncoder(nn.Module):
 
         self._rope_cache: dict[tuple[torch.device, int], tuple[torch.Tensor, torch.Tensor]] = {}
         self._mask_cache: dict[tuple[torch.device, int], torch.Tensor] = {}
-        self._run_layers = torch.compile(self._layers, dynamic=True) if compiled else self._layers
+        # Only a compiled copy is kept: a bound `self._layers` here would make the module reference itself, so the
+        # trainer's dropped encoder would hold its GPU memory until a garbage collection.
+        self._compiled_layers = torch.compile(self._layers, dynamic=True) if compiled else None
 
     def _load_codebook(self, weights: dict[str, torch.Tensor], prefix: str) -> tuple[torch.Tensor, torch.Tensor]:
         emb_sum = weights[f"{prefix}.embedding_sum"].to(self._device, dtype=torch.float32)
@@ -605,7 +607,8 @@ class FastMimiEncoder(nn.Module):
         T, D = xs.shape[1], xs.shape[2]
         rotr, roti = _rope_tables(T, D // NUM_HEADS, xs.device, self._rope_cache)
         attn_mask = None if T <= CONTEXT else _window_mask(T, xs.device, self._mask_cache)
-        return self._run_layers(xs, rotr, roti, attn_mask)
+        run = self._compiled_layers if self._compiled_layers is not None else self._layers
+        return run(xs, rotr, roti, attn_mask)
 
     def _layers(
         self, xs: torch.Tensor, rotr: torch.Tensor, roti: torch.Tensor, attn_mask: torch.Tensor | None

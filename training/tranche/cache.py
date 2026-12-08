@@ -283,6 +283,8 @@ def build(args: argparse.Namespace) -> None:
         hours, wall = built
         log(f"done: {len(todo)} shards, {hours:.1f} h of Mimi audio in {wall / 3600:.2f} h "
             f"({hours * 3600 / max(wall, 1e-9):.0f}x RT)")
+    elif not todo:  # a rerun that only pushed what an earlier run left
+        log(f"done: nothing to build, {len(unpushed)} shards pushed")
 
 
 def _make_prefetched_reader(
