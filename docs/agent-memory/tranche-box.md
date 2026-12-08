@@ -6,10 +6,10 @@ Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#op
 
 ## State
 
-**Box 64380350** (from 2026-12-06, the user's pick) for the 40k run's voicing ([data-40k](data-40k.md#state)): an
-RTX 5090, Japan, $0.566/h with its 350 GB disk, rental until 2027-06-30. `ssh -p 22701 root@ssh8.vast.ai`
-(the API's ssh_port 22700 + 1; 22700 closes the connection). The direct port (157.107.16.22:40042) and
-every other mapped port time out though the IP answers ping: the host's firewall.
+**Box 64380350** (from 2026-12-06, the user's pick) for the 40k run's voicing, done 2026-12-08, then its caches
+([data-40k](data-40k.md#state)): an RTX 5090, Japan, $0.566/h with its 350 GB disk, rental until 2027-06-30.
+`ssh -p 22701 root@ssh8.vast.ai` (the API's ssh_port 22700 + 1; 22700 closes the connection). The direct port
+(157.107.16.22:40042) and every other mapped port time out though the IP answers ping: the host's firewall.
 - The host caps the GPU at 431 W (its default and max 575), and a renter can't raise it (`nvidia-smi -pl`:
   "Insufficient Permissions"). Voicing drew ~440 W on box 62513802.
 - Driver 610.57.04, a Ryzen 5 9600 with an 11.5-CPU quota (`nproc` 12), 58 GiB of cgroup RAM, 30 GB

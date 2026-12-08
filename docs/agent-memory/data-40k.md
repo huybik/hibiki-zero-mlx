@@ -181,6 +181,25 @@ What each stage changed for the plan (its section in brackets):
     yodas_more's first shards and 17-20% on yodas 0023–0025, ~93% of them on WER (median 0.30): conversational
     lines full of Vietnamese names, which the ASR spells otherwise ("Hong Yen Thuy" heard "Hongyintui"), the case
     the plan's CER fallback is for.
+  - **Done 2026-12-08 15:02 UTC+7**, every shard on the Hub: 24,010 h voiced, 9.7% of the rows broken (kept in the
+    shards as `{lang}_broken`; the cache build drops them), ~21,700 h not: English ~7,500 of 9,140 h, Vietnamese
+    ~14,200 of 14,870. yodas_en from 0078 at 6 s: 11,421 h in 17.1 h, ~670× real time. The box cost ~$29.
+
+    | Source | Shards | Rows | Broken | Hours voiced |
+    |---|---:|---:|---:|---:|
+    | yodas 0023–0079 | 57 | 955,668 | 19.0% | 2,605 |
+    | yodas_more | 80 | 395,704 | 24.0% | 938 |
+    | yodas2 | 1,437 | 1,692,851 | 16.0% | 4,569 |
+    | vietspeech | 27 | 808,457 | 20.6% | 1,025 |
+    | yodas_en | 335 | 6,215,125 | 4.3% | 14,872 |
+    | **All** | **1,936** | **10,067,805** | **9.7%** | **24,010** |
+
+  - One try a row ([tranche-tts](tranche-tts.md#the-check)), so ~2,300 h stay broken. A second try at yodas_en's
+    ~640 h would take ~1 h of the box and rescue ~250 h, if VoxCPM2's GigaSpeech 2 retries carry over. The English
+    sources' ~1,660 h fail on the ASR's spelling of names, which a retry repeats: scoring them by CER is the
+    remedy. Neither was run (user, 2026-12-08: the cache build next).
+  - Its logs, GPU and memory samples and the bench records: `voice-40k-records.tgz` (45 MB, sha256 2b8b4717…93a1),
+    for `/Volumes/data/hibiki-zero-evals/box-64380350/`.
 - The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
 ## Synthetic voices
