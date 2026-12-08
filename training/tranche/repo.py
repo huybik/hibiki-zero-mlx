@@ -209,8 +209,10 @@ class Pushes:
     """A stage's pushes (`push_part` of each of its parts, in their order), in order in one thread
     beside its work: in the cache build's loop each held the GPU idle ~13 min at the box's ~5 MB/s
     to the Hub (2026-11-10). A push that failed its retries is raised by the next `push` or `check`,
-    and by `wait`, which returns once the last push is in. With `drop`, a parquet part's files each push
-    takes are deleted here once it is in (voice.py: its output would not fit the box's disk)."""
+    and by `wait`, which returns once the last push is in. With `drop`, the files each push takes (a
+    part's parquets, a cache folder's shards) are deleted here once it is in: the 40k run's voicing and
+    caches would not fit the box's disk, and `upload_folder` hashes every file left in the folder on
+    each push."""
 
     def __init__(self, root: Path, *parts: str, drop: bool = False) -> None:
         self.root, self.parts, self.drop = root, parts, drop
@@ -224,7 +226,9 @@ class Pushes:
     def _push(self, source: str) -> None:
         for part in self.parts:
             # Listed before the push, so each is in it; one written meanwhile waits for the next
-            taken = sorted((self.root / source / part).glob("*.parquet")) if self.drop else []
+            folder, files = ((self.root / "cache" / source, "*.pt") if part == "cache"
+                             else (self.root / source / part, "*.parquet"))
+            taken = sorted(folder.glob(files)) if self.drop else []
             push_part(self.root, source, part)
             for path in taken:
                 path.unlink()

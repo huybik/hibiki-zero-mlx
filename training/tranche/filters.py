@@ -39,7 +39,7 @@ MAX_DIGITS = 15
 # A letter outside the Latin blocks Vietnamese uses (Basic to Extended-B, Extended Additional).
 NON_LATIN = re.compile(r"[^\W\d_\x00-ɏḀ-ỿ]")
 # Vietnamese's lower-case letters beyond ASCII: in a TTS clip's English ASR, a clause spoken in Vietnamese
-# (cache.vietnamese_letters); in a translation, Vietnamese left in (translate.VIETNAMESE_LETTER).
+# (the curation's to drop); in a translation, Vietnamese left in (translate.VIETNAMESE_LETTER).
 VI_LETTERS = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
 
 

@@ -96,10 +96,10 @@ case $job in
        cmd=(bash -c 'f=0; while true; do s=$SECONDS; /workspace/envs/vieneu/bin/python -m training.tranche.voice run en_speech && exit 0; (( SECONDS - s < 600 )) || f=0; f=$((f+1)); echo "$(date -u "+%F %T") voice run failed ($f in a row)"; (( f < 3 )) || exit 1; sleep 30; done') ;;
   # Single-pass dual-direction CUDA build (vi-en + en-vi): reads parquets & decodes clips ONCE,
   # runs Triton fused SEANet Mimi + FP16 wav2vec2 CTC + C Viterbi + /dev/shm slabs. Plain HTTP
-  # for the Hub: 143 MB/s, where Xet throttles to ~4 MB/s.
+  # for the Hub: 143 MB/s, where Xet throttles to ~4 MB/s. The 40k run's sources (data-40k.md); a failed run (a Hub
+  # error) is tried again, skipping what it built and pushing what it had not, three failures in a row at most.
   cache) export HF_HUB_DISABLE_XET=1
-         cmd=(/workspace/envs/cache/bin/python -m training.tranche.cache build pho vivoice giga yodas
-              --direction both --drop-inputs) ;;
+         cmd=(bash -c 'f=0; while true; do s=$SECONDS; /workspace/envs/cache/bin/python -m training.tranche.cache build yodas yodas_more yodas2 vietspeech yodas_en --direction both --drop-inputs && exit 0; (( SECONDS - s < 600 )) || f=0; f=$((f+1)); echo "$(date -u "+%F %T") cache build failed ($f in a row)"; (( f < 3 )) || exit 1; sleep 30; done') ;;
   # Stage 1 of the depformer-slices phone student (training/student/slices.py,
   # docs/agent-memory/student-slices.md): warm up the 9 random 512x2 slices on the frozen
   # both_heads_z_best1200 trunk with chunked KL + cached frozen trunk FP8 + pre-quantized FP8

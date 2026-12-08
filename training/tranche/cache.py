@@ -10,9 +10,9 @@ shares (`training.cache.build`, [cache-build](../../docs/agent-memory/cache-buil
                       CTC (the `timing` Viterbi) and both clips Mimi-encoded (FP16 on CUDA, float32 in MLX), each
                       sample with its `doc` and `seq` so the trainer joins a document's rows in
                       order. Pushes each source's folder every 30 min and at its end, in a thread
-                      beside the build (`repo.Pushes`), and logs `done:` once the last is in; a
-                      rerun skips the shards written or pushed, and first pushes any written but not
-                      yet pushed.
+                      beside the build (`repo.Pushes`), deleting each shard here once it is in, and
+                      logs `done:` once the last is in; a rerun skips the shards written or pushed,
+                      and first pushes any written but not yet pushed.
                       With --direction en-vi the languages trade places for two-way training (the
                       Vietnamese text timed by the Vietnamese aligner, the Vietnamese clip the target,
                       the English one the source, tokenized by the Vietnamese swap), into
@@ -31,14 +31,17 @@ A row of a Vietnamese source is dropped, with the first reason that applies (the
     (these three are `filters.vi_gate`, which voice.py applies before voicing at the source's threshold: from
     2026-11-07 such rows have a null en_audio, and one dropped at that threshold but kept by a looser --max-cer is
     "not voiced");
-  - its English came out broken from the TTS (`en_broken`);
-  - the ASR of its English writes Vietnamese letters its text_en lacks (a Vietnamese lead-in);
   - its transcript overlaps an evaluation sentence (`filters.overlaps`; needs data/eval);
   - then on the build's own gates: a clip decodes more than 0.02 s off its stored duration, the row
-    exceeds --max-frames, or its English text fails CTC alignment or token timing.
+    exceeds --max-frames, or its text fails CTC alignment or token timing (each direction its own).
 A row of an English source: when `filters.en_gate` drops it (heard as another language, or its CER against the
-caption over the source's max_cer), when it was not voiced, when `vi_broken`, when its transcript overlaps a
-FLEURS en sentence, then on the build's own gates.
+caption over the source's max_cer), when it was not voiced, when its transcript overlaps a FLEURS en sentence, then
+on the build's own gates.
+The TTS side's own checks (`en_broken`/`vi_broken`, Vietnamese letters in en_asr that text_en lacks) are the
+curation's, not the build's: a row whose voiced clip is flagged still holds a real clip fit to be a repeat row's
+target or its pair's timing, and the plan's proper-noun fallback keeps some flagged targets
+(docs/upstream_3b_plan/01_data_and_curation.md, sections 1 and 5.1). The trainer then needs a curation that drops
+them, as for the other targets' gates.
 
 From the repo root, with HF_TOKEN_AN (pushes) in the environment; on the box (CUDA; Python 3.14t with Triton from
 training/tranche/box/envs.sh, which the training .venv can stand in for):
@@ -51,7 +54,6 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-import unicodedata
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -60,7 +62,7 @@ from training.cache.build import MODELS, Builder, DualBuilder, default_workers, 
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
 from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, exclusive
 from training.tranche.clean import dropped
-from training.tranche.filters import GATES, VI_LETTERS, eval_grams, overlaps
+from training.tranche.filters import GATES, eval_grams, overlaps
 from training.tranche.repo import CACHE_REPO, REPO, ROOT, SOURCES, Pushes, an_token, log, part_file
 
 SPLIT = "train"  # the delay draw's key
@@ -106,25 +108,15 @@ def parse_args() -> argparse.Namespace:
 # --------------------------------------------------------------------------- shards
 
 
-def vietnamese_letters(en_asr: str, text_en: str) -> set[str]:
-    """Vietnamese letters the English ASR wrote that the English text lacks: a clause the TTS spoke
-    in Vietnamese (tranche-tts), or a Vietnamese name the ASR spelled otherwise."""
-    have = set(unicodedata.normalize("NFC", text_en).lower())
-    return {c for c in unicodedata.normalize("NFC", en_asr).lower() if c in VI_LETTERS} - have
-
-
 def gate(row: dict[str, Any], real: str, max_cer: float, grams) -> str | None:
     """The first filter that drops the row, before any audio is decoded. The real clip's side (`real`, its language)
-    comes first: voice.py skips the rows it drops at the source's max_cer, leaving their TTS null."""
+    comes first: voice.py skips the rows it drops at the source's max_cer, leaving their TTS null. The TTS's own
+    checks are left to the curation (the module's docstring)."""
     voiced = "en" if real == "vi" else "vi"
     if reason := GATES[real](row, max_cer):
         return reason
     if row[f"{voiced}_audio"] is None:
         return "not voiced"  # skipped by voice.py: the gate at the source's max_cer, no translation or nothing speakable; also past a looser --max-cer
-    if row[f"{voiced}_broken"]:
-        return f"{voiced}_broken"
-    if voiced == "en" and (letters := vietnamese_letters(row["en_asr"], row["text_en"])):
-        return f"Vietnamese letters in en_asr: {''.join(sorted(letters))}"
     if overlaps(row["text"], grams[real], real):
         return "overlaps an evaluation sentence"
     return None
@@ -168,8 +160,7 @@ def read_shard(
     seg_meta = pq.read_table(files["segments"], columns=["id", "doc", "seq", "text", "duration_s"]).to_pylist()
     txt_rows = pq.read_table(files[text_part], columns=["id", text_part]).to_pylist()
     asr_rows = pq.read_table(files[asr_part], columns=["id", asr_part, "language", "cer"]).to_pylist()
-    tts_meta = pq.read_table(files[tts_part], columns=["id", f"{voiced}_duration_s", f"{voiced}_asr",
-                                                       f"{voiced}_broken"]).to_pylist()
+    tts_meta = pq.read_table(files[tts_part], columns=["id", f"{voiced}_duration_s"]).to_pylist()
     tts_audio_col = pq.read_table(files[tts_part], columns=[tts_part]).column(tts_part)
 
     seg_ids = [r["id"] for r in seg_meta]
@@ -278,7 +269,7 @@ def build(args: argparse.Namespace) -> None:
     with exclusive(args.root / ".cache.lock", f"another cache build uses {args.root}"):
         todo, unpushed = todo_shards(args)
         log(f"{len(todo)} shards to build: " + ", ".join(f"{s} {sum(t[0] == s for t in todo)}" for s in args.sources))
-        pushes = Pushes(args.root, "cache")
+        pushes = Pushes(args.root, "cache", drop=True)  # the 40k run's caches would not fit the disk
         try:  # the lock is held until the last push ends, after a failure too
             for key in unpushed:
                 pushes.push(key)
@@ -292,6 +283,8 @@ def build(args: argparse.Namespace) -> None:
         hours, wall = built
         log(f"done: {len(todo)} shards, {hours:.1f} h of Mimi audio in {wall / 3600:.2f} h "
             f"({hours * 3600 / max(wall, 1e-9):.0f}x RT)")
+    elif not todo:  # a rerun that only pushed what an earlier run left
+        log(f"done: nothing to build, {len(unpushed)} shards pushed")
 
 
 def _make_prefetched_reader(

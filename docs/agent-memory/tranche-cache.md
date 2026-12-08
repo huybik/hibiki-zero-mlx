@@ -13,7 +13,7 @@ of the cache repo (`repo.CACHE_REPO`), one cache per source (see
 [Decision](real-vi-tranche.md#decision)); `--direction en-vi` (its tokenizer the Vietnamese swap, `paths.DIRECTION_TOKENIZERS`) builds
 the other way into `<root>/cache/en-vi/<source>/` and `en-vi/<source>/` ([two-way](two-way.md)).
 An English source (`yodas_en`, [data-40k](data-40k.md)) reads `text_vi`, `vi_audio` and `asr_en` instead
-(`cache.parts`): its real clip and transcript are the English side, gated by `filters.en_gate`, `vi_broken` and a
+(`cache.parts`): its real clip and transcript are the English side, gated by `filters.en_gate` and a
 13-word overlap with FLEURS en. Every row is built both ways; which direction trains on a row is the trainer's
 selection, by the quality columns of the asr part ([data-40k](data-40k.md#stages)).
 The tranche's `en-vi` caches were timed by omniASR; a rebuild now uses wav2vec2-base-vietnamese-250h,
@@ -35,12 +35,19 @@ draws use split `train`. It skips the shards held out for evaluation
 
 - A row is dropped, with the first reason in the shard's `rejected`, when its language is not
   Vietnamese; when its CER is over `--max-cer`; when the ASR hears more nghìn/triệu/tỷ than the
-  transcript holds (these three are `filters.vi_gate`); when it was not voiced; when `en_broken`;
-  when `en_asr` has Vietnamese letters (`filters.VI_LETTERS`) `text_en` lacks; when it overlaps an evaluation sentence;
+  transcript holds (these three are `filters.vi_gate`); when it was not voiced; when it overlaps an evaluation sentence;
   then on the build's own gates (decoded duration, frame cap, CTC alignment score 0.5, token
-  timing; [cache-build](cache-build.md#rows)). The Vietnamese side comes first since 2026-11-07, when voice.py began skipping the
-  rows `vi_gate` drops at the default 0.15 (null `en_audio`); shards built before then counted
-  rows failing both sides as `en_broken` or "Vietnamese letters". A looser `--max-cer` turns those rows into "not voiced".
+  timing; [cache-build](cache-build.md#rows)), each direction its own. The Vietnamese side comes first since 2026-11-07, when voice.py began skipping the
+  rows `vi_gate` drops at the default 0.15 (null `en_audio`). A looser `--max-cer` turns those rows into "not voiced".
+- The TTS's own flags are the curation's since the 40k build (2026-12-08): a row stays in both directions' caches
+  when its voiced clip is `en_broken`/`vi_broken` or its `en_asr` has Vietnamese letters (`filters.VI_LETTERS`)
+  `text_en` lacks. Those were 9.7% of the 40k run's voiced rows (~2,300 h): yodas 19.0%, yodas_more 24.0%, yodas2
+  16.0%, vietspeech 20.6%, yodas_en 4.3%, mostly Vietnamese names the ASR spells otherwise, the case of the plan's
+  proper-noun fallback ([01](../upstream_3b_plan/01_data_and_curation.md), 5.1). Either way their real clip serves as
+  a repeat row's target and as its pair's timing. So a run on the 40k caches needs a curation that leaves the flagged
+  ones out of the direction where the TTS is the target, the fallback applied ([curation](curation.md#the-40k-caches)).
+  Caches built before (the first tranche, YODAS's pilot tars 0000–0022) dropped them; shards built before 2026-11-07
+  also counted rows failing both sides as `en_broken` or "Vietnamese letters".
 - `--max-cer` defaults to each source's `repo.Source.max_cer`: 0.15 (2026-11-06), from the CER of the first shards
   below, but YODAS's Vietnamese at 0.25 from tar 0023 ([tranche-yodas](tranche-yodas.md#gate)):
 
@@ -94,8 +101,9 @@ draws use split `train`. It skips the shards held out for evaluation
 ## Running
 
 - On the box: `restart.sh cache` ([tranche-box](tranche-box.md)), which runs
-  `/workspace/envs/cache/bin/python -m training.tranche.cache build pho vivoice giga yodas --direction both
-  --drop-inputs` (`--device cuda`, the default): both directions in one pass, each shard read and decoded once, on
+  `/workspace/envs/cache/bin/python -m training.tranche.cache build yodas yodas_more yodas2 vietspeech yodas_en
+  --direction both --drop-inputs` (the 40k run's sources, tried again after a failure as voice is; `--device cuda`, the
+  default): both directions in one pass, each shard read and decoded once, on
   Python 3.14t with Triton from `box/envs.sh` (the `.venv` runs it too) ([cache-speed-cuda](cache-speed-cuda.md)). Needs `data/eval` (`.venv/bin/python -m training.finetune.eval_sets --sets fleurs
   multimed`, 41 s; add `fleurs-en` to build an English source) and `weights/` ([docs/finetune.md](../finetune.md)). With the TTS and the ASR
   server on the GPU, ~1.3 GB of it is free, so the build runs after them.
@@ -128,7 +136,8 @@ draws use split `train`. It skips the shards held out for evaluation
   12 sampled `en_audio`.
 - The pushes run in their own thread, in order, while the build goes on (`repo.Pushes`, which
   voice.py uses too); a push that fails its retries stops the build at the next one, and `done:`
-  is logged once the last push is in. In the en-vi build (2026-11-10) they ran in the build's
+  is logged once the last push is in. Each push deletes the shards it took (`drop`): the 40k run's caches would
+  not fit the box's disk, and `upload_folder` hashes every file left in its folder on every push. In the en-vi build (2026-11-10) they ran in the build's
   loop: uploads to the Hub ran ~5 MB/s (~1–2 MB/s a file), so each 30-minute push of ~25
   GigaSpeech 2 shards held the GPU idle 726–808 s, a third of the build's time.
 

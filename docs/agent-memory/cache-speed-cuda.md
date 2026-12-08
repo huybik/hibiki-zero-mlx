@@ -5,7 +5,8 @@ Read when running, tuning or bringing up a grounded cache build (`CUDAModels` in
 above all on a new GPU or a box with little RAM: what each lever measured, and on which GPU. How
 the build works is in [cache-build](cache-build.md#cuda). Back to [CONTEXT.md](../../CONTEXT.md) ·
 [Judging a lever](#judging-a-lever) · [Memory](#memory) · [RTX 5090](#rtx-5090) ·
-[Blackwell kernels and pipeline](#blackwell-kernels-and-pipeline) · [H100 and H200](#h100-and-h200)
+[Blackwell kernels and pipeline](#blackwell-kernels-and-pipeline) ·
+[The 40k build](#the-40k-build-on-the-rtx-5090) · [H100 and H200](#h100-and-h200)
 
 ## Judging a lever
 
@@ -109,8 +110,8 @@ path (TF32 moshi + transformers, `NO_TORCH_COMPILE=1`) on 4 shards × 1,080 real
       — **2.79× faster**; argmax vs single-clip exact FP32 `mean = 99.889%`, `min = 99.387%`.
     - Vietnamese (`en-vi`): **`43.41 ms` (`7,371× RT`, `5.07 GiB`)** vs `121.81 ms` (`2,627× RT`, `21.51 GiB`)
       — **2.81× faster**; argmax vs single-clip exact FP32 `mean = 99.945%`, `min = 99.552%`.
-    - Its attention on an additive float16 key mask (cuDNN attention) and `c1..c6` as NHWC `conv2d` took SDPA
-      `12.30 → 4.52 ms` and `c1..c6` `18.18 → 11.45 ms`, the 320 s CTC `59.1 → 43.0 ms`, without `flash_attn`.
+    - Its attention on an additive float16 key mask (memory-efficient attention: [the 40k build](#the-40k-build-on-the-rtx-5090))
+      and `c1..c6` as NHWC `conv2d` took SDPA `12.30 → 4.52 ms` and `c1..c6` `18.18 → 11.45 ms`, the 320 s CTC `59.1 → 43.0 ms`, without `flash_attn`.
 - **End-to-end 4-shard builds (plus C99 Viterbi `_ctc_viterbi.c`, 32-row `/dev/shm` slabs, zero-copy
   delay staging, double-buffered pinned output pools, async shard writer, `DualBuilder`):**
   - `vi-en` (`24.61 h`): stock `46 s` (`1,939× RT`; shards 1–3 `27 s` = `2,461× RT`) → **`23 s`
@@ -126,9 +127,10 @@ path (TF32 moshi + transformers, `NO_TORCH_COMPILE=1`) on 4 shards × 1,080 real
     **`11.76 s` (`4,965–11,911× RT` steady, ~3.3× steady-state)**; `1,694/1,694` clean rows byte-identical,
     `2,506/2,506` conditions match, `cb0 = 99.74%`, `all16 = 95.41%`.
 - **Rejected after measurement on the RTX 5090 (their code is gone):**
-  - `torch.compile` on `FastMimiEncoder`'s transformer: saves only `1.36 ms` per 320 s
+  - `torch.compile` on `FastMimiEncoder`'s transformer with static shapes: saves only `1.36 ms` per 320 s
     (`18.63 → 17.27 ms`) while adding `12–17 s` of compile/recompile stalls on variable shapes
-    (`B = 1` tail batches); it runs eager.
+    (`B = 1` tail batches). Compiled with dynamic shapes it is kept for the batch jobs
+    ([the 40k build](#the-40k-build-on-the-rtx-5090)).
   - FP8 (`FrozenFP8Linear`) on wav2vec2's transformer linears: min per-clip argmax agreement below
     the 99% gate (`93.87%` EN, `97.63%` VI).
   - A GPU 24 kHz → 16 kHz Kaiser resampler for the CTC: min per-clip argmax against the workers'
@@ -156,7 +158,43 @@ path (TF32 moshi + transformers, `NO_TORCH_COMPILE=1`) on 4 shards × 1,080 real
   - the GPU runner in its own process, off the GIL that Triton turns back on: free-threading gave 3,409 →
     3,471× on the H100 ([H100 and H200](#h100-and-h200)).
   Not worth doing: TensorRT for Mimi (its projected 18–24 ms per 320 s is what `FastMimiEncoder` runs) and
-  varlen FlashAttention-2 for the CTC (no env installs `flash_attn`; cuDNN attention took the SDPA to 4.52 ms).
+  varlen FlashAttention-2 for the CTC (no env installs `flash_attn`; the float mask took the SDPA to 4.52 ms).
+
+## The 40k build on the RTX 5090
+
+Vast 64380350 (RTX 5090 32 GB, capped by its host at 431 W, an 11.52-CPU quota, 58 GiB of RAM, 30 GB of
+`/dev/shm`), `tranche.cache build --direction both` on six shards of the 40k sources (yodas_en 0100, yodas2
+vi000-00000300 and vi101-00000235, vietspeech train-00005, yodas 0040, yodas_more 0040; 636.5 h of Mimi audio),
+inputs local, pushes stubbed, 2026-12-08:
+
+- **6,621× → 7,779×** (346 → 295 s; yodas 0040 110 → 96 s, vietspeech 86 → 75 s), the GPU 95.3% and 95.6% busy
+  after start-up at ~422 W, 5.1 → 6.1 of 11.5 CPUs, nothing throttled. Against the old build's shards: 146,174
+  rows kept by both, 3 by the old alone and 10 by the new, all at the 0.5 score cut; every rejection in the same
+  class; scores up on 50.0% of rows and down on 50.0% (mean +2e-6); text frames 99.98% equal, codebook 0 99.96%.
+- Each lever on two windows (504 rows, both directions; yodas_en 0100 and yodas 0040) against stock FP32
+  (transformers' wav2vec2, moshi's Mimi, each clip alone):
+
+  | Lever | Window | Against FP32 |
+  |---|---:|---|
+  | before | 2,750 ms | CTC argmax EN 99.884 / 99.863%, VI 99.977 / 99.983%; Mimi codebook 0 99.789%, all 16 85.31%, SNR 6.6385 dB (FP32's own 6.6365) |
+  | `c0_conv` + GroupNorm + GELU fused (`_c0_stats_kernel`, `_c0_norm_gelu_kernel`) | | CTC as before; the kernel matches float64 to FP16 rounding |
+  | host-to-device copies on their own stream (`_stage`) | | outputs identical |
+  | Mimi's transformer compiled, dynamic shapes (`cuda_mimi`) | 2,375 ms | CTC EN 99.875 / 99.879%, VI 99.976 / 99.986%, worst clip 98.97% (short; one frame is ~1%); Mimi codebook 0 99.786%, all 16 85.12%, SNR 6.6366 dB: near-ties of the eager codes |
+
+  The bar's codebook 0 ≥ 99.8% and worst clip ≥ 99.0% were set on Libriheavy; on these YODAS clips the old
+  path itself reads 99.789% and a worst clip of 98.45%. Mimi's compile costs ~9 s once (5 recompiles, all in the
+  first 30 s).
+- cuDNN attention in the CTC (`sdpa_kernel(..., set_priority=True)`; without it PyTorch picks memory-efficient
+  attention for the float mask): 2.2% off a window in a bench that repeats its shapes, but cuDNN builds a plan for
+  each new (batch, length), nearly every batch in a build, the GPU idle meanwhile: a trace of three windows found
+  542 of 631 ms of idle there, and the build ran 6,847× against 7,402× without it on two shards. The CTC pins
+  memory-efficient attention. Judge a lever by the build, not only a window bench.
+- Dropped, no gain in the build: `c1` as two strided GEMMs (3.24 ms against cuDNN's 2.90 per 320 s), the
+  positional convolution channels-last (2.12 against 2.22 ms a call, under 1% of a window), 640 s batches
+  (`CUDA_BATCH_S`: 6,800 against 6,847×), a 0.5 ms GIL switch interval (6,831×; Triton turns the GIL on).
+- The build's main thread waits on the GPU thread ~70% of the time, and the GPU thread never waits for a window
+  (0.8 s of gaps in 181 s), so the GPU is the limit: what is left is its kernels (a window: CTC EN 293, CTC VI
+  260, Mimi 608 ms on yodas 0040).
 
 ## H100 and H200
 

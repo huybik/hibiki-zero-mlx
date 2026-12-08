@@ -157,7 +157,8 @@ beside the ASR server at 0.22 of the GPU, per shard from the log's cumulative fi
   each shard's tail of long rows. The GPU sat 93% busy at ~560 W, touching the card's 575 W limit;
   the CPU used 2.2 of 19.2. MPS let the two processes' kernels overlap: 7% on a warm shard, 15% on
   the first.
-- 4.6–4.9% of each shard's rows stay broken (one try a row; the cache drops them).
+- 4.6–4.9% of each shard's rows stay broken (one try a row; the pilot's caches dropped them, the 40k caches keep
+  them for the curation: [curation](curation.md#the-40k-caches)).
 - One row failed every translation try (`yodas/0020/dc7d71a6a9cd974feba4ce55fc036641/000`, a
   grammar lesson whose English must quote "sẽ"); its `text_en` was set to "" by hand, so voice
   skips it and the rest of shard 0020 can be voiced.
