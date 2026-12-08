@@ -135,6 +135,15 @@ def fetch_shard_parts(root: Path, key: tuple[str, str]) -> dict[str, Path]:
         return dict(zip(names, fetch.map(lambda part: part_file(root, source, part, name), names), strict=True))
 
 
+def linked(blob: Path, link: Path) -> bool:
+    """Whether a link in the HF cache's snapshots of `link`'s repo still points to `blob`. Files of the same bytes
+    share one blob: the parts of the tranche's empty shards (yodas 0077 and 0078, yodas_more 0077-0079, yodas2
+    vi100-00000479) are alike, and dropping one shard's blob broke the next one's prefetched links (2026-12-08). A
+    later download of those bytes fetches the blob again."""
+    snapshots = next(p for p in link.parents if p.name == "snapshots")
+    return any(p.is_symlink() and p.resolve() == blob for p in snapshots.rglob("*"))
+
+
 def read_shard(
     root: Path,
     max_cer: float | None,
@@ -199,7 +208,7 @@ def read_shard(
             if not path.is_relative_to(root):  # the HF cache's: a snapshot link to its blob
                 blob = path.resolve() if path.is_symlink() else None
                 path.unlink()
-                if blob is not None:
+                if blob is not None and not linked(blob, path):
                     blob.unlink(missing_ok=True)
 
     kept: list[tuple[int, dict[str, Any]]] = []

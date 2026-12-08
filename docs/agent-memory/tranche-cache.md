@@ -22,7 +22,8 @@ whose 0.55 floor is calibrated on TTS rows and on YODAS's real speech
 Its `read_shard` fetches a shard's four parts at once (the box's
 own copies first, `repo.part_file`), joins them by id and applies the gates below
 (`--drop-inputs` then deletes the HF cache's copies, so a build of every shard holds a shard or
-two of inputs, not GigaSpeech 2's 216 GB); the shared
+two of inputs, not GigaSpeech 2's 216 GB; a blob another link still uses stays, since the empty shards' alike
+parts share one: dropping yodas 0077's broke 0078's prefetched links, and the 40k build stopped, 2026-12-08); the shared
 build does the rest ([cache-build](cache-build.md#shape)). A sample also holds `text_vi` (the
 corpus transcript; GigaSpeech 2's upper-case ones lower-cased, as `translate.py` read them, since
 an `en-vi` row writes it: lower case without punctuation, against PhoAudiobook's lower case with
