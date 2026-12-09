@@ -110,7 +110,9 @@ def bench_run(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
     return json.loads(line[6:])
 
 
-@app.function(image=image, gpu="H100!", cpu=16, memory=131072, ephemeral_disk=800 * 1024,
+# CPU and memory as (request, limit): Modal bills the larger of the request and what the container uses, and at 16
+# cores and 128 GiB reserved they would add ~40% to the H100's $4.29 an hour (pricing, 2026-12-10).
+@app.function(image=image, gpu="H100!", cpu=(8, 16), memory=(65536, 196608), ephemeral_disk=800 * 1024,
               timeout=24 * 3600, volumes={VOL: volume}, secrets=secrets)
 def segment(run: str, commit: str, segments: int) -> int:
     """One segment of `run` (box.py segment), then the next while its hours ran out and `segments` allow."""
