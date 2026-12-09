@@ -203,16 +203,30 @@ What each stage changed for the plan (its section in brackets):
     and per-row scores: `/Volumes/data/hibiki-zero-evals/mac/rescore-40k-2026-12-09/`.
   - Its logs, GPU and memory samples and the bench records: `voice-40k-records.tgz` (45 MB, sha256 2b8b4717…93a1)
     in `/Volumes/data/hibiki-zero-evals/box-64380350/`.
-- Caches: **on box 64380350 from 2026-12-08 17:25 UTC** (00:25 UTC+7), `restart.sh cache` from `/workspace/hibiki-zero`
-  (log `/workspace/logs/cache.log`): 1,936 shards both ways (yodas 0023–0079, yodas_more 80, yodas2 1,437,
-  vietspeech 27, yodas_en 335; the pilot's 0000–0022 were cached before), each shard deleted on the box once pushed
-  ([tranche-cache](tranche-cache.md#running)). ~7,900× real time a shard after the speed work of 2026-12-08
-  ([cache-speed-cuda](cache-speed-cuda.md#the-40k-build-on-the-rtx-5090)), ~100k h of Mimi audio: ~13 h, to
-  ~06:30 UTC on 12-09. The TTS-flagged rows are in the caches for the curation to drop per direction
-  ([curation](curation.md#the-40k-caches)). It stopped at 18:45 after 53 shards (yodas 0023–0075), when dropping the
-  inputs of an empty shard deleted the blob the next empty one shared, and ran again from 18:55 with the fix (#281;
-  [tranche-cache](tranche-cache.md)), past every empty shard. The bench's records: `cache-bench-records.tgz` (7 MB, sha256
-  93ef27e2…9517) in `/Volumes/data/hibiki-zero-evals/box-64380350/`.
+- Caches: **done 2026-12-09 06:38 UTC** on box 64380350 (`restart.sh cache`, from 2026-12-08 17:25 UTC), in the cache
+  repo both ways: 1,936 shards (the pilot's yodas 0000–0022 were cached before), 102,934 h of Mimi audio (both clips,
+  the delay included), the 1,883 shards after the restart at 7,986× real time
+  ([cache-speed-cuda](cache-speed-cuda.md#the-40k-build-on-the-rtx-5090)); ~378 GB on the Hub with the pilot's 23.
+
+  | Source | Shards | Rows | Kept `vi-en` | Kept `en-vi` | Mimi h `vi-en` / `en-vi` |
+  |---|---|---|---|---|---|
+  | yodas 0023–0079 | 57 | 1,506,965 | 929,127 (61.7%) | 908,394 (60.3%) | 5,213 / 5,154 |
+  | yodas_more | 80 | 1,379,572 | 381,194 (27.6%) | 372,243 (27.0%) | 2,087 / 2,061 |
+  | yodas2 | 1,437 | 1,923,991 | 1,650,120 (85.8%) | 1,539,892 (80.0%) | 9,333 / 8,708 |
+  | vietspeech | 27 | 1,002,685 | 792,975 (79.1%) | 783,929 (78.2%) | 2,157 / 2,138 |
+  | yodas_en | 335 | 6,470,165 | 6,008,663 (92.9%) | 6,179,799 (95.5%) | 32,612 / 33,471 |
+  | All | 1,936 | 12,283,378 | 9,762,079 | 9,784,257 | 51,402 / 51,532 |
+
+  Most of the rows left out are the cleanup's (`clean:`, [below](#cleanup)): yodas_more 71.3%, yodas 36.6%, vietspeech
+  19.4%, yodas2 12.0%, yodas_en 3.9%. The build's own gates (alignment, timing, max frames) take 0.3–8%, the most in
+  yodas2's `en-vi` (6.7% alignment). The TTS-flagged rows are in, for the curation to drop per direction
+  ([curation](curation.md#the-40k-caches)). Checked before the box went (`verify_caches.py`): every shard whose inputs
+  are on the Hub is cached there both ways, none empty, none left on the box, and 20 sampled shards (two a source and
+  direction) load with the log's row counts as `[33, T]` int32 codes. It stopped once, at 18:45 after 53 shards, when
+  dropping the inputs of an empty shard deleted the blob the next empty one shared, and ran again from 18:55 with the
+  fix (#281, [tranche-cache](tranche-cache.md)). In `/Volumes/data/hibiki-zero-evals/box-64380350/`: the bench's
+  records, `cache-bench-records.tgz` (7 MB, sha256 93ef27e2…9517), and the run's log, the check and its output,
+  `cache-40k-run-records.tgz` (147 KB, sha256 a93f22de…a5a1).
 - The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
 ## Synthetic voices

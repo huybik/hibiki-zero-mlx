@@ -6,10 +6,10 @@ Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#op
 
 ## State
 
-**Box 64380350** (from 2026-12-06, the user's pick) for the 40k run's voicing, done 2026-12-08, then its caches
-([data-40k](data-40k.md#state)): an RTX 5090, Japan, $0.566/h with its 350 GB disk, rental until 2027-06-30.
-`ssh -p 22701 root@ssh8.vast.ai` (the API's ssh_port 22700 + 1; 22700 closes the connection). The direct port
-(157.107.16.22:40042) and every other mapped port time out though the IP answers ping: the host's firewall.
+No box is rented. The last, **64380350** (2026-12-06 to 12-09, the user's pick), ran the 40k run's voicing and caches
+([data-40k](data-40k.md#state)); destroyed at the user's word 2026-12-09 06:43 UTC once every cache was on the Hub
+(`vastai destroy instance <id> -y`: without `-y` it aborts outside a terminal). An RTX 5090, Japan, $0.566/h with its
+350 GB disk; ssh on the API's ssh_port + 1 (its own closed the connection), every other mapped port firewalled.
 - The host caps the GPU at 431 W (its default and max 575), and a renter can't raise it (`nvidia-smi -pl`:
   "Insufficient Permissions"). Voicing drew ~440 W on box 62513802.
 - Driver 610.57.04, a Ryzen 5 9600 with an 11.5-CPU quota (`nproc` 12), 58 GiB of cgroup RAM, 30 GB
@@ -43,7 +43,7 @@ destroyed 2026-11-25 09:53 UTC at the user's request once both runs' Hub files m
   it and `openslr.trmal.net` took ~2 min (`fetch_bank` checks the SHA-256 either way).
 
 Past boxes' records and scripts (no weights, but 62170174's) are in
-`/Volumes/data/hibiki-zero-evals/box-<id>/`: 62366622 (above; `run_both_heads_z.tgz` and
+`/Volumes/data/hibiki-zero-evals/box-<id>/`: 64380350 (above), 62366622 (above; `run_both_heads_z.tgz` and
 `run_both_heads_z2.tgz`, the tests and logs of both runs),
 62188551 (an RTX 5090, 32 GB, UAE, $0.631/h; it ran `both_heads_z2`,
 [student-heads](student-heads.md#on-policy-runs), destroyed 2026-11-24),
