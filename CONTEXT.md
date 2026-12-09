@@ -127,6 +127,7 @@ inference/ (Apple Silicon)
 | On-policy distillation in GRPO | [on-policy-distillation](docs/agent-memory/on-policy-distillation.md) | `finetune/grpo_objective.py` |
 | Exposure bias, scheduled sampling, anchored GRPO | [exposure-bias](docs/agent-memory/exposure-bias.md), [exposure-bias-runs](docs/agent-memory/exposure-bias-runs.md) | `grpo.py --teacher-weight` |
 | SFT speed on the H100, choosing a pod | [sft-speed](docs/agent-memory/sft-speed.md) | `finetune/lm_training.py` |
+| The 3B's SFT on Modal and HF Jobs: the Halo credits, launcher, bench, the 40k run | [cloud-sft](docs/agent-memory/cloud-sft.md) | `training/cloud/`, `h100.sh install` |
 | Training on a 32 GB RTX 5090 | [sft-speed-5090](docs/agent-memory/sft-speed-5090.md) | `finetune/{bf16_adamw,fp8_linear}.py` |
 | Two-way speech, its run, the wrong-language problem | [two-way](docs/agent-memory/two-way.md) | `--direction`, `cache/rows.py`, `finetune/{rows,streams}.py` |
 | Vietnamese tokenizer swap | [vi-tokenizer](docs/agent-memory/vi-tokenizer.md) | `training/vi_tokenizer/` |

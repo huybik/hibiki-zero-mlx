@@ -1,0 +1,159 @@
+"""The 3B's SFT on Modal ([cloud-sft](../../docs/agent-memory/cloud-sft.md)): one H100 for the trainer,
+the image `h100.sh install`'s pinned env, and the volume `hibiki` for what every run reads (`box.py prepare`'s
+weights/ and data/) and the cache codes a bench fetches. Each function runs `training.cloud.box` in a container. Run
+from the repo root with the `.env`'s HF tokens in the environment and the credits' Modal profile
+(`MODAL_PROFILE=connect`):
+
+  modal run training/cloud/modal_app.py::prep                    # box.py prepare onto the volume
+  modal run training/cloud/modal_app.py::manifests --folders "hf://... hf://...; hf://..."  # build, push manifests
+  modal run training/cloud/modal_app.py::bench [--out F] [--profile N] [--extra "ARGS"]  # box.py bench, this code
+  modal run --detach training/cloud/modal_app.py::train --run NAME --commit SHA --segments N  # a run, chained
+
+`train` runs `box.py segment` on a clone of the run's commit (its recovery prefix's run.json once it has one), its
+fetched codes on the container's disk; a segment stopped by its hours spawns the next, at most `segments` in all.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import modal
+
+LOCAL_REPO = Path(__file__).resolve().parents[2] if modal.is_local() else Path("/")  # the image is built locally
+ENV_ROOT = "/opt/hibiki"  # the image's checkout of h100.sh alone, and its .venv
+PYTHON = f"{ENV_ROOT}/.venv/bin/python"
+MOUNTED = "/root/hibiki"  # this checkout's code, mounted at each start
+WORK = Path("/root/work")  # the code a container runs: a copy of MOUNTED, or a clone of the run's commit
+VOL = Path("/vol")
+REPO_URL = "https://github.com/huybik/hibiki-zero-mlx"
+RUN_REPO = "huybik/hibiki-zero-vi-full-sft"
+SEGMENT_HOURS = 22.5  # under Modal's 24 h timeout, with the final sync's upload after it
+
+app = modal.App("hibiki-sft")
+volume = modal.Volume.from_name("hibiki", create_if_missing=True)
+secrets = [modal.Secret.from_local_environ(["HF_TOKEN", "HF_TOKEN_AN"])]
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git", "curl", "build-essential", "cmake", "pkg-config", "procps")
+    .run_commands("pip install -q --upgrade 'uv>=0.9'")  # the base image's 0.7 knows only 3.14.0b3
+    .add_local_file(LOCAL_REPO / "training" / "h100.sh", f"{ENV_ROOT}/training/h100.sh", copy=True)
+    .run_commands(f"bash {ENV_ROOT}/training/h100.sh install")
+    .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONUNBUFFERED": "1"})
+)
+code_image = image.add_local_dir(
+    LOCAL_REPO, MOUNTED,
+    ignore=[".git", ".claude", ".auto", ".ruff_cache", "**/__pycache__", "data", "weights", "runs", "translations",
+            "inference", ".venv", ".env", "*.profraw"],
+)
+
+
+def link(path: Path, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(target, target_is_directory=True)
+
+
+def workdir(commit: str | None, hub: Path) -> None:
+    """WORK: a copy of the mounted checkout, or a clone at `commit`; with the image's .venv, the volume's weights/
+    and data/ and the fetched cache codes under `hub`."""
+    if commit:
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", REPO_URL, str(WORK)], check=True)
+        subprocess.run(["git", "-C", str(WORK), "checkout", "-q", commit], check=True)
+    else:
+        shutil.copytree(MOUNTED, WORK)
+    (WORK / ".venv").symlink_to(f"{ENV_ROOT}/.venv", target_is_directory=True)
+    link(WORK / "weights", VOL / "weights")
+    for name in ("eval", "curation", "rirs_noises"):
+        link(WORK / "data" / name, VOL / "data" / name)
+    link(WORK / "data" / "hub", hub)
+
+
+def box(*args: str, **kwargs) -> subprocess.CompletedProcess:
+    """`python -m training.cloud.box ARGS` in WORK, with the container's CPU quota as h100.sh cpus gives a box."""
+    cpus = subprocess.run([PYTHON, "-c", "from training.paths import cpu_budget; print(max(1, int(cpu_budget())))"],
+                          cwd=WORK, check=True, capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "OMP_NUM_THREADS": cpus, "MAX_JOBS": cpus, "TORCHINDUCTOR_COMPILE_THREADS": cpus}
+    return subprocess.run([PYTHON, "-m", "training.cloud.box", *args], cwd=WORK, env=env, **kwargs)
+
+
+@app.function(image=code_image, cpu=8, memory=32768, timeout=4 * 3600, volumes={VOL: volume}, secrets=secrets)
+def prepare() -> None:
+    workdir(None, VOL / "data" / "hub")
+    box("prepare", check=True)
+    volume.commit()
+
+
+@app.function(image=code_image, cpu=8, memory=32768, timeout=6 * 3600, volumes={VOL: volume}, secrets=secrets)
+def manifest(folders: list[str]) -> None:
+    """Build and push the manifests of cache folders (`manifest.py build --push`), on the volume's hub."""
+    workdir(None, VOL / "data" / "hub")
+    subprocess.run([PYTHON, "-m", "training.finetune.manifest", "build", "--push", *folders], cwd=WORK, check=True)
+    volume.commit()
+
+
+@app.function(image=code_image, gpu="H100!", cpu=12, memory=81920, timeout=3600, volumes={VOL: volume},
+              secrets=secrets)
+def bench_run(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
+    workdir(None, VOL / "data" / "hub")  # the fetched codes stay for the next bench
+    out = box("bench", "--steps", str(steps), "--warm", str(warm), "--profile", str(profile), "--", *extra,
+              capture_output=True, text=True)
+    volume.commit()
+    line = next((line for line in out.stdout.splitlines() if line.startswith("BENCH ")), None)
+    if line is None:
+        return {"ok": False, "tail": (out.stdout + out.stderr).splitlines()[-40:]}
+    return json.loads(line[6:])
+
+
+@app.function(image=image, gpu="H100!", cpu=16, memory=131072, ephemeral_disk=800 * 1024,
+              timeout=24 * 3600, volumes={VOL: volume}, secrets=secrets)
+def segment(run: str, commit: str, segments: int) -> int:
+    """One segment of `run` (box.py segment), then the next while its hours ran out and `segments` allow."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import EntryNotFoundError
+
+    try:  # a started run continues on its own commit
+        commit = json.loads(Path(hf_hub_download(RUN_REPO, f"{run}/run.json")).read_text())["commit"]
+    except EntryNotFoundError:
+        pass
+    workdir(commit, Path("/root/hub"))
+    status = box("segment", run, "--hours", str(SEGMENT_HOURS)).returncode
+    print(f"segment of {run} on {commit} ended with {status}; {segments - 1} left", flush=True)
+    if status == 3 and segments > 1:
+        segment.spawn(run, commit, segments - 1)
+    return status
+
+
+@app.local_entrypoint()
+def prep() -> None:
+    prepare.remote()
+
+
+@app.local_entrypoint()
+def manifests(folders: str) -> None:
+    """`folders` space-separated, in groups split by ";", each group in a container of its own."""
+    for call in [manifest.spawn(group.split()) for group in folders.split(";") if group.strip()]:
+        call.get()
+
+
+@app.local_entrypoint()
+def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", profile: int = 0) -> None:
+    result = bench_run.remote(steps, warm, profile, extra.split())
+    if out:
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    print("\n".join(result.pop("tail")))
+    print(result.pop("profile", ""))
+    result.pop("losses", None)
+    print("bench", json.dumps(result))
+    if result["ok"]:
+        for key in ("frames_per_s", "s_per_step", "loss", "grad_norm", "peak_gib", "power_w", "gpu_util",
+                    "batch_fill", "startup_s", "warm_s", "data_s_per_step"):
+            print(f"METRIC {key}={result[key]:.6g}")
+
+
+@app.local_entrypoint()
+def train(run: str, commit: str, segments: int = 1) -> None:
+    segment.spawn(run, commit, segments)
