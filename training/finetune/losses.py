@@ -5,6 +5,7 @@ distillation that skips the full logits is `distill.py`'s.
 """
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from training.finetune import direction
+from training.finetune.lm_training import delayed_sequence
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,35 @@ def token_kl(logits: Any, teacher_logits: Any, valid: Any) -> Any:
     return torch.where(valid, kl, 0.0)
 
 
+def scored_forward(lm: Any, codes: Any, condition_tensors: Any | None) -> tuple[Any, Any, Any, Any, Any, Any]:
+    """moshi's LMModel.forward as the loss reads it: (audio logits, their targets, their mask, text
+    logits, its targets, its mask), the logits on the delayed timeline they come out on and the
+    targets and masks shifted to them. moshi rolls each codebook's [B, T, card] logits back to its
+    target, fills the rolled-in end with NaN and stacks the codebooks again, and its backward copies
+    the gradients back: two copies of the 3B's [B, 16, T, 2,048] logits each way, against two of
+    the [B, 33, T] codes here.
+    A codebook delayed by d scores its logit at s against the code at s - d (`delayed_sequence`'s
+    row), for s >= d, where moshi's mask kept t < T - d of the undelayed timeline: the same pairs."""
+    delayed = delayed_sequence(lm, codes)
+    sum_condition = cross_attention_src = None
+    if condition_tensors is None:
+        assert lm.fuser is None
+    else:
+        sum_condition = lm.fuser.get_sum(condition_tensors)
+        cross_attention_src = lm.fuser.get_cross(condition_tensors)
+    transformer_out, text_logits = lm.forward_text(delayed[:, :, :-1], sum_condition, cross_attention_src)
+    logits = lm.forward_depformer_training(delayed[:, :, 1:], transformer_out)
+    targets = delayed[:, :, 1:]
+    valid = targets != lm.zero_token_id
+    start = 0  # each run of rows with one delay in place: a delays tensor copied from the host would sync
+    for delay, rows in itertools.groupby(lm.delays):
+        end = start + len(list(rows))
+        valid[:, start:end, :delay] = False
+        start = end
+    audio = slice(lm.audio_offset, lm.audio_offset + lm.dep_q)
+    return logits, targets[:, audio], valid[:, audio], text_logits, targets[:, :1], valid[:, :1]
+
+
 def compute_batch_losses(
     lm: Any,
     codes: Any,
@@ -130,17 +161,17 @@ def compute_batch_losses(
     (`token_kl`) instead of its cross-entropy, with the same weights, at the positions both score:
     moshi returns each model's logits on the stream's frames, and a model with other delays (a
     heads student's) has other last frames to score."""
-    output = lm(codes, condition_tensors=condition_tensors)
-    audio_valid = output.mask  # [B, dep_q, T]
-    text_valid = output.text_mask  # [B, 1, T]
-    if teacher is not None:
-        audio_valid = audio_valid & teacher.mask
-        text_valid = text_valid & teacher.text_mask
-    audio_targets = codes[:, lm.audio_offset : lm.audio_offset + lm.dep_q]
     if teacher is None:
-        audio_token_loss = token_ce(output.logits, audio_targets, audio_valid)
-    else:
-        audio_token_loss = token_kl(output.logits, teacher.logits, audio_valid)
+        logits, audio_targets, audio_valid, text_logits, text_targets, text_valid = scored_forward(
+            lm, codes, condition_tensors)
+        audio_token_loss = token_ce(logits, audio_targets, audio_valid)
+    else:  # the teacher's logits are undelayed: the student's are too
+        output = lm(codes, condition_tensors=condition_tensors)
+        logits, text_logits = output.logits, output.text_logits
+        audio_valid = output.mask & teacher.mask  # [B, dep_q, T]
+        text_valid = output.text_mask & teacher.text_mask  # [B, 1, T]
+        audio_targets, text_targets = codes[:, lm.audio_offset : lm.audio_offset + lm.dep_q], codes[:, :1]
+        audio_token_loss = token_kl(logits, teacher.logits, audio_valid)
     ar_end = audio_ar_end(lm)
     semantic = torch.zeros_like(audio_valid)
     semantic[:, 0] = audio_valid[:, 0]
@@ -150,11 +181,10 @@ def compute_batch_losses(
         acoustic_ar[:, 1:ar_end] = audio_valid[:, 1:ar_end]
     acoustic_par = acoustic & ~acoustic_ar
     audio_weight = audio_codebook_weights(lm, weights, audio_valid.device) * audio_valid
-    text_targets = codes[:, :1]
     if teacher is None:
-        text_token_loss = token_ce(output.text_logits, text_targets, text_valid)
+        text_token_loss = token_ce(text_logits, text_targets, text_valid)
     else:
-        text_token_loss = token_kl(output.text_logits, teacher.text_logits, text_valid)
+        text_token_loss = token_kl(text_logits, teacher.text_logits, text_valid)
     pad = (text_targets == lm.text_padding_token_id) & text_valid
     content = text_valid & ~pad
     text_weight = torch.where(pad, weights.text_pad, 1.0) * text_valid
@@ -178,7 +208,7 @@ def compute_batch_losses(
     }
     result = {**sums, **loss_means(sums, weights)}
     if accuracy:
-        correct = output.text_logits.argmax(-1) == text_targets
+        correct = text_logits.argmax(-1) == text_targets
         result["content_correct"] = (correct & content).sum()
         result["pad_correct"] = (correct & pad).sum()
     return result

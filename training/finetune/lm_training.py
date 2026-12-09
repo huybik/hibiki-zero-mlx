@@ -327,7 +327,7 @@ def forward_depformer_training(
     return torch.stack(logits, 1)
 
 
-def _delayed(lm: LMModel, codes: torch.Tensor) -> torch.Tensor:
+def delayed_sequence(lm: LMModel, codes: torch.Tensor) -> torch.Tensor:
     """moshi's delayed sequence of `codes`: the initial token, then each row at its delay."""
     initial = lm._get_initial_token().expand(codes.shape[0], -1, -1)
     return torch.cat([initial, _delay_sequence(lm.delays, codes, initial)], dim=2)
@@ -349,7 +349,7 @@ def forward_trunk_hidden(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Main transformer output `[B, T, dim]` (after `out_norm`, skipping `text_linear`) and
     `delayed` `[B, K, T + 1]`. Used by chunked distillation and `--freeze-trunk`."""
-    delayed = _delayed(lm, codes)
+    delayed = delayed_sequence(lm, codes)
     sequence = delayed[:, :, :-1]
     sum_condition = cross_attention_src = None
     if condition_tensors is not None:
