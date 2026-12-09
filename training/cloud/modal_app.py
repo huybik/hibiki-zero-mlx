@@ -153,7 +153,7 @@ def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", pro
     result.pop("losses", None)
     print("bench", json.dumps(result))
     if result["ok"]:
-        for key in ("frames_per_s", "s_per_step", "loss", "grad_norm", "peak_gib", "power_w", "gpu_util",
+        for key in ("frames_per_s", "s_per_step", "loss", "grad_norm", "peak_gib", "power_w", "gpu_util", "sm_mhz",
                     "batch_fill", "startup_s", "warm_s", "data_s_per_step"):
             print(f"METRIC {key}={result[key]:.6g}")
 
