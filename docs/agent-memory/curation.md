@@ -229,7 +229,7 @@ final `curation.parquet`.
 python -m training.finetune.curate read --dir /Volumes/data/datasets/curation          # ~40 min, Mac
 python -m training.finetune.curate read-40k --dir /Volumes/data/datasets/curation      # ~20 min, Mac
 python -m training.finetune.curate patch-broken --dir /Volumes/data/datasets/curation  # ~30-90 s
-python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation.parquet  # see below
+python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation-40k.parquet  # see below
 python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
   --measures /Volumes/data/datasets/curation/measures                                  # ~6 min
 ```
