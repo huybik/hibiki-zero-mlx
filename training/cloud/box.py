@@ -70,7 +70,21 @@ FROM_START = ["--model-weight", "weights/" + START.format("model", "safetensors"
               "--optimizer-state", "weights/" + START.format("trainer", "pt")]
 BENCH = UPSTREAM_STABLE + FROM_START + [
     "--warmup-fraction", "0", "--max-steps", "100000", "--val-every", "0", "--save-every", "0", "--log-every", "10"]
-RUNS: dict[str, list[str]] = {}  # a run's arguments for its fresh start, by name
+# A run's arguments for its fresh start, by name.
+RUNS: dict[str, list[str]] = {
+    # The stable phase continued on the 40k caches beside the curated first data (upstream-sft.md#decision): from
+    # upstream_stable's 108,000 pair, its moments and rate, stopped by the same rule (2 validations without +0.3).
+    "upstream_40k": [
+        "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
+        f"{T}/yodas", f"{T}/yodas_more", f"{T}/yodas2", f"{T}/vietspeech", f"{T}/en-vi/yodas_en",
+        "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
+        f"{T}/en-vi/pho", f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2", f"{T}/en-vi/vietspeech",
+        f"{T}/yodas_en",
+        "--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy",
+        "--curation", "data/curation/curation-40k.parquet", *COMMON, *FROM_START,
+        "--warmup-fraction", "0", "--epochs", "2", "--patience", "2", "--min-gain", "0.3",
+    ],
+}
 
 
 def hub(command: list[str]) -> None:
