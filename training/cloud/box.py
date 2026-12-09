@@ -194,11 +194,12 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
                     seen.setdefault(line["step"], time.time())  # within the 2 s poll
                 if lines and lines[-1]["step"] >= steps and (not profile or profiled.is_file()):
                     break
-        os.killpg(trainer.pid, signal.SIGTERM)
-        try:
-            trainer.wait(30)
-        except subprocess.TimeoutExpired:
-            os.killpg(trainer.pid, signal.SIGKILL)
+        if code is None:  # the bench's updates are in: the trainer stops here
+            os.killpg(trainer.pid, signal.SIGTERM)
+            try:
+                trainer.wait(30)
+            except subprocess.TimeoutExpired:
+                os.killpg(trainer.pid, signal.SIGKILL)
     sampler.stopped.set()
     tail = log.read_text().splitlines()[-40:]
     if code is not None or not lines or lines[-1]["step"] < steps:
