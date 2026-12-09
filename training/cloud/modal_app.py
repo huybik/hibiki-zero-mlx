@@ -47,7 +47,7 @@ image = (
 code_image = image.add_local_dir(
     LOCAL_REPO, MOUNTED,
     ignore=[".git", ".claude", ".auto", ".ruff_cache", "**/__pycache__", "data", "weights", "runs", "translations",
-            "inference", ".venv", ".env", "*.profraw"],
+            "inference/assets", "inference/swift", "inference/macos", ".venv", ".env", "*.profraw"],
 )
 
 
