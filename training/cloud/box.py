@@ -220,6 +220,8 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
         "s_per_step": seconds / count,
         "loss": mean("loss"), "audio_loss": mean("audio_loss"), "text_loss": mean("text_loss"),
         "grad_norm": mean("grad_norm"), "data_s_per_step": mean("data_sec_per_step"),
+        "audio_tokens": sum(line["audio_tokens"] for line in measured),
+        "text_tokens": sum(line["text_tokens"] for line in measured),
         "batch_fill": sum(line["stream_frames"] for line in measured) / sum(line["padded_frames"] for line in measured),
         "peak_gib": max(row[1] for row in sampler.rows) / 1024,
         "gpu_util": sum(row[2] for row in samples) / len(samples),
