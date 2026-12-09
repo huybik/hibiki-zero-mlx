@@ -242,7 +242,10 @@ Run `voice.py run` on `yodas`, `yodas_more`, `yodas2`, `vietspeech`, `yodas_en`,
 - **Quality gates & improvements to apply during / after voicing:**
   - **Proper-noun CER fallback in ASR check:** 5 of 12 sampled GigaSpeech "broken" rows were valid
     English with Vietnamese proper names misspelled by Qwen3-ASR (*Binh Dinh → Benin*). Accept rows
-    with `WER ≤ 0.25` and `CER ≤ 0.10` at normal pace so entity-rich turns are not discarded.
+    with `CER ≤ 0.10` at normal pace so entity-rich turns are not discarded: on the 40k English sources it keeps
+    143 h of 1,519 h broken; a `WER ≤ 0.25` cap besides would keep 104 h, leaving out short lines as sound
+    ([curation](../agent-memory/curation.md#the-40k-caches)). The rest are mostly real defects (repeats,
+    omissions, wrong words; median CER 0.19), which only a second try recovers.
   - **Post-voicing audio curation (`curate_audio.py`):** measure and gate every voiced clip on
     **`speaker_sim ≥ 0.25`** (higher for Tier 2) and **`HNR ≥ 2.0 dB`** (plus `bandwidth_hz` on
     real-recording repeat targets).
