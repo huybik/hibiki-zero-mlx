@@ -9,7 +9,8 @@ Designed for full-model 3B SFT on 32 GB GPUs (RTX 5090):
   1. fused gradient clipping (`clip_coef` passed as a 0-d GPU tensor, eliminating the separate
      grad-scaling read+write pass and avoiding any host sync);
   2. unbiased IEEE-754 stochastic rounding back to bf16 for p, m, and v using Triton's in-register
-     Philox PRNG (`tl.randint`), so updates smaller than bf16's ULP (e.g. lr=2.25e-6) accumulate
+     Philox PRNG, one `tl.randint4x` draw an element for all three (a `tl.randint` runs the whole
+     Philox for one of its four words), so updates smaller than bf16's ULP (e.g. lr=2.25e-6) accumulate
      without vanishing and EMAs stay unbiased. Unlike 8-bit blockwise AdamW, bf16 preserves fp32's
      full 8-bit exponent range (1e-38..3e38), so second moments never underflow to 0 on outliers.
 
@@ -54,13 +55,13 @@ def cast_policy_bf16(model: torch.nn.Module) -> tuple[int, int]:
 if _HAS_TRITON:
 
     @triton.jit
-    def _fp32_to_bf16_sr(x, seed, offsets):
+    def _fp32_to_bf16_sr(x, rand):
         """Unbiased IEEE-754 stochastic rounding from fp32 to bf16.
         Adds a uniform 16-bit integer to the lower 16 mantissa bits of the fp32 sign-magnitude
         representation, then truncates to the upper 16 bits. Finite values near max float32 are
         clamped so rounding never overflows to inf; NaN/Inf pass through unchanged."""
         u = x.to(tl.uint32, bitcast=True)
-        rand16 = tl.randint(seed, offsets).to(tl.uint32) & 0xFFFF
+        rand16 = rand.to(tl.uint32) & 0xFFFF
         abs_u = u & 0x7FFFFFFF
         # Guard NaN/Inf (>= 0x7F800000) and max-bf16-rounding-to-inf (>= 0x7F7F0000).
         safe = abs_u < 0x7F7F0000
@@ -83,9 +84,7 @@ if _HAS_TRITON:
         inv_bc2,
         wd_factor,
         eps,
-        seed_p,
-        seed_m,
-        seed_v,
+        seed,
         BLOCK_SIZE: tl.constexpr,
     ):
         pid = tl.program_id(0)
@@ -105,9 +104,10 @@ if _HAS_TRITON:
         denom = tl.sqrt(v * inv_bc2) + eps
         p = p * wd_factor - step_size * (m / denom)
 
-        p_bf16 = _fp32_to_bf16_sr(p, seed_p, offsets)
-        m_bf16 = _fp32_to_bf16_sr(m, seed_m, offsets)
-        v_bf16 = _fp32_to_bf16_sr(v, seed_v, offsets)
+        rand_p, rand_m, rand_v, _ = tl.randint4x(seed, offsets)
+        p_bf16 = _fp32_to_bf16_sr(p, rand_p)
+        m_bf16 = _fp32_to_bf16_sr(m, rand_m)
+        v_bf16 = _fp32_to_bf16_sr(v, rand_v)
 
         tl.store(p_ptr + offsets, p_bf16, mask=mask)
         tl.store(m_ptr + offsets, m_bf16, mask=mask)
@@ -266,12 +266,12 @@ class BF16StochasticAdamW(torch.optim.Optimizer):
                         clip_by_device[p.device] = clip_tensor
                     grid = (triton.cdiv(n, self.BLOCK_SIZE),)
                     if p.dtype == torch.bfloat16:
-                        # Mix seed, step and param_index into 3 disjoint 32-bit seeds for p, m, v.
+                        # Mix seed, step and param_index into one 32-bit seed; p, m and v take three of its
+                        # Philox words.
                         base = ((self.sr_seed * 0x9E3779B1) ^ (step_int * 0x85EBCA6B) ^ (param_index * 0xC2B2AE35)) & 0x7FFFFFFF
                         _bf16_sr_adamw_kernel[grid](
                             p_flat, g_flat, m_flat, v_flat, clip_tensor,
-                            n, lr, beta1, beta2, inv_bc1, inv_bc2, wd_factor, eps,
-                            base, (base + 1) & 0x7FFFFFFF, (base + 2) & 0x7FFFFFFF,
+                            n, lr, beta1, beta2, inv_bc1, inv_bc2, wd_factor, eps, base,
                             BLOCK_SIZE=self.BLOCK_SIZE, num_warps=8,
                         )
                     elif p.dtype == torch.float32:
