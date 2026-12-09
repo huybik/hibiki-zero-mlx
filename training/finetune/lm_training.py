@@ -348,7 +348,8 @@ def forward_trunk_hidden(
     lm: LMModel, codes: torch.Tensor, condition_tensors: Any = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Main transformer output `[B, T, dim]` (after `out_norm`, skipping `text_linear`) and
-    `delayed` `[B, K, T + 1]`. Used by chunked distillation and `--freeze-trunk`."""
+    `delayed` `[B, K, T + 1]`. Used by the loss (`losses.scored_forward`), chunked distillation and
+    `--freeze-trunk`."""
     delayed = delayed_sequence(lm, codes)
     sequence = delayed[:, :, :-1]
     sum_condition = cross_attention_src = None

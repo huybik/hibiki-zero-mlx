@@ -13,7 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from training.finetune import direction
-from training.finetune.lm_training import delayed_sequence
+from training.finetune.lm_training import forward_trunk_hidden
 
 
 @dataclass(frozen=True)
@@ -122,15 +122,11 @@ def scored_forward(lm: Any, codes: Any, condition_tensors: Any | None) -> tuple[
     the gradients back: two copies of the 3B's [B, 16, T, 2,048] logits each way, against two of
     the [B, 33, T] codes here.
     A codebook delayed by d scores its logit at s against the code at s - d (`delayed_sequence`'s
-    row), for s >= d, where moshi's mask kept t < T - d of the undelayed timeline: the same pairs."""
-    delayed = delayed_sequence(lm, codes)
-    sum_condition = cross_attention_src = None
-    if condition_tensors is None:
-        assert lm.fuser is None
-    else:
-        sum_condition = lm.fuser.get_sum(condition_tensors)
-        cross_attention_src = lm.fuser.get_cross(condition_tensors)
-    transformer_out, text_logits = lm.forward_text(delayed[:, :, :-1], sum_condition, cross_attention_src)
+    row), for s >= d, where moshi's mask kept t < T - d of the undelayed timeline: the same pairs.
+    The trunk sums its 33 embeddings in one compiled kernel (`forward_trunk_hidden`), where moshi's
+    `forward_text` adds them one bf16 kernel at a time."""
+    transformer_out, delayed = forward_trunk_hidden(lm, codes, condition_tensors)
+    text_logits = lm.text_linear(transformer_out)[:, None]
     logits = lm.forward_depformer_training(delayed[:, :, 1:], transformer_out)
     targets = delayed[:, :, 1:]
     valid = targets != lm.zero_token_id
