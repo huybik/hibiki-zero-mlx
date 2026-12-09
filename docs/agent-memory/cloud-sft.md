@@ -34,7 +34,11 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
   (request, limit), 8–16 cores and 64–192 GiB: Modal bills the larger of request and use, and 16 cores and 128 GiB
   reserved would add ~40% to the H100's $4.29 an hour (2026-12-10).
 - `training/cloud/hf_job.sh`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W, 23-CPU quota, ~2 TB RAM
-  visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`, one `segment`.
+  visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`, one `segment` to an
+  hour before the job's timeout (its third argument), so the timeout's kill never cuts the final sync.
+- One provider at a time on a run: h100.sh's lock holds one container, and two machines on one prefix would both
+  restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not), and a
+  prefix with `run.json` but no pair (a container lost before its first upload) continues from the start.
 
 ## Bench
 

@@ -47,6 +47,7 @@ image = (
     .run_commands("pip install -q --upgrade 'uv>=0.9'")  # the base image's 0.7 knows only 3.14.0b3
     .add_local_file(LOCAL_REPO / "training" / "h100.sh", f"{ENV_ROOT}/training/h100.sh", copy=True)
     .run_commands(f"bash {ENV_ROOT}/training/h100.sh install")
+    .pip_install("huggingface_hub")  # `segment` reads a run's run.json in the image's own Python, not the .venv
     .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONUNBUFFERED": "1"})
 )
 code_image = image.add_local_dir(

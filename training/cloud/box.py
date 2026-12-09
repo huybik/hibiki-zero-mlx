@@ -19,7 +19,8 @@ their kernels.
 `segment` is one provider's share of a run: the run's pair, best and logs from its recovery prefix when the Hub has
 them and the run dir does not (docs/finetune.md's replacement pod), then `h100.sh run RUN` (a fresh run takes
 RUNS[RUN]'s arguments), SIGTERM after `--hours` (the launcher's final sync uploads the newest pair). Exit 0 when the
-run ended by itself, 3 when the hours ran out, else the launcher's status.
+run ended by itself, 3 when the hours ran out and the newest pair is on the Hub, 1 when it is not, else the
+launcher's status.
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from training.paths import REPO_ROOT
@@ -249,33 +251,50 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
     }
 
 
+def pair_steps(names: Iterable[str], prefix: str = "") -> set[int]:
+    """The steps of the complete model and trainer pairs among file names (`prefix` the Hub's `checkpoints/`)."""
+    def steps(pattern: str) -> set[int]:
+        return {int(match.group(1)) for name in names if (match := re.fullmatch(prefix + pattern, name))}
+
+    return steps(r"model_step(\d+)\.safetensors") & steps(r"trainer_step(\d+)\.pt")
+
+
+def hub_files(run: str) -> list[str]:
+    """The files under the run's recovery prefix, relative to it; [] for an empty prefix."""
+    from huggingface_hub import HfApi
+    from huggingface_hub.errors import RemoteEntryNotFoundError
+    from huggingface_hub.hf_api import RepoFile
+
+    try:
+        return [item.path.removeprefix(f"{run}/") for item in HfApi().list_repo_tree(RUN_REPO, run, recursive=True)
+                if isinstance(item, RepoFile)]
+    except RemoteEntryNotFoundError:
+        return []
+
+
 def restore(run: str) -> None:
     """The run's newest pair, best and logs from its recovery prefix into runs/RUN (docs/finetune.md), unless the
     run dir has them or the prefix is empty (a fresh run)."""
-    from huggingface_hub import HfApi, hf_hub_download
-    from huggingface_hub.errors import RemoteEntryNotFoundError
-    from huggingface_hub.hf_api import RepoFile
+    from huggingface_hub import hf_hub_download
 
     run_dir = REPO_ROOT / "runs" / run
     if (run_dir / "run_id.json").is_file():
         return
-    try:
-        files = [item.path.removeprefix(f"{run}/") for item in HfApi().list_repo_tree(RUN_REPO, run, recursive=True)
-                 if isinstance(item, RepoFile)]
-    except RemoteEntryNotFoundError:
+    files = hub_files(run)
+    if not files:
         return
     if "run.json" not in files:
         raise RuntimeError(f"{RUN_REPO}/{run} holds files but no run.json")
 
-    def steps(pattern: str) -> set[int]:
-        return {int(match.group(1)) for path in files if (match := re.fullmatch(pattern, path))}
-
-    pair = max(steps(r"checkpoints/model_step(\d+)\.safetensors") & steps(r"checkpoints/trainer_step(\d+)\.pt"))
-    best = max(steps(r"best/best_step(\d+)\.json"), default=None)
-    wanted = {"metadata/run_config.json": "run_config.json",
-              "metadata/train_args.json": "train_args.json",
-              f"checkpoints/model_step{pair:06d}.safetensors": f"model_step{pair:06d}.safetensors",
-              f"checkpoints/trainer_step{pair:06d}.pt": f"trainer_step{pair:06d}.pt"}
+    # A run stopped before its first pair's upload (a preempted container keeps no disk) has its identity and
+    # arguments alone: h100.sh continues it, and the trainer, given no pair, starts it again.
+    pair = max(pair_steps(files, "checkpoints/"), default=None)
+    best = max({int(match.group(1)) for path in files if (match := re.fullmatch(r"best/best_step(\d+)\.json", path))},
+               default=None)
+    wanted = {f"metadata/{name}": name for name in ("run_config.json", "train_args.json") if f"metadata/{name}" in files}
+    if pair is not None:
+        wanted |= {f"checkpoints/model_step{pair:06d}.safetensors": f"model_step{pair:06d}.safetensors",
+                   f"checkpoints/trainer_step{pair:06d}.pt": f"trainer_step{pair:06d}.pt"}
     if best is not None:
         wanted |= {f"best/best_step{best:06d}.safetensors": f"best_step{best:06d}.safetensors",
                    f"best/best_step{best:06d}.json": "best.json"}
@@ -305,6 +324,12 @@ def segment(run: str, hours: float) -> int:
         print(f"segment: {hours} h done, stopping {run} (its final sync uploads the newest pair)", flush=True)
         launcher.send_signal(signal.SIGTERM)
         launcher.wait()
+        # The next segment restores from the Hub: a final upload that failed would cost it every update since.
+        local = max(pair_steps(path.name for path in (REPO_ROOT / "runs" / run).iterdir()), default=None)
+        remote = max(pair_steps(hub_files(run), "checkpoints/"), default=None)
+        if local is not None and (remote is None or remote < local):
+            print(f"segment: pair {local} is not on the Hub (its newest: {remote}); the final sync failed", flush=True)
+            return 1
         return STOPPED
     return launcher.returncode
 
