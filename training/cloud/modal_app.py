@@ -151,6 +151,8 @@ def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", pro
     print("\n".join(result.pop("tail")))
     print(result.pop("profile", ""))
     result.pop("losses", None)
+    for validation in result.pop("validations", []):
+        print("validation", json.dumps(validation))
     print("bench", json.dumps(result))
     if result["ok"]:
         for key in ("frames_per_s", "s_per_step", "loss", "grad_norm", "peak_gib", "power_w", "gpu_util", "sm_mhz",

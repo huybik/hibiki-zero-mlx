@@ -224,6 +224,7 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
         return sum(line[key] * line["log_steps"] for line in measured) / count
 
     first, last = seen[measured[0]["step"] - measured[0]["log_steps"]], seen[measured[-1]["step"]]
+    val_log = out / "run" / "val_log.jsonl"  # a bench given --val-every: its validations
     samples = [row for row in sampler.rows if first <= row[0] <= last] or sampler.rows
     return {
         "ok": True, "gpu": gpu,
@@ -244,6 +245,7 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
         "losses": [[line["step"], round(line["loss"], 5)] for line in lines],
         "tail": tail[-8:],
         "profile": profiled.read_text() if profile else "",
+        "validations": [json.loads(line) for line in val_log.read_text().splitlines()] if val_log.is_file() else [],
     }
 
 
