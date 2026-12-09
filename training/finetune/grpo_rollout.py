@@ -21,9 +21,8 @@ from moshi.modules.transformer import set_attention_context
 from training.finetune import direction, rewards, streams
 from training.finetune.generation import get_lmgen
 from training.finetune.model import seed_all
-from training.finetune.packs import Layout
 from training.finetune.rooms import run_rooms
-from training.finetune.rows import Row
+from training.finetune.rows import Codes, Row
 
 # Rooms where nobody speaks (rooms.run_rooms), drawn once (a window's 640 streams draw from them).
 # Half the streams hold one: the other half keep digital silence, what a voice gate passes.
@@ -31,10 +30,13 @@ ROOMS = 256
 ROOM_SHARE = 0.5
 
 
-def stream_order(count: int, seed: int) -> np.ndarray:
-    """The order updates take the planned streams in (`streams.plan_streams` keeps a document's
-    rows in consecutive streams, so in plan order a long recording would fill several updates)."""
-    return np.random.default_rng(seed).permutation(count)
+def stream_order(dataset: streams.StreamDataset, seed: int) -> np.ndarray:
+    """The order updates take the planned streams in: block after block (`streams.plan_blocks`,
+    as their codes arrive), each block's streams in a seeded order (`streams.plan_streams` keeps a
+    document's rows in consecutive streams, so in plan order a long recording would fill several
+    updates)."""
+    return np.concatenate([first + np.random.default_rng(streams.block_seed(seed, number)).permutation(end - first)
+                           for number, (first, end) in enumerate(dataset.block_streams)])
 
 
 def rollout_frames(stream_frames: int, tail: int, limit: int) -> int:
@@ -74,7 +76,7 @@ def rollout(lm_gen: Any, sources: torch.Tensor, silence: torch.Tensor) -> torch.
 
 
 def stream_sentences(
-    stream: streams.Stream, rows: list[Row], tokenizer: Any
+    stream: streams.Stream, rows: list[Row], codes: Codes, tokenizer: Any
 ) -> list[rewards.Sentence]:
     """Each row of `stream` as a sentence: its Vietnamese span and its English reference, the
     words of its cache row's text stream (tokens above PAD, as evaluation decodes)."""
@@ -82,7 +84,7 @@ def stream_sentences(
     sentences = []
     for piece in stream.pieces:
         row = rows[piece.row]
-        tokens = row.codes[0, row.delay_frames : row.target_frames].tolist()
+        tokens = codes(row)[0, row.delay_frames : row.target_frames].tolist()
         words = [token for token in tokens if token > pad_id]
         sentences.append(
             rewards.Sentence(piece.source_start, piece.source_start + row.source_frames, tokenizer.decode(words))
@@ -91,16 +93,16 @@ def stream_sentences(
 
 
 def stream_dataset(
-    args: argparse.Namespace, info: Any, rows: list[Row], layout: Layout,
+    args: argparse.Namespace, info: Any, rows: list[Row], codes: Codes,
     codebooks: int, mimi: Any,
 ) -> streams.StreamDataset:
     """The run's streams, planned from `rows` with --seed: assembled at the cache's codebooks and
     cut to the model's first `codebooks`, as the SFT trainer's are, each as long as --frames at
     most; a --room-share of them hold a room in their source where nobody speaks, encoded by
     `mimi` (the run's, on its GPU)."""
-    silence = streams.silence_track(info.get_mimi(device="cpu"), args.frames, layout.dep_q)
+    silence = streams.silence_track(info.get_mimi(device="cpu"), args.frames, codes.layout.dep_q)
     return streams.StreamDataset(
-        rows, layout, silence, streams.frame_range(args.stream_seconds), args.seed, codebooks,
+        rows, codes, silence, streams.frame_range(args.stream_seconds), args.seed, codebooks,
         run_rooms(args, mimi, silence, ROOMS), args.room_share,
     )
 

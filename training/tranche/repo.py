@@ -228,9 +228,15 @@ class Pushes:
             # Listed before the push, so each is in it; one written meanwhile waits for the next
             folder, files = ((self.root / "cache" / source, "*.pt") if part == "cache"
                              else (self.root / source / part, "*.parquet"))
-            taken = sorted(folder.glob(files)) if self.drop else []
+            taken = sorted(folder.glob(files))
+            if part == "cache":  # the folder's manifest is built from these once the shards are gone (cache.build)
+                from training.finetune.manifest import ENTRIES, save_entry
+
+                for path in taken:
+                    if not (folder / ENTRIES / f"{path.stem}.parquet").exists():
+                        save_entry(path)
             push_part(self.root, source, part)
-            for path in taken:
+            for path in taken if self.drop else []:
                 path.unlink()
 
     def check(self) -> None:

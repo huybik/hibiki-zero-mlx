@@ -90,6 +90,8 @@ inference/ (Apple Silicon)
   pair of the same run → [sft-recovery](docs/agent-memory/sft-recovery.md).
 - Cache rows are `[33, T]` (text, 16 target and 16 source codebooks, fixed EOS and -1 positions);
   the trainer joins rows into streams and never rewrites a cache → [sft-data-caches](docs/agent-memory/sft-data-caches.md).
+  Runs stream caches from the Hub, never waiting on a whole download (user, 2026-12-09) →
+  [cache-streaming](docs/agent-memory/cache-streaming.md).
 - Source audio reaches Mimi only through the input level stage (`hibiki_mlx/level.py`, Swift's
   `Audio.Leveller`, `eval_rows.read_source`): the model translates quiet speech worse, under
   −35 dBFS often not at all. Caches are coded without it (their sources are loud) →
@@ -117,6 +119,7 @@ inference/ (Apple Silicon)
 | Speech Live for Android: the student and the 3B on Snapdragon NPUs | [android-app](docs/agent-memory/android-app.md) | onevoice `apps/android/` |
 | **Training** | | |
 | SFT trainer: streams, defaults, objective, schedules | [sft-training](docs/agent-memory/sft-training.md) | `training/finetune/` |
+| Caches as Hub folders: manifests, codes fetched as a run goes, a run's disk | [cache-streaming](docs/agent-memory/cache-streaming.md) | `finetune/{manifest,fetch}.py` |
 | Launcher, checkpoints, resume, HF recovery sync | [sft-recovery](docs/agent-memory/sft-recovery.md) | `h100.sh`, `finetune/{checkpoints,hf_sync,run_files}.py` |
 | Evaluation, checkpoint choice, eval sets, the level stage | [sft-evaluation](docs/agent-memory/sft-evaluation.md) | `finetune/{eval,validate,eval_rows,generation,metrics,eval_sets}.py` |
 | Voice scores of decoded translations | [voice-scores](docs/agent-memory/voice-scores.md) | `finetune/voice_scores.py`, `audio/{kaldi,hnr}.py` |

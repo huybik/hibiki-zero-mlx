@@ -2,7 +2,8 @@
 """Teacher-forced losses of a base or full-SFT model on the validation streams of a cache.
 
 The streams and batches are planned as `train.py` plans its validation (fixed seed, silence track
-encoded on the CPU). To reproduce a cache's entry in the `teacher_forced` metrics of a run's `val_log.jsonl`, pass its
+encoded on the CPU), from the cache's Hub folder (hf://datasets/<owner>/<repo>/<path>), whose codes
+are fetched first (`fetch.py`). To reproduce a cache's entry in the `teacher_forced` metrics of a run's `val_log.jsonl`, pass its
 --stream-seconds, --max-frames, --batch-frames and loss weights (--first-codebook-weight,
 --acoustic-ar-weight) and use --dtype float32, as training validates its fp32 weights.
 """
@@ -10,7 +11,9 @@ encoded on the CPU). To reproduce a cache's entry in the `teacher_forced` metric
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
+import tempfile
 from pathlib import Path
 
 import torch
@@ -25,13 +28,14 @@ from training.finetune.model import (
     load_lm,
     run_tokenizer,
 )
-from training.finetune.rows import load_rows
+from training.finetune.fetch import Fetcher
+from training.finetune.manifest import CacheFolder
+from training.finetune.rows import Codes, load_rows
 from training.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
     DEFAULT_MODEL_WEIGHT,
     repo_display_path,
-    require_dir,
     require_file,
     resolve_repo_path,
 )
@@ -39,8 +43,9 @@ from training.paths import (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--cache-dir", type=Path, required=True)
-    parser.add_argument("--pair-cache-dir", type=Path, nargs="+", required=True,
+    parser.add_argument("--cache-dir", type=CacheFolder.parse, required=True,
+                        help="A Hub folder, hf://datasets/<owner>/<repo>/<path> (manifest.py).")
+    parser.add_argument("--pair-cache-dir", type=CacheFolder.parse, nargs="+", required=True,
                         help="The other direction's cache of the same rows, which times each row's source (rows.load_rows).")
     parser.add_argument(
         "--checkpoint", type=Path, help="Optional full-model .safetensors checkpoint."
@@ -79,7 +84,6 @@ def main() -> None:
     dtype = dtype_from_name(args.dtype)
     torch.set_float32_matmul_precision("high")  # TF32 matmuls, as training validates
 
-    cache_dir = require_dir(args.cache_dir, "code cache directory")
     checkpoint = require_file(args.checkpoint, "checkpoint") if args.checkpoint else None
     args.config_path = require_file(args.config_path, "config")
     if checkpoint is None:  # a checkpoint replaces the base weights, which are never read
@@ -89,10 +93,12 @@ def main() -> None:
 
     checkpoint_info = load_checkpoint_info(args)
     frames = streams.frame_range(args.stream_seconds)
-    pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
-    rows, layout = load_rows([cache_dir], args.max_frames, args.tokenizer, pair_dirs)
+    rows, layout, shards = load_rows([args.cache_dir], args.max_frames, args.tokenizer, args.pair_cache_dir)
+    # Pinned while it scores: no fetcher on the box deletes them before it ends.
+    fetcher = Fetcher(shards, [], 0, 0, shards, Path(tempfile.mkdtemp(prefix="validate-fetch-")))
+    atexit.register(fetcher.close)
     silence = streams.silence_track(checkpoint_info.get_mimi(device="cpu"), frames[1], layout.dep_q)
-    dataset = streams.StreamDataset(rows, layout, silence, frames, streams.VALIDATION_SEED,
+    dataset = streams.StreamDataset(rows, Codes(shards, layout), silence, frames, streams.VALIDATION_SEED,
                                     int(checkpoint_info.lm_config["dep_q"]))
     dataloader = DataLoader(
         dataset,
@@ -102,9 +108,10 @@ def main() -> None:
         # Forked, as train.py's: 3.14's default forkserver would pickle every row into each worker.
         multiprocessing_context="fork" if args.num_workers else None,
     )
-    print(f"Planned {len(dataset)} streams from {len(rows)} rows of {repo_display_path(cache_dir)}")
+    print(f"Planned {len(dataset)} streams from {len(rows)} rows of {args.cache_dir}")
 
     lm = load_lm(checkpoint_info, checkpoint, device, dtype)
+    fetcher.wait_pinned()
 
     weights = LossWeights(
         audio=args.audio_loss_weight,
@@ -117,7 +124,7 @@ def main() -> None:
         lm, dataloader, device, weights, args.max_batches
     )
     result = {
-        "cache_dir": repo_display_path(cache_dir),
+        "cache_dir": str(args.cache_dir),
         "checkpoint": repo_display_path(checkpoint) if checkpoint is not None else "",
         **metrics,
     }

@@ -5,9 +5,13 @@ Trains every parameter from the upstream weight with fp32 masters, bf16 autocast
 AdamW, under a linear warmup then --schedule: cosine decay to 0 by default; `constant` holds the
 peak, the stable phase of a warmup-stable-decay run, and `decay` falls from the peak to 0 as
 1 - sqrt of the progress, its decay, run as a new run from one of the constant run's pairs (its
-model as --model-weight, its AdamW moments as --optimizer-state). Streams are planned once from the grounded cache
-rows with --seed (`streams.py`) and batched up to --batch-frames padded frames, one update a batch;
-every epoch replays that order. Each validation reports teacher-forced losses on a fixed, seeded stream plan
+model as --model-weight, its AdamW moments as --optimizer-state). The caches are Hub folders
+(hf://datasets/<owner>/<repo>/<path>): their rows are planned from the folders' manifests
+(`manifest.py`) and their codes stream onto the box behind the run (`fetch.py`), so it starts in
+minutes. Streams are planned once from the grounded cache rows with --seed, a block of shards at a
+time (`streams.py`), and batched up to --batch-frames padded frames, one update a batch, shuffled
+within their block; a block's batches start once its codes are on disk, and every epoch replays
+that order. Each validation reports teacher-forced losses on a fixed, seeded stream plan
 and batch order of each validation cache (so --val-batches takes a random subset of each) and translates
 the rows of every --eval-pairs file free-running in one pass, sampled as `eval.py` samples, and
 scores each file as its own set. By default these are FLEURS dev (real Vietnamese speech) and
@@ -60,6 +64,7 @@ continues by running the same command again.
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
 import math
 import os
@@ -67,6 +72,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
@@ -93,9 +99,10 @@ from training.finetune.model import (
     seed_all,
     teacher_checkpoint_info,
 )
-from training.finetune.packs import FRAME_RATE
+from training.finetune.fetch import Fetcher
+from training.finetune.manifest import FRAME_RATE, CacheFolder
 from training.finetune.rooms import add_room_args, run_rooms
-from training.finetune.rows import load_rows
+from training.finetune.rows import Codes, load_rows
 from training.finetune.run_files import BEST_METRIC, checkpoint_pairs
 from training.student import heads, palettize, slices
 from training.finetune.checkpoints import (
@@ -108,6 +115,7 @@ from training.finetune.checkpoints import (
     load_optimizer_state,
     open_run,
     promote_best,
+    run_revisions,
 )
 from training.paths import (
     DEFAULT_CONFIG_PATH,
@@ -177,6 +185,7 @@ RESUME_KEYS = (
     "val_streams",
     "eval_rows",
     "total_steps",
+    "plan",
 )
 LOG_LOSSES = (
     "loss",
@@ -195,12 +204,13 @@ SCHEDULES = ("cosine", "constant", "decay")  # what follows the warmup (learning
 def parse_args() -> argparse.Namespace:
     # No abbreviations: h100.sh must be able to reject --out-dir.
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--cache-dir", type=Path, nargs="+", action="extend", required=True)
+    parser.add_argument("--cache-dir", type=CacheFolder.parse, nargs="+", action="extend", required=True,
+                        help="The training caches, Hub folders (hf://datasets/<owner>/<repo>/<path>, manifest.py).")
     parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
-    parser.add_argument("--pair-cache-dir", type=Path, nargs="+", action="extend", default=[], help="The other direction's caches of the training and validation rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir or --val-cache-dir.")
-    parser.add_argument("--repeat-cache-dir", type=Path, nargs="+", action="extend", default=[], help="Caches whose targets are real speech: their clips add repeat rows to a direction-toggle model's training (rows.repeat_rows); their codes must be on disk.")
+    parser.add_argument("--pair-cache-dir", type=CacheFolder.parse, nargs="+", action="extend", default=[], help="The other direction's caches of the training and validation rows, read only for their manifests' text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir or --val-cache-dir.")
+    parser.add_argument("--repeat-cache-dir", type=CacheFolder.parse, nargs="+", action="extend", default=[], help="Caches whose targets are real speech: their clips add repeat rows to a direction-toggle model's training (rows.repeat_rows).")
     parser.add_argument(
-        "--val-cache-dir", type=Path, nargs="+", action="extend", required=True,
+        "--val-cache-dir", type=CacheFolder.parse, nargs="+", action="extend", required=True,
         help="Teacher-forced validation caches, each direction's: each is the others' pair (rows.load_rows).",
     )
     parser.add_argument("--out-dir", type=Path, required=True)
@@ -371,7 +381,7 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--grad-checkpoint-layers needs --grad-checkpoint")
     if args.keep_checkpoints < 0:
         raise ValueError("--keep-checkpoints must be non-negative")
-    if len({resolve_repo_path(path).resolve() for path in args.val_cache_dir}) != len(args.val_cache_dir):
+    if len(set(args.val_cache_dir)) != len(args.val_cache_dir):
         raise ValueError("--val-cache-dir names a cache twice")
     shortest, longest = args.stream_seconds
     if not 0 < shortest <= longest:
@@ -449,8 +459,6 @@ def main() -> None:
     device = check_device("cuda")
     torch.set_float32_matmul_precision("high")
 
-    cache_dirs = [require_dir(path, "code cache directory") for path in args.cache_dir]
-    val_cache_dirs = [require_dir(path, "validation code cache directory") for path in args.val_cache_dir]
     args.config_path = require_file(args.config_path, "config")
     args.model_weight = require_file(args.model_weight, "upstream model weight")
     args.mimi_weight = require_file(args.mimi_weight, "Mimi weight")
@@ -475,12 +483,14 @@ def main() -> None:
     toggled = direction.toggled(checkpoint_info.lm_config)
     if toggled != bool(args.repeat_cache_dir):
         raise ValueError("a direction-toggle model (direction.py) trains with --repeat-cache-dir, and only it does")
-    repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
     teacher_info = None if args.teacher_weight is None else teacher_checkpoint_info(args)
     frames = streams.frame_range(args.stream_seconds)
-    pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
     curation = require_file(args.curation, "curation") if args.curation is not None else None
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation, repeat_dirs)
+    # Every cache folder listed at the commits the run started at (run_config.json's revisions).
+    revisions = run_revisions(out_dir, resuming, args.cache_dir + args.pair_cache_dir + args.repeat_cache_dir
+                              + args.val_cache_dir)
+    rows, layout, shards = load_rows(args.cache_dir, args.max_frames, args.tokenizer, args.pair_cache_dir, curation,
+                                     args.repeat_cache_dir, revisions)
     # On the CPU in float32, so every machine and resume encodes the same silence (up to a rare
     # near-tie in a residual code); at the cache's codebooks, which streams are assembled at.
     # Keep Mimi on CPU during training (~0.4 GiB saved on 32 GB cards); move to GPU only for
@@ -500,30 +510,35 @@ def main() -> None:
         mimi.to("cpu")
         torch.cuda.empty_cache()
     dataset = streams.StreamDataset(
-        rows, layout, silence, frames, args.seed, layout.dep_q if teacher_info else codebooks,
+        rows, Codes(shards, layout), silence, frames, args.seed, layout.dep_q if teacher_info else codebooks,
         rooms, args.room_share,
     )
     batches = dataset.batches(args.batch_frames, args.seed)
+    batch_blocks = [int(dataset.stream_block[batch[0]]) for batch in batches]
     exposure = dataset.exposure()
     print(
         f"Planned {exposure['streams']} streams from {exposure['rows']} cache rows; "
         f"stream_frames={exposure['stream_frames']:,} source_hours={exposure['source_hours']:.2f} "
-        f"batches={len(batches)}"
+        f"batches={len(batches)} in {len(dataset.blocks)} blocks of {len(shards)} shards' codes "
+        f"({sum(shard.codes_bytes for shard in shards) / 1e9:.0f} GB)"
     )
     # Each validation cache is planned and scored apart, as `validate.py` scores one: a direction's
     # losses stay visible beside the other's. Its rows' pairs are in the other validation caches or
     # --pair-cache-dir (rows.load_rows). In the main process: forking workers at a validation would fork the checkpoint
     # writer's thread too, and 300 batches assemble in ~3 s.
-    names = [str(path) for path in args.val_cache_dir]  # as given: h100.sh replays the arguments
     val_loaders: dict[str, DataLoader] = {}
     val_row_counts: dict[str, int] = {}
     val_stream_counts: dict[str, int] = {}
-    for name, val_cache_dir in zip(names, val_cache_dirs, strict=True):
-        val_rows, val_layout = load_rows([val_cache_dir], args.max_frames, args.tokenizer,
-                                         val_cache_dirs + pair_dirs)
+    val_shards = []
+    for val_cache_dir in args.val_cache_dir:
+        name = str(val_cache_dir)
+        val_rows, val_layout, val_shards_here = load_rows([val_cache_dir], args.max_frames, args.tokenizer,
+                                                          args.val_cache_dir + args.pair_cache_dir, revisions=revisions)
         if val_layout != layout:
             raise RuntimeError(f"Validation layout {val_layout} of {name} differs from training {layout}")
-        val_dataset = streams.StreamDataset(val_rows, layout, silence, frames, streams.VALIDATION_SEED, codebooks)
+        val_shards += val_shards_here
+        val_dataset = streams.StreamDataset(val_rows, Codes(val_shards_here, layout), silence, frames,
+                                            streams.VALIDATION_SEED, codebooks)
         val_loaders[name] = DataLoader(
             val_dataset,
             batch_sampler=val_dataset.batches(args.batch_frames, streams.VALIDATION_SEED),
@@ -569,6 +584,10 @@ def main() -> None:
     run_config = {key: jsonable(value) for key, value in vars(args).items()}
     run_config.update(
         {
+            # The plan, its batches' order included, which a resume must replay.
+            "plan": streams.plan_digest(dataset, np.concatenate(batches), [len(batch) for batch in batches]),
+            "revisions": revisions,
+            "blocks": len(dataset.blocks),
             "train_rows": exposure["rows"],
             "train_streams": exposure["streams"],
             "total_steps": total_steps,
@@ -584,6 +603,17 @@ def main() -> None:
     )
     # Before the model loads: a resume with other arguments or data stops here, in seconds.
     claim_run_config(out_dir, run_config, RESUME_KEYS, resuming)
+    # The codes stream in from here, while the model loads: position p is block p mod blocks of
+    # epoch p // blocks, from the resumed step's to the last step's.
+    blocks_per_epoch = len(dataset.blocks)
+
+    def position(step: int) -> int:
+        epoch, index = divmod(step, batches_per_epoch)
+        return epoch * blocks_per_epoch + batch_blocks[index]
+
+    fetcher = Fetcher(shards, dataset.blocks, position(pairs[-1][0] if pairs else 0), position(total_steps - 1) + 1,
+                      val_shards, out_dir)
+    atexit.register(fetcher.close)
 
     print(f"Loading the start model from {repo_display_path(args.model_weight)}")
     lm = load_policy(checkpoint_info, device, bf16_adamw_mode=args.bf16_adamw)
@@ -688,22 +718,32 @@ def main() -> None:
 
     writer = CheckpointWriter(lm, optimizer, args, out_dir)
 
+    def epoch_batches(epoch: int, offset: int):
+        """The epoch's planned batches from `offset` on, each block's once its codes are on disk."""
+        position = None
+        for index in range(offset, batches_per_epoch):
+            at = epoch * blocks_per_epoch + batch_blocks[index]
+            if at != position:
+                fetcher.reach(at)
+                position = at
+            yield batches[index]
+
     def training_batches(start_step: int):
         """The planned batches from `start_step` on, epoch after epoch."""
-        offset = start_step % batches_per_epoch
+        epoch, offset = divmod(start_step, batches_per_epoch)
         while True:
             writer.wait()  # the workers fork; the writer's thread must not be running
             # Forked, not Python 3.14's default forkserver, which would pickle the dataset into each
-            # worker: every row's codes, ~133 GiB for the two-way run, four times.
+            # worker: every row, ~6 million for the two-way run, four times.
             yield from DataLoader(
                 dataset,
-                batch_sampler=batches[offset:],
+                batch_sampler=epoch_batches(epoch, offset),
                 collate_fn=streams.collate,
                 num_workers=args.num_workers,
                 pin_memory=True,
                 multiprocessing_context="fork" if args.num_workers else None,
             )
-            offset = 0
+            epoch, offset = epoch + 1, 0
 
     data_iter = training_batches(global_step)
 
@@ -740,6 +780,7 @@ def main() -> None:
 
     def run_validation(step: int) -> None:
         nonlocal best_state, last_log_time
+        fetcher.wait_pinned()  # fetched first, and never dropped
         started = time.time()
         # The next step zeroes the gradients anyway; freed now, they leave room for generation.
         optimizer.zero_grad(set_to_none=True)

@@ -60,7 +60,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   from [half the source, 1 s past its end] instead of their start ([Target timing](#target-timing))
   when that is later; one that would push its stream past the longest keeps its start. The cache
   draws every delay from U[0, 0.5 × the source's duration] (`cache.rows.target_delay_s`), so a first
-  word rarely comes after its source has ended: on the box (12 packs a cache), 0.04% of the
+  word rarely comes after its source has ended: on the box (12 shards a cache), 0.04% of the
   GigaSpeech 2 and `en-vi` validation rows, 0.87% of the `en_speech` train rows and 1.7% of the
   `vi-en` validation rows (2.6% of its CV27 rows, 0% of its Libriheavy ones: the English Common
   Voice clip's own leading silence). Planned into streams, where a target also waits for the
@@ -95,10 +95,11 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   (on 40 CV clips against a 2.56 s silence pre-roll, ~42% of all codes match even beyond 2 s:
   Mimi's 10 s context). Encoding each clip after a silence pre-roll would be the full fix (a
   Mimi-only re-encode, about half the cache build).
-- The plan is drawn once with `--seed` (42); streams are length-sorted and grouped into batches of
+- The plan is drawn once with `--seed` (42), a block of shards at a time
+  ([cache-streaming](cache-streaming.md#blocks)); streams are length-sorted and grouped into batches of
   at most `--batch-frames` (4,608) padded frames (cost tracks frames, not rows: attention is ~2.5%
-  of compute at 1,500 frames), whose order is shuffled once; every epoch replays it, and resume
-  skips the planned batches. Each batch is one update, computed whole: 4,608 frames fit an 80 GB
+  of compute at 1,500 frames), whose order is shuffled once within each block; every epoch replays
+  it, and resume skips the planned batches. Each batch is one update, computed whole: 4,608 frames fit an 80 GB
   card, round 4's 8,192 need ~97 GiB with fp32 AdamW (the H200; the two-way run sliced them on the
   H100, 6.5% slower, and `train.py` has no accumulation since: [sft-speed](sft-speed.md)). Two whole
   4,096-frame batches accumulated ran out of memory there: the first's 12 GB of fp32 gradients stay
@@ -109,20 +110,10 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   side silent; the 2 s overhang cap binds at the median join. Batches hold 4 streams median,
   filling 98.9% of the padded frames and 88.5% of the 4,608-frame budget (6,152 rows of four
   shards, 2026-11-02, before single-row streams).
-- Rows load from per-shard packs (`packs.pack_shard`, in `<cache-dir>/.packed/<shard>/`: one flat
-  int32 `codes.bin` plus an index, each row's doc and seq, the rows' text tracks in `text.bin` and
-  the shard's direction and tokenizer ([two-way](two-way.md)), the rows its build rejected for the
-  frame grids and its OCR-damaged ones ([Target timing](#target-timing)); rebuilt when a shard's
-  size or mtime changes or `PACK_VERSION` (7) does), memory-mapped with `torch.from_file`, which
-  keeps no file descriptor (numpy's memmap holds one per shard, past the 1,024 limit). Packing all
-  1,832 shards takes ~30 s on 32 forked workers; a start then loads the rows in 9 s with 3 GiB
-  resident, against 455 s and ~75 GiB unpickling the shards. The trainer reads only packs: `python
-  -m training.finetune.packs --drop-shards DIR...` packs and then deletes the shards (only once the
-  Hub lists them), marking each pack `dropped`. A pack so marked loads without its shard if it is of
-  the current `PACK_VERSION` (a new version needs the shard fetched again); one left without its
-  shard any other way raises, so deleting a shard never leaves its rows in a run unnoticed. A
-  dropped shard keeps its place in the name order, so the plan does not change. `--num-workers` (4)
-  assemble streams in the background.
+- Every cache is a Hub folder: a run plans its rows from the folders' manifests and a child
+  process fetches each shard's codes as the plan reaches its block, deleting those needed last when
+  the disk fills ([cache-streaming](cache-streaming.md)). `--num-workers` (4) assemble streams in
+  the background.
 - Defaults:
   - 1 epoch (`--max-steps` overrides);
   - 4,608-frame batches at peak LR 2.25e-6 (user, 2026-11-13): round 4's 3e-6 at 8,192 frames
@@ -190,7 +181,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   `vi-en` rows). A row the other build rejected for its frame grids
   (`cache.timing.CAPACITY_REASONS`: more characters than CTC frames, more tokens than 80 ms frames)
   is fast or dense speech and sound: it trains at its cached delay, its source untimed (2.8% of
-  GigaSpeech 2's `vi-en` rows, 2.0% of PhoAudiobook's; each pack lists them as `capacity`). The user
+  GigaSpeech 2's `vi-en` rows, 2.0% of PhoAudiobook's; each manifest lists them as `capacity`). The user
   kept them (2026-11-22: "yes keep them"). The CTC ones came from a length check stricter than the
   CTC path, since fixed ([cache-build](cache-build.md#rows)): re-aligned, 232 of 239 such GigaSpeech
   2 rows align (median score 0.93, none over the tail limit), 3 fail the score gate, 4 token timing.
@@ -220,8 +211,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
 - Every run reads both directions: `--cache-dir` and `--val-cache-dir` for what it trains and
   scores, `--pair-cache-dir` for the other direction's text alone, training's and validation's
   (GRPO's `en_speech` `en-vi` rows pair with the two-way run's noisy `vi-en` copy,
-  `grpo_launch.sh`); a pair cache must be on disk as shards or packs (500 `en_speech` shards are
-  ~50 GB to fetch for ~3% of text). A shard none of whose rows has a pair raises. `validate.py`
+  `grpo_launch.sh`); a pair cache is read from its manifest alone, its codes never fetched. A shard none of whose rows has a pair raises. `validate.py`
   requires `--pair-cache-dir`. The floor and the left-out rows change every plan, the validation
   streams' too, so validation losses do not compare across the change, and `pair_cache_dir` is a
   resume key, so no run from before it resumes on it.

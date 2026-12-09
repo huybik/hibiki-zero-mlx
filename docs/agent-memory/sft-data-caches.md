@@ -15,9 +15,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Flow](#flow) · [Builds](#builds) ·
   ─► cache.en_speech (--device mlx on the Mac, or cuda) ─► <out-dir>/<split>/shard_<name>.pt
        read: every row, no gates of its own; the build is cache.build's (cache-build)
   ─► cache.publish ─► HF cache repo <out-dir name>/<split>/shard_<name>.pt ◄─ second machine
-HF <prefix>/ ─► data/cache/<prefix> on the pod (docs/finetune.md)
-<prefix>/train + phomt-grounded-v2-5s ─► training.finetune.train --cache-dir (several)
-<prefix>/validation ─► --val-cache-dir (several)
+  ─► manifest build --push ─► <prefix>/<split>/manifest.parquet (cache-streaming)
+hf://datasets/<repo>/<prefix>/train ─► training.finetune.train --cache-dir (several, streamed)
+hf://datasets/<repo>/<prefix>/validation ─► --val-cache-dir (several)
 ```
 
 - The trainer runs on the H100 pod; the caches reach it through the cache repo
@@ -185,8 +185,8 @@ both: cache.publish --follow ─► huybik/hibiki-zero-vi-full-sft (dataset) <ou
 - T = max(text end, target length, source length + 1).
 - The trainer joins rows into multi-sentence streams without changing the cache
   ([sft-training](sft-training.md#trainer)); batches are right-padded with -1 to a multiple of
-  the frame bucket. It reads the rows from packs it derives beside the shards
-  (`<cache-dir>/.packed/`, 70 GB for `en-vi-grounded-v2/train`).
+  the frame bucket. It reads the rows from the folder's manifest and the codes it fetches as it
+  goes ([cache-streaming](cache-streaming.md)).
 - Checked on the pod after download (2026-11-03): all 1,835 `en-vi-grounded-v2` shards match
   the Hub's SHA-256; the 3,441,391 train and 9,313 validation rows all have this layout (int32,
   T = max(en, vi) + 1, PAD before the delay, one tokenizer EOS value, codes in range); no id

@@ -17,6 +17,7 @@ from typing import Any
 
 import torch
 
+from training.finetune.manifest import CacheFolder, hub_revisions
 from training.finetune.model import TOKENIZER_KEY, load_model, save_state
 from training.finetune.run_files import (
     BEST_METRIC,
@@ -84,11 +85,23 @@ def open_run(out_dir: Path) -> tuple[bool, dict[str, Any] | None]:
 
 
 def jsonable(value: Any) -> Any:
-    if isinstance(value, Path):
+    if isinstance(value, (Path, CacheFolder)):
         return str(value)
     if isinstance(value, (list, tuple)):
         return [jsonable(item) for item in value]
     return value
+
+
+def run_revisions(out_dir: Path, resuming: bool, folders: list[CacheFolder]) -> dict[str, str]:
+    """The commits of the cache repositories a run lists its folders at (`run_config.json`'s
+    `revisions`): a new run's current ones, a resume's those it started at, so a push to a folder
+    since changes nothing it plans or fetches."""
+    if not resuming:
+        return hub_revisions([folder.repo for folder in folders])
+    path = out_dir / "run_config.json"
+    if not path.is_file():
+        raise RuntimeError("Resume requires the original run_config.json")
+    return json.loads(path.read_text(encoding="utf-8"))["revisions"]
 
 
 def claim_run_config(

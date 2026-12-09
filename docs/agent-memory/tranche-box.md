@@ -175,7 +175,9 @@ one expires; everything a job writes goes to the Hub as it runs, so a new box re
    at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet ~5 MB/s; HTTP ~140), but under
    ~10 MB/s keep Xet, as its chunks are smaller ([upstream-sft](upstream-sft.md#box)): time `rx_bytes` over 30 s first.
 4. The jobs read the tranche repos' parts locally under `/workspace/tranche/repo/<source>/<part>/`
-   and fall back to the Hub (`repo.part_file`), so voice and the cache build need no download first.
+   and fall back to the Hub (`repo.part_file`), so voice and the cache build need no download first;
+   training and GRPO name their caches as Hub folders and fetch the codes as they go
+   ([cache-streaming](cache-streaming.md)), so nothing is fetched before a run but its weights and eval sets.
 
 ### A box behind a slow proxy
 
@@ -194,14 +196,6 @@ answers in 198.18.0.0/15.
 - The Hub: 8,007 files (173 GB) took ~3.7 h with `aria2c`, 8 connections a file and 8 files at
   a time. The CDN links are signed for ~1 h, so they were resolved in ~6 GB batches.
   `hf download` got ~2 MB/s a file and stalled.
-- Disk: shards and packs of every training cache (~150 GB each) don't fit together on 300 GB.
-  Pack each cache with `packs --drop-shards` as soon as its download completes. A new
-  `PACK_VERSION` (7 since 2026-11-22) refuses dropped packs of the old one: delete a folder's old
-  `.packed/<shard>/` folders, then fetch and drop its shards again, a folder at a time, as the disk
-  holds a folder's shards beside the packs (a dropped pack left in place counts as fetched, below).
-  - A fetch that checks only the files would fetch the dropped shards again, and a trainer
-    starting meanwhile packs half-written ones. A shard whose `pack.json` is marked `dropped`
-    counts as fetched.
 - `fleurs-en`, `en-vi-val-en` and `en-vi-val-en-noisy` are in the dataset repo's `eval/` since
   2026-11-22 (built on the box with `training.finetune.eval_sets`).
 - Xet uploads stalled twice at the end of a probe's final sync (2026-11-22): ~250 KB/s at 99% of
@@ -222,8 +216,7 @@ answers in 198.18.0.0/15.
   shell.
 - Record a detached job's PID from inside it: `setsid -f bash -c 'echo $$ > PIDFILE; exec CMD'`.
   `nohup setsid CMD & echo $! > PIDFILE` saved another PID, a kill by it missed the job, and two
-  fetchers packed one folder at once (`packs --drop-shards`): one failed on the other's dropped
-  shards (`FileNotFoundError`), so the folder was fetched again.
+  copies of a job ran at once.
 
 ### Fetching from the Hub
 
@@ -236,16 +229,13 @@ The H100 box (62170174, 2026-11-23; its script `/workspace/fetch_z2.py`):
   retries for 12 min. GRPO's validation needs six sets: `fleurs-vi`, `fleurs-en`, `en-vi-val`,
   `en-vi-val-noisy`, `en-vi-val-en`, `en-vi-val-en-noisy`; fetch those by name.
 
-Round 4 SFT's inputs, all on the Hub (read locally):
-- the tranche caches: `anquachdev/mimi-en-vi-speech-20k` (dataset, `<source>/shard_*.pt`) into
-  `/workspace/tranche/repo/cache/<source>/`;
-- 500 shards of the noisy en_speech cache, listed in `box/en_speech_sub.txt` (of the 1,832 of
-  `huybik/hibiki-zero-vi-full-sft` (dataset) `en-vi-grounded-v2-noisy/train/`: the first 150,
-  ~720 h, round 4b's, by `random.Random(46).sample`; 350 more by the same seed from the sorted
-  rest, 2026-11-10; 2,481 h, 20 GB plus 19 GB of packs; 266 s to fetch with
-  `HF_HUB_DISABLE_XET=1`) into `data/cache/en_speech_sub/en-vi-grounded-v2-noisy/train/`,
-  the validation cache `en-vi-grounded-v2/validation/` into `data/cache/`, and the evaluation sets
-  ([sft-evaluation](sft-evaluation.md)) under `data/eval/`;
+Round 4 SFT's inputs, all on the Hub:
+- the tranche caches: `anquachdev/mimi-en-vi-speech-20k` (dataset, `<source>/shard_*.pt`);
+- `en_speech_sub/en-vi-grounded-v2-noisy/train/` of `huybik/hibiki-zero-vi-full-sft` (dataset): 500 of the 1,832
+  shards of its `en-vi-grounded-v2-noisy/train/` (the first 150, ~720 h, round 4b's, by `random.Random(46).sample`;
+  350 more by the same seed from the sorted rest, 2026-11-10; 2,481 h, 21.4 GB), copied there server-side
+  (2026-12-09) so the slices student's jobs name it as a folder; the validation cache `en-vi-grounded-v2/validation/`
+  and the evaluation sets ([sft-evaluation](sft-evaluation.md)) under `data/eval/`;
 - round 3's model, `huybik/hibiki-zero-vi-full-sft` (model) `tranche_epoch1b/checkpoints/model_step026176.safetensors`,
   into `runs/`, linked as `runs/tranche_epoch1b/model_step026176.safetensors`.
 

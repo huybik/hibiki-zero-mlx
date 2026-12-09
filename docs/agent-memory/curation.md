@@ -47,7 +47,7 @@ of every script: Arrow's `\w` is ASCII's, and had read "mẹ ơi" and "mè ơi" 
 |---|---|---|
 | no clip | a tranche row whose English was never voiced (256 h) | in no cache |
 | broken | a tranche row whose English TTS failed the ASR check (`en_broken`, 830 h: 816 h GigaSpeech 2) | in no cache; must leave before duplicate/speaker |
-| ocr | a Libriheavy row matching `packs.OCR_MARK` (172 h) | dropped by loader; must leave before overlap/speaker |
+| ocr | a Libriheavy row matching `manifest.OCR_MARK` (172 h) | dropped by loader; must leave before overlap/speaker |
 | markup | Libriheavy `[193]` page numbers and OCR `*` glitches (both ways, 105 h), plus `_italic_` marks (`vi-en` only, +219 h) | reader speaks `_italic_` words and `text_vi` has no `_` |
 | transcript | a GigaSpeech 2 row whose ASR CER against its transcript is over 0.10 | 0.10–0.15 held a wrong number in 5 of 20 ([tranche-cache](tranche-cache.md#gates)) |
 | long (both) | both clips over 19.5 s (before overlap) | leaves both ways, never blocks shorter overlapping rows |

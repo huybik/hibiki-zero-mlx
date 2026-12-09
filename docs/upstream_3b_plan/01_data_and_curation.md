@@ -47,8 +47,8 @@ EN → VI      Real EN  ──►  TTS VI              TTS EN ──► Real VI 
    sources grew.)
 2. **Opposite-direction caches still get built (`--direction both`)**, for two jobs:
    - **`--pair-cache-dir`:** supplies aligned source word timestamps for causal `start_floor` (a row
-     without its pair is dropped). On disk-tight training boxes, `codes.bin` can be removed from
-     pair-only folders that are never trained or used for repeat rows (only text metadata is read).
+     without its pair is dropped). A run reads a pair-only folder (never trained, no repeat rows)
+     from its manifest alone and never fetches its codes (`cache-streaming.md`).
    - **`--repeat-cache-dir`:** supplies clean **real-recording targets** for the explicit direction
      toggle's **~5% repeat rows** (speech already in the toggled target language said back after the
      shortest `start_floor` lag), so the toggle—not the input voice alone—decides the output
@@ -113,7 +113,7 @@ Gates run in this order, each on the rows earlier gates kept:
 |---|---|---|
 | `no clip` | Tranche rows whose English was never voiced (256 h) | Not in any cache |
 | `broken` | Tranche rows failing English TTS ASR check (`en_broken`, 830 h: 816 h GigaSpeech 2) | Not in any cache; must leave before duplicate/speaker |
-| `ocr` | Libriheavy rows matching `packs.OCR_MARK` (172 h) | Dropped by loader; must leave before overlap/speaker |
+| `ocr` | Libriheavy rows matching `manifest.OCR_MARK` (172 h) | Dropped by loader; must leave before overlap/speaker |
 | `markup` | Libriheavy `[193]` page numbers & OCR `*` glitches (both ways, 105 h) + `_italic_` marks (`vi-en` only, +219 h) | Reader speaks `_italic_` words cleanly into `text_vi`; raw `_` only pollutes `vi-en` target text |
 | `transcript` | GigaSpeech 2 rows with ASR CER `> 0.10` (208 h) | `0.10–0.15` band held wrong numbers in 5/20 sampled |
 | `long (both)` | Rows where *both* clips exceed `19.5 s` (before overlap) | Leaves both ways without blocking shorter overlapping rows |
@@ -147,7 +147,7 @@ gate-by-gate drop counts in [curation](../agent-memory/curation.md#results)):
 |---|---:|---:|---:|---|---|
 | Common Voice | 943 h | 836 h | **906 h** | clarity 75 / speaker 13, clarity 16 | `en-vi` trained; `vi-en` pair & repeat |
 | Libriheavy | 9,542 h | 6,026 h | **6,597 h** | overlap 1,081, speaker 795, long 491, band 346, markup 324 / speaker 1,190, overlap 1,081, long 344 | `en-vi` trained; `vi-en` pair & repeat |
-| GigaSpeech 2 | 5,738 h | **3,863 h** | 0 h | broken 816, dup 392, no clip 256, transcript 208, 2-spk 104 / noisy target 4,456 | `vi-en` trained; `en-vi` pair (no `codes.bin`) |
+| GigaSpeech 2 | 5,738 h | **3,863 h** | 0 h | broken 816, dup 392, no clip 256, transcript 208, 2-spk 104 / noisy target 4,456 | `vi-en` trained; `en-vi` pair (manifest only) |
 | PhoAudiobook | 939 h | **912 h** | 0 h | long 15, broken 6 / narrow band 933 | `vi-en` trained; `en-vi` pair |
 | viVoice | 571 h | **459 h** | 341 h | speaker 97 / band 140, speaker 78 | `vi-en` trained; `en-vi` pair & repeat (333 h) |
 | **Total** | **17,734 h** | **12,096 h** | **7,843 h** | | **12,737 h real-in + 589 h repeat** |
@@ -263,9 +263,10 @@ Run `voice.py run` on `yodas`, `yodas_more`, `yodas2`, `vietspeech`, `yodas_en`,
     tiers can be re-cut in ~1–2 minutes without re-running MT, TTS, or Mimi encoding.
 
 ### 5.2 Cache build (`cache.py build --direction both`)
-- Build every new source in both directions so opposite-direction packs supply source word
+- Build every new source in both directions so opposite-direction caches supply source word
   timestamps (`start_floor`) and clean real-target rows supply Phase 2 repeat rows.
-- Keep `codes.bin` deletion available for `--pair-cache-dir`-only folders on disk-tight boxes.
+- The build ends by pushing each folder's manifest, so runs stream it at once; the 40k folders,
+  built before manifests, need `python -m training.finetune.manifest build --push` once.
 - **Mimi silence pre-roll decision (decide before encoding ~24k h of new caches):** fresh-state
   Mimi encoding creates frame-0 start-up codes (~58% residual mismatch at stream joins;
   [sft-training](../agent-memory/sft-training.md#trainer)). Either keep fresh-state encoding

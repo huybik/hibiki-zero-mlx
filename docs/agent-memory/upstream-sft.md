@@ -45,18 +45,15 @@ in, so 12,737 h, and ~600 h of repeat rows ([Direction](#direction)): ~104,000 u
 
 | Direction | Folder (`--cache-dir`) | Source → target | Kept by the curation |
 |---|---|---|---:|
-| VI→EN | the tranche's `giga`, `pho`, `vivoice` (`/workspace/tranche/repo/cache/`) | real VI → VoxCPM2 EN | 3,863 + 912 + 459 h |
-| EN→VI | `data/cache/en-vi/en-vi-grounded-v2-noisy/train` | real EN (Libriheavy 6,597, Common Voice 906) → VieNeu VI | 7,503 h |
+| VI→EN | the tranche's `giga`, `pho`, `vivoice` (`anquachdev/mimi-en-vi-speech-20k`) | real VI → VoxCPM2 EN | 3,863 + 912 + 459 h |
+| EN→VI | `en-vi/en-vi-grounded-v2-noisy/train` (`huybik/hibiki-zero-vi-full-sft`) | real EN (Libriheavy 6,597, Common Voice 906) → VieNeu VI | 7,503 h |
 
 - Not trained, read only for their text, which times the other direction's sources (`start_floor`; a row without
-  its pair is left out), so in `--pair-cache-dir`: `data/cache/en-vi-grounded-v2-noisy/train` (VieNeu VI → real EN,
+  its pair is left out), so in `--pair-cache-dir`: `en-vi-grounded-v2-noisy/train` (VieNeu VI → real EN,
   6,862 h the curation keeps) and the tranche's `en-vi/vivoice-noisy` (VoxCPM2 EN → real VI, 341 h), `en-vi/giga`
   and `en-vi/pho` (the curation trains neither: noisy and 16 kHz targets).
-- A pair's pack is read only for its text (`rows.load_rows` maps `codes.bin` for trained and repeat shards alone),
-  so on a box short of disk a pair folder's packs can lose `codes.bin`: they then load only as pairs, and a run
-  training them or drawing repeat rows from them fails on the missing file. Box 64159564 dropped it for
-  `en-vi/giga` (44.5 GB), whose targets the curation calls noisy; `en-vi/pho` kept it (packed before the rule), and
-  the two folders above keep it for their repeat rows ([Direction](#direction)).
+- All are Hub folders (`restart.sh`'s `T` and `H`): the run plans from their manifests and fetches the trained and
+  repeat shards' codes as it goes, the pair folders' never ([cache-streaming](cache-streaming.md)).
 - 12,737 h splits 41/59 VI→EN/EN→VI; the plan aims at 45–55%. The 40k run's rows add the same kinds both ways
   (real VI → TTS EN, real EN → TTS VI; [data-40k](data-40k.md#state)), to which the stable phase can continue.
 
@@ -154,7 +151,7 @@ Washington US, $1.83/h with its 350 GiB disk, a 26.88-CPU quota, 684 GiB of RAM 
 - So Xet, which this repo's fetches turn off on fast lines: its compressed chunks carry the int32 code shards in 0.71
   of their bytes, 13.6 MB/s of files on the 9.3 MB/s line against ~9 over plain HTTP (`HF_XET_CHUNK_CACHE_SIZE_BYTES=0`
   keeps its cache off the disk). The ~263 GB of caches take ~5.3 h. The bring-up fetched in the order the jobs need
-  (the weights first) and packed each folder as it landed (`packs --drop-shards`). Uploads run ~8 MB/s (a validation
+  (the weights first) and packed each folder as it landed, before runs streamed their caches. Uploads run ~8 MB/s (a validation
   step's 18.8 GB SFT pair ~40 min, inside the ~66 min between validations; a GRPO pair, 37.5 GB, ~80 min).
 - The image (`vastai/vllm`) serves Qwen3.5-9B: `supervisorctl stop vllm model-ui ray` leaves `vllm serve` and its
   `VLLM::EngineCore` running (PPID 1, 18.7 GB of the GPU): kill both by PID. Their entries are dropped from

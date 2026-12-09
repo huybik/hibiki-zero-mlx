@@ -3,7 +3,8 @@
 
 Every --tau updates, π_old becomes the current policy:
 1. a bf16 copy of it samples --group rollouts for each stream of the window's updates (the
-   planned streams in a seeded order), each as long as its stream plus --tail-seconds, the tail
+   planned streams block by block, each block's in a seeded order, `grpo_rollout.stream_order`;
+   the caches are Hub folders whose codes stream in behind the run as train.py's do), each as long as its stream plus --tail-seconds, the tail
    evaluation generates past a source, and at most --frames. The window's streams are generated
    longest first in batches of --gen-frames (rollouts times the batch's longest), so a batch
    stops at its own longest rollout and shorter ones batch more rows. Meanwhile the fp32 policy
@@ -57,6 +58,7 @@ run SFT. Saves land on window boundaries: a resume starts a window and draws its
 from __future__ import annotations
 
 import argparse
+import atexit
 import gc
 import math
 import os
@@ -68,7 +70,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from training.finetune import direction, grpo_objective, grpo_rollout, rewards
+from training.finetune import direction, grpo_objective, grpo_rollout, rewards, streams
 from training.finetune.checkpoints import (
     CheckpointWriter,
     append_log,
@@ -78,6 +80,7 @@ from training.finetune.checkpoints import (
     load_newest_pair,
     open_run,
     promote_best,
+    run_revisions,
 )
 from training.finetune.eval_rows import REPEAT, repeat_sets, selecting_sets
 from training.finetune.generation import GenerationConfig, load_eval_rows, validate_free_running
@@ -94,15 +97,15 @@ from training.finetune.model import (
     require_torch_compile,
     run_tokenizer,
 )
-from training.finetune.packs import FRAME_RATE
+from training.finetune.fetch import Fetcher
+from training.finetune.manifest import FRAME_RATE, CacheFolder
 from training.finetune.rooms import add_room_args
-from training.finetune.rows import load_rows
-from training.finetune.run_files import BEST_METRIC
+from training.finetune.rows import Codes, load_rows
+from training.finetune.run_files import BEST_METRIC, checkpoint_pairs
 from training.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
     repo_display_path,
-    require_dir,
     require_file,
     resolve_repo_path,
 )
@@ -114,7 +117,7 @@ RESUME_KEYS = (
     "adam_beta2", "weight_decay", "grad_clip", "epsilon", "alpha", "text_weight", "temperature",
     "top_k", "eval_pairs", "eval_batch_size", "eval_every", "save_every", "keep_checkpoints",
     "seed", "train_rows", "train_streams", "eval_rows", "room_share", "teacher_weight",
-    "teacher_config", "reward_coef", "kl_coef",
+    "teacher_config", "reward_coef", "kl_coef", "plan",
 )
 EVAL_PAIRS = [  # the two-way model's (user, 2026-11-10: one GRPO, on both directions)
     Path("data/eval/fleurs-vi/dev.jsonl"),
@@ -167,10 +170,11 @@ def park_states(offload: HostOffload, optimizer: torch.optim.Optimizer) -> None:
 def parse_args() -> argparse.Namespace:
     # No abbreviations: h100.sh must be able to reject --out-dir.
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--cache-dir", type=Path, nargs="+", required=True)
+    parser.add_argument("--cache-dir", type=CacheFolder.parse, nargs="+", required=True,
+                        help="The rollouts' caches, Hub folders (hf://datasets/<owner>/<repo>/<path>, manifest.py).")
     parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
-    parser.add_argument("--pair-cache-dir", type=Path, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
-    parser.add_argument("--repeat-cache-dir", type=Path, nargs="+", default=[], help="A direction-toggle model's repeat rows' caches, as its SFT run's (rows.repeat_rows); only such a model takes them.")
+    parser.add_argument("--pair-cache-dir", type=CacheFolder.parse, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their manifests' text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
+    parser.add_argument("--repeat-cache-dir", type=CacheFolder.parse, nargs="+", default=[], help="A direction-toggle model's repeat rows' caches, as its SFT run's (rows.repeat_rows); only such a model takes them.")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--model-weight", type=Path, required=True, help="The SFT checkpoint.")
     parser.add_argument("--config-path", type=Path, default=DEFAULT_CONFIG_PATH)
@@ -259,7 +263,6 @@ def main() -> None:
     device = check_device("cuda")
     torch.set_float32_matmul_precision("high")
 
-    cache_dirs = [require_dir(path, "code cache directory") for path in args.cache_dir]
     args.config_path = require_file(args.config_path, "config")
     args.mimi_weight = require_file(args.mimi_weight, "Mimi weight")
     args.eval_pairs = [require_file(path, "evaluation pairs") for path in args.eval_pairs]
@@ -274,19 +277,22 @@ def main() -> None:
     toggled = direction.toggled(info.lm_config)
     if toggled != bool(args.repeat_cache_dir):
         raise ValueError("a direction-toggle model (direction.py) trains with --repeat-cache-dir, and only it does")
-    repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
-    pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
     curation = require_file(args.curation, "curation") if args.curation is not None else None
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation, repeat_dirs)
+    # Every cache folder listed at the commits the run started at (run_config.json's revisions).
+    revisions = run_revisions(out_dir, resuming, args.cache_dir + args.pair_cache_dir + args.repeat_cache_dir)
+    rows, layout, shards = load_rows(args.cache_dir, args.max_frames, args.tokenizer, args.pair_cache_dir, curation,
+                                     args.repeat_cache_dir, revisions)
+    codes = Codes(shards, layout)
     mimi = info.get_mimi(device=device)
-    dataset = grpo_rollout.stream_dataset(args, info, rows, layout, codebooks, mimi)
+    dataset = grpo_rollout.stream_dataset(args, info, rows, codes, codebooks, mimi)
     if len(dataset) < args.updates * args.streams:
         raise ValueError(f"{len(dataset)} streams, fewer than {args.updates} updates need")
     print(f"Planned {len(dataset)} streams from {len(rows)} rows; {args.updates} updates use "
           f"{args.updates * args.streams}")
     # Planned streams follow their documents (a long recording fills ~75 in a row), so updates
-    # take them in a seeded order: the same on a resume.
-    order = grpo_rollout.stream_order(len(dataset), args.seed)
+    # take them in a seeded order within each block: the same on a resume.
+    order = grpo_rollout.stream_order(dataset, args.seed)
+    used = order[: args.updates * args.streams]
     eval_sets, eval_rows = load_eval_rows(args.eval_pairs)
     selecting = selecting_sets(eval_sets, eval_rows)
     if toggled:
@@ -298,9 +304,16 @@ def main() -> None:
     run_config.update(
         train_rows=len(rows), train_streams=len(dataset), eval_rows=len(eval_rows),
         total_steps=args.updates, val_every=args.eval_every, best_metric=BEST_METRIC,
+        plan=streams.plan_digest(dataset, order),  # a resume must replay it
+        revisions=revisions,
     )
     # Before the model loads: a resume with other arguments or data stops here, in seconds.
     claim_run_config(out_dir, run_config, RESUME_KEYS, resuming)
+    # The updates' streams' blocks, which the codes stream in for from here, while the model loads.
+    resumed = min(checkpoint_pairs(out_dir)[-1][0], args.updates - 1) if resuming else 0  # a finished run's too
+    fetcher = Fetcher(shards, dataset.blocks, int(dataset.stream_block[order[resumed * args.streams]]),
+                      int(dataset.stream_block[used].max()) + 1, [], out_dir)
+    atexit.register(fetcher.close)
 
     lm = load_policy(info, device)
     params = list(lm.parameters())
@@ -376,6 +389,8 @@ def main() -> None:
         optimizer.zero_grad(set_to_none=True)
         stream_ids = [int(order[index]) for update in range(step, step + window)
                       for index in range(update * args.streams, (update + 1) * args.streams)]
+        for at in sorted({int(dataset.stream_block[index]) for index in stream_ids}):
+            fetcher.reach(at)
         sources = torch.stack([grpo_rollout.stream_source(dataset, index, codebooks)
                                for index in stream_ids])
         sources = sources.repeat_interleave(args.group, dim=0)
@@ -391,7 +406,7 @@ def main() -> None:
                 first_row = int(batch_rows[offset])
                 group = first_row // args.group
                 stream = dataset.streams[stream_ids[group]]
-                sentences = grpo_rollout.stream_sentences(stream, rows, tokenizer)
+                sentences = grpo_rollout.stream_sentences(stream, rows, codes, tokenizer)
                 tokens = rollouts[offset : offset + args.group, 0, : int(lengths[first_row])]
                 jobs[group] = pool.submit(grpo_rollout._group_rewards, tokens.numpy().copy(), sentences,
                                           args.alpha)

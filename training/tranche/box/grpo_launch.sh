@@ -21,15 +21,16 @@ if [[ -f /workspace/logs/grpo.pid ]] && kill -0 "$(cat /workspace/logs/grpo.pid)
 fi
 read -r q per < /sys/fs/cgroup/cpu.max; if [[ $q == max ]]; then N=$(nproc); else N=$(( q / per )); fi  # the container's quota
 export HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft OMP_NUM_THREADS=$N MAX_JOBS=$N TORCHINDUCTOR_COMPILE_THREADS=$N
-T=/workspace/tranche/repo/cache
+# The caches are Hub folders, the tranche's (T) and the run repo's (H), fetched as the run goes (training/finetune/fetch.py).
+T=hf://datasets/anquachdev/mimi-en-vi-speech-20k H=hf://datasets/huybik/hibiki-zero-vi-full-sft
 # Real speech in, voiced speech out, as the 3B's SFT (upstream-sft.md, docs/upstream_3b_plan/03_grpo_and_eval.md §1):
 # real Vietnamese (the tranche's giga, pho, vivoice) to English and real English (en_speech, its noisy copy, which keeps
 # 40% of its rows clean) to Vietnamese, under the curation, each row timed by its other direction's cache
 # (--pair-cache-dir, rows.load_rows); no TTS source. The 3B's H100 profile's sizes (grpo.md); 2,000 updates (the rate
 # is constant, so a longer --updates is the same run up to there).
 args=()
-[[ $# -ge 1 ]] && args=(--cache-dir $T/giga $T/pho $T/vivoice data/cache/en-vi/en-vi-grounded-v2-noisy/train
-                         --pair-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
+[[ $# -ge 1 ]] && args=(--cache-dir $T/giga $T/pho $T/vivoice $H/en-vi/en-vi-grounded-v2-noisy/train
+                         --pair-cache-dir $H/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
                          --curation data/curation/curation.parquet
                          --model-weight "$1" --gen-frames 614400 --micro-batch 2 --updates 2000 "${@:2}")
 # The rooms' noise bank (grpo.py --bank-dir's default), fetched here once, not inside the run.

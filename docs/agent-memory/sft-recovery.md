@@ -50,7 +50,9 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
       uploads, a pair 3× the model (`elem=2` for `--bf16-adamw`, `4` for fp32) and 5.5 of margin.
       With `--keep-checkpoints 1`: 94 GiB on fp32 3B, 50 GiB on `--bf16-adamw` 3B, 42 GiB on fp32
       heads student, 24 GiB on `--bf16-adamw` heads student (0 keeps every pair, so it gets the
-      default's).
+      default's). Fetched cache codes count as free: the run's fetcher deletes them to keep free
+      what the run has yet to write of this need, which `run` exports to it as `HIBIKI_RUN_DISK_GIB`
+      ([cache-streaming](cache-streaming.md#the-fetcher)).
   - the model artifacts' hashes, and it fetches validation's speaker model
     (`voice_scores.checkpoint()`), so a run never meets the Hub at its first validation.
   - The sync uploads the pair of each validation step (its cadence, `--val-every`), the newest

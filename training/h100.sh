@@ -228,7 +228,7 @@ for limit in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_i
     if text != "max":
         host_bytes = min(host_bytes, int(text))
 host_gib = host_bytes / 2**30
-# The packed cache stays on disk; what the run pins on the host is `sizes`'s.
+# The cache codes stay on disk (read per stream); what the run pins on the host is `sizes`'s.
 if host_gib < minimum_ram_gib:
     raise RuntimeError(f"at least {minimum_ram_gib:.0f} GiB of RAM required, got {host_gib:.1f}")
 free_gib = shutil.disk_usage(root).free / 2**30
@@ -241,10 +241,14 @@ if run_dir is not None and run_dir.is_dir():
         if path.is_file() and not path.is_symlink():
             held[(stat.st_dev, stat.st_ino)] = stat.st_blocks * 512
 held_gib = sum(held.values()) / 2**30
-if free_gib + held_gib < minimum_gib:
+# Fetched cache codes are room the run's fetcher frees as it needs (training/finetune/fetch.py), beyond the codes the
+# run reads at once: its block, the one before and the next (3 x streams.BLOCK_BYTES, 8 GB).
+codes_gib = sum(path.stat().st_size for path in (root / "data" / "hub").glob("**/.codes/*.bin")) / 2**30
+blocks_gib = 3 * 8e9 / 2**30
+if free_gib + held_gib + codes_gib < minimum_gib + blocks_gib:
     raise RuntimeError(
-        f"at least {minimum_gib:.0f} GiB of disk required for the run, got {free_gib:.0f} free"
-        f" and {held_gib:.0f} held by the run"
+        f"at least {minimum_gib:.0f} GiB of disk required for the run and {blocks_gib:.0f} for its cache codes, got"
+        f" {free_gib:.0f} free, {held_gib:.0f} held by the run and {codes_gib:.0f} of fetched cache codes"
     )
 
 expected_hashes = {
@@ -475,6 +479,8 @@ run() {  # MODULE RUN_NAME [ARGS...]: the trainer module and its run
   needs="$(sizes "$module" "$weight" "$keep" "$teacher" "$bf16_adamw" "$park_states")"
   read -r disk gpu ram <<< "$needs"
   preflight "$disk" "$run_dir" "$ram" "$gpu"
+  # The run's fetcher keeps this much disk free for it, deleting fetched codes (training/finetune/fetch.py).
+  export HIBIKI_RUN_DISK_GIB="$disk"
   if [[ -f "$run_dir/run_id.json" ]]; then
     run_with_sync "$run_dir" resume \
       "$PYTHON" -m "$module" --out-dir "$run_dir" "${saved[@]}"
