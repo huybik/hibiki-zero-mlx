@@ -29,6 +29,7 @@ from typing import Any
 
 import torch
 from moshi.conditioners import ConditionAttributes
+from moshi.conditioners.text import TokenizedText
 from safetensors import safe_open
 
 from training.finetune.model import save_state, weight_tokenizer
@@ -72,8 +73,15 @@ def conditions(lm: Any, directions: list[str]) -> Any | None:
     # moshi's NoopTokenizer would read an unknown value as the padding entry.
     if unknown := set(directions) - set(DIRECTIONS):
         raise ValueError(f"unknown directions {sorted(unknown)}, not one of {DIRECTIONS}")
-    attributes = [ConditionAttributes(text={DIRECTION: direction}, tensor={}) for direction in directions]
-    return provider.prepare_and_provide(attributes)
+    # moshi's prepare, but for its copies to the GPU: `.to(device)` of pageable host tensors waits for the stream, a
+    # stop each update; from pinned memory, non_blocking, they queue behind it.
+    conditioner = provider.conditioners[DIRECTION]
+    device = conditioner.embed.weight.device
+    tokens, mask = conditioner.tokenizer(list(directions))
+    if device.type == "cuda":
+        tokens, mask = tokens.pin_memory(), mask.pin_memory()
+    prepared = TokenizedText(tokens.to(device, non_blocking=True), mask.to(device, non_blocking=True))
+    return provider({DIRECTION: prepared})
 
 
 def direction_config(parent: dict[str, Any]) -> dict[str, Any]:

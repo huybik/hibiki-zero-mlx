@@ -47,14 +47,12 @@ def audio_ar_end(lm: Any) -> int:
 
 
 def audio_codebook_weights(lm: Any, weights: LossWeights, device: torch.device) -> torch.Tensor:
-    """Per-codebook audio loss weights `[1, dep_q, 1]`."""
-    dep_q = int(lm.dep_q)
-    ar_end = audio_ar_end(lm)
-    cb_w = [1.0] * dep_q
-    cb_w[0] = float(weights.first_codebook)
-    for cb in range(1, ar_end):
-        cb_w[cb] = float(weights.acoustic_ar)
-    return torch.tensor(cb_w, device=device, dtype=torch.float32).view(1, dep_q, 1)
+    """Per-codebook audio loss weights `[1, dep_q, 1]`, filled on the device (a tensor copied from a host list waits
+    for the stream: a stop each update)."""
+    codebook_weights = torch.ones((1, int(lm.dep_q), 1), device=device, dtype=torch.float32)
+    codebook_weights[:, 0] = float(weights.first_codebook)
+    codebook_weights[:, 1 : audio_ar_end(lm)] = float(weights.acoustic_ar)
+    return codebook_weights
 
 
 def loss_means(sums: dict[str, Any], weights: LossWeights) -> dict[str, Any]:
