@@ -44,7 +44,7 @@ import argparse
 import os
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,14 +104,34 @@ class Shard:
     skipped: set[str]  # rows not voiced (`load_segments`, `load_en_speech`)
 
 
+def english_normalizer() -> Callable[[str], str]:
+    """Whisper large-v3's English normalizer (WHISPER_NORMALIZER), under which the check compares an English line with
+    its ASR."""
+    from huggingface_hub import snapshot_download
+    from transformers import WhisperTokenizer
+
+    repo, revision = WHISPER_NORMALIZER
+    path = snapshot_download(repo, revision=revision, allow_patterns=["*.json", "*.txt"])
+    return WhisperTokenizer.from_pretrained(path).normalize
+
+
+def english_compared(norm: Callable[[str], str], line: str, asr: str) -> tuple[str, str]:
+    """An English line and its ASR as the check compares them (`norm`: `english_normalizer`'s), the line unbracketed
+    first: the normalizer deletes text in brackets, which scored correct readings of a parenthetical broken."""
+    return norm(re.sub(r"[()\[\]{}<>]", " ", line)), norm(asr)
+
+
+def normal_pace(duration_s: float, line: str) -> bool:
+    """Whether a try's seconds per character of its line are within 2x of PACE either way."""
+    return 0.5 * PACE <= duration_s / max(len(line), 1) <= 2 * PACE
+
+
 class Checker:
     """Hears a try with Qwen3-ASR (`qwen-asr-serve`, its language forced) and scores it against its line: the
     English's WER under Whisper's normalizer (the line unbracketed first), the Vietnamese's CER over `filters.spoken`
     (`asr.cer`), and its pace (BROKEN, PACE). A voiced try is also encoded as the Ogg Opus kept (KEPT_RATE)."""
 
     def __init__(self, url: str, encoding):
-        from transformers import WhisperTokenizer
-
         from training.tranche.asr import Client
 
         self.asr = Client(url, CHECK_ROWS, tries=ASR_TRIES, pause_s=ASR_PAUSE_S)  # CHECK_ROWS threads share it
@@ -119,11 +139,7 @@ class Checker:
         # holds a thread per host CPU (224 on the box) while it lives: a semaphore shared by the
         # checking processes keeps a few encodes at a time, under the container's thread limit.
         self.encoding = encoding
-        from huggingface_hub import snapshot_download
-
-        repo, revision = WHISPER_NORMALIZER
-        path = snapshot_download(repo, revision=revision, allow_patterns=["*.json", "*.txt"])
-        self.norm = WhisperTokenizer.from_pretrained(path).normalize
+        self.norm = english_normalizer()
 
     def error(self, lang: str, text: str, asr: str) -> float:
         import jiwer
@@ -131,8 +147,8 @@ class Checker:
         from training.tranche.asr import cer
 
         if lang == "en":
-            ref = self.norm(re.sub(r"[()\[\]{}<>]", " ", text))
-            return jiwer.wer(ref, self.norm(asr)) if ref.strip() else 0.0
+            ref, hyp = english_compared(self.norm, text, asr)
+            return jiwer.wer(ref, hyp) if ref.strip() else 0.0
         return cer(text, asr)
 
     def check(self, lang: str, text: str, wav: np.ndarray, keep: bool = True) -> dict:
@@ -145,8 +161,7 @@ class Checker:
         asr = self.asr.hear(wav_16k(wav, OUT_RATE), lang)[1]
         err = self.error(lang, text, asr)
         duration = len(wav) / OUT_RATE
-        pace = duration / max(len(text), 1)
-        broken = err > BROKEN[lang] or not 0.5 * PACE <= pace <= 2 * PACE
+        broken = err > BROKEN[lang] or not normal_pace(duration, text)
         audio = None
         if keep:
             rate = KEPT_RATE[lang]

@@ -1,7 +1,7 @@
 """Audio measures of the rows the curation's pre-audio gates keep (`curate.py`), for its gates that
 need the audio ([curation](../../docs/agent-memory/curation.md#audio)), on CUDA or MPS:
 
-    python -m training.finetune.curate_audio --root /workspace/curate --curation curation.parquet
+    python -m training.finetune.curate_audio --root /workspace/curate --curation curation-40k.parquet
         [--corpora en_speech vivoice pho giga] [--shards N] [--only REGEX] [--workers N] [--device cuda|mps] [--ane]
 
 For each shard (the EN-VI dataset's at `EN_VI_REVISION`, its English recording and its VieNeu
@@ -56,8 +56,8 @@ from training.audio.bandwidth import bandwidth_hz
 from training.audio.decode import Rejected, decode
 from training.audio.hnr import hnr_db
 from training.finetune import voice_scores
-from training.finetune.curate import (HALVES, NOT_TARGETS, PRE_AUDIO_GATES, TRANCHE, en_speech_shards, hub_files,
-                                      tranche_shards)
+from training.finetune.curate import (HALVES, NOT_TARGETS, PARTS, PRE_AUDIO_GATES, TRANCHE, en_speech_shards,
+                                      hub_files, tranche_shards)
 from training.hub import read_columns, read_file
 from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.tranche import repo
@@ -86,7 +86,7 @@ def _to_i16(x: np.ndarray) -> np.ndarray:
 
 def shards(corpus: str) -> list[str]:
     """The shards the curation reads (`curate.py`)."""
-    return en_speech_shards() if corpus == "en_speech" else tranche_shards(corpus, hub_files(repo.REPO))
+    return en_speech_shards() if corpus == "en_speech" else tranche_shards(corpus, hub_files(repo.REPO), PARTS)
 
 
 def shard_ids(corpus: str, name: str) -> list[str]:

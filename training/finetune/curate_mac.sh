@@ -30,7 +30,7 @@ while true; do
   from=$(wc -c < "$LOG")
   nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
     -m training.finetune.curate_audio --device mps --ane --workers 10 \
-    --root "$DATA/measures" --curation "$DATA/curation.parquet" \
+    --root "$DATA/measures" --curation "$DATA/curation-40k.parquet" \
     --corpora pho en_speech vivoice giga >> "$LOG" 2>&1 &
   job=$!
   paused=0 calm=0

@@ -46,7 +46,8 @@ draws use split `train`. It skips the shards held out for evaluation
   16.0%, vietspeech 20.6%, yodas_en 4.3%, mostly Vietnamese names the ASR spells otherwise, the case of the plan's
   proper-noun fallback ([01](../upstream_3b_plan/01_data_and_curation.md), 5.1). Either way their real clip serves as
   a repeat row's target and as its pair's timing. So a run on the 40k caches needs a curation that leaves the flagged
-  ones out of the direction where the TTS is the target, the fallback applied ([curation](curation.md#the-40k-caches)).
+  ones out of the direction where the TTS is the target, the fallback applied: `curation-40k.parquet`
+  ([curation](curation.md#the-40k-caches)).
   Caches built before (the first tranche, YODAS's pilot tars 0000–0022) dropped them; shards built before 2026-11-07
   also counted rows failing both sides as `en_broken` or "Vietnamese letters".
 - `--max-cer` defaults to each source's `repo.Source.max_cer`: 0.15 (2026-11-06), from the CER of the first shards

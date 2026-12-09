@@ -3,19 +3,23 @@ of the 40k data-quality plan on their text, lengths and audio measures
 ([curation](../../docs/agent-memory/curation.md)).
 
     python -m training.finetune.curate read [--dir data/curation]
+    python -m training.finetune.curate read-40k [--dir data/curation]
     python -m training.finetune.curate patch-broken [--dir data/curation]
     python -m training.finetune.curate gate [--dir data/curation] [--measures <dir>]
 
 `read` takes every row's text, clip lengths, broken-TTS flag and ASR CER from the Hub
 (`HF_TOKEN_AN` in the environment), no audio: the `en_speech` rows of the EN-VI dataset at
 `EN_VI_REVISION`, and the tranche's PhoAudiobook, viVoice and GigaSpeech 2 rows (their segments,
-en_audio and asr_vi parts), into `<dir>/rows.parquet` (~40 min on the Mac). `patch-broken` fills
-`broken` onto an existing `rows.parquet` without re-reading the rest (~30 s). `gate` turns that
-into `<dir>/curation.parquet`, a row per id: its corpus, speaker, clip lengths, ASR CER, and per
-direction (`vi_en`, `en_vi`) the first gate that leaves it out, null where none does; it prints the
-hours each gate takes. A run leaves those rows out with `--curation` (`rows.load_rows`).
+en_audio and asr_vi parts), into `<dir>/rows.parquet` (~40 min on the Mac). `read-40k` takes the
+same of the 40k run's sources (`SOURCES_40K`), their voiced rows only (the rows their caches can
+hold), with the cleaning's drop and, for English TTS, its line and ASR, into `<dir>/rows-40k.parquet`.
+`patch-broken` fills `broken` onto an existing `rows.parquet` without re-reading the rest (~30 s).
+`gate` turns both into `<dir>/curation-40k.parquet`, a row per id: its corpus, speaker, clip
+lengths, ASR CER, TTS flag, and per direction (`vi_en`, `en_vi`) the first gate that leaves it out,
+null where none does; it prints the hours and rows each gate takes. A run leaves those rows out with
+`--curation` (`rows.load_rows`).
 
-The gates, each on the rows the gates before it kept:
+The first data's gates, each on the rows the gates before it kept:
 
     no clip         a tranche row whose English was never voiced: in no cache
     broken          a tranche row whose English TTS failed the ASR check (`en_broken`): in no cache
@@ -45,12 +49,25 @@ The gates, each on the rows the gates before it kept:
 
 The audio gates read the measures of the audio pass (`curate_audio.py`, `gate --measures`), which
 skips rows already dropped in BOTH directions by `PRE_AUDIO_GATES`.
+
+The 40k caches' gates (`curate_40k`, the plan's Tier 1 on what their caches keep for it), each on the
+rows the gates before it kept:
+
+    clean               a row the cleaning dropped (`<source>/clean/`), both ways: the pilot's yodas
+                        tars 0000-0022 were voiced and cached before it, the others' never voiced
+    in the direction whose target is the TTS (vi-en of a Vietnamese source, en-vi of yodas_en):
+    broken              its TTS failed the ASR check (`en_broken`, `vi_broken`), but for the
+                        proper-noun fallback: an English clip at normal pace (`voice.PACE`) whose
+                        CER is at most FALLBACK_CER on the strings the check's WER compares
+    Vietnamese letters  vi-en: its `en_asr` writes Vietnamese letters its `text_en` lacks
 """
 from __future__ import annotations
 
 import argparse
 import re
+import unicodedata
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -64,9 +81,18 @@ from training.finetune.manifest import OCR_MARK
 from training.hub import read_columns
 from training.paths import EN_VI_REPO, EN_VI_REVISION, REPO_ROOT
 from training.tranche import repo
+from training.tranche.filters import VI_LETTERS
+from training.tranche.voice import english_compared, english_normalizer, normal_pace
 
 DIR = REPO_ROOT / "data" / "curation"
 TRANCHE = ("pho", "vivoice", "giga")
+# The 40k run's sources (data-40k.md): their caches hold every voiced row both ways, the TTS's flagged ones too.
+SOURCES_40K = ("yodas", "yodas_more", "yodas2", "vietspeech", "yodas_en")
+# Corpora whose recordings speak Vietnamese: their English is the TTS's, vi-en's target.
+VIETNAMESE = (*TRANCHE, *(source for source in SOURCES_40K if repo.SOURCES[source].lang == "vi"))
+# The proper-noun fallback: a broken English clip at normal pace whose CER is at most this reads its line, the ASR
+# spelling its names otherwise ("Linh Lan" heard "Ling Lang"); from 0.10 about half are real defects (curation.md).
+FALLBACK_CER = 0.10
 # Page numbers (`[188]`) and OCR asterisk glitches (`pro* lessorship`, `ver}*`) are junk both ways;
 # Project Gutenberg `_italic_` marks are spoken aloud and cleanly translated into `text_vi`, so
 # they leave `vi-en` only (where literal `_` sits in target `text_en`).
@@ -96,8 +122,8 @@ MIN_TARGET_BW_HZ = 10_500
 # Libriheavy's recordings, clean read speech, scored 2.1 dB at the 5th percentile; Common Voice's
 # 8% under 2.0 (the models' own speech scores 4-7).
 MIN_TARGET_HNR_DB = 2.0
-# Shared text gates that drop a row in both directions before audio measurement.
-TEXT_GATES = ["no clip", "broken", "ocr", "markup", "transcript", "overlap"]
+# Text gates, applied before audio measurement (each corpus meets those that concern it).
+TEXT_GATES = ["no clip", "clean", "broken", "Vietnamese letters", "ocr", "markup", "transcript", "overlap"]
 # Gates that need no audio measures (including directional ones: long, italics markup, NOT_TARGETS).
 # `curate_audio.py` skips any row dropped by a PRE_AUDIO_GATES reason in BOTH vi_en and en_vi.
 PRE_AUDIO_GATES = frozenset([*TEXT_GATES, *NOT_TARGETS.values(), "long"])
@@ -115,6 +141,11 @@ GATES = [
 READERS = 16
 SCHEMA = pa.schema([("id", pa.string()), ("corpus", pa.string()), ("speaker", pa.string()), ("text", pa.string()),
                     ("en_s", pa.float64()), ("vi_s", pa.float64()), ("cer", pa.float64()), ("broken", pa.bool_())])
+# A curation's columns but the gates (`gate`).
+COLUMNS = [name for name in SCHEMA.names if name != "text"]
+# The 40k rows: the curation's columns, the cleaning's drop and, for English TTS, its line and what its ASR heard.
+ROWS_40K = pa.schema([*(SCHEMA.field(name) for name in COLUMNS), ("drop", pa.string()), ("text_en", pa.string()),
+                      ("en_asr", pa.string())])
 
 
 def hub_files(repo_id: str, revision: str | None = None) -> list[str]:
@@ -173,10 +204,10 @@ def tranche_shard(source: str, name: str) -> pa.Table:
     }).cast(SCHEMA)
 
 
-def tranche_shards(source: str, files: list[str]) -> list[str]:
-    """A tranche source's shards (of the repo's `files`) that have all three parts, as a shard is
+def tranche_shards(source: str, files: list[str], parts: Iterable[str]) -> list[str]:
+    """A tranche source's shards (of the repo's `files`) that have all of `parts`, as a shard is
     cached only then, less the held-out ones."""
-    names = [{Path(f).name for f in files if f.startswith(f"{source}/{part}/")} for part in PARTS]
+    names = [{Path(f).name for f in files if f.startswith(f"{source}/{part}/")} for part in parts]
     return sorted(set.intersection(*names) - repo.SOURCES[source].heldout)
 
 
@@ -184,9 +215,64 @@ def tranche(pool: ThreadPoolExecutor) -> pa.Table:
     files = hub_files(repo.REPO)
     tables = []
     for source in TRANCHE:
-        shards = tranche_shards(source, files)
+        shards = tranche_shards(source, files, PARTS)
         found = pa.concat_tables(pool.map(lambda name: tranche_shard(source, name), shards))
         print(f"{source}: {len(shards)} shards, {found.num_rows:,} rows", flush=True)
+        tables.append(found)
+    return pa.concat_tables(tables)
+
+
+def parts_40k(source: str) -> dict[str, list[str]]:
+    """The parts of a 40k source's shard `read-40k` takes, with their columns: the real clip's length and its
+    transcript's CER, the cleaning's drop, the TTS clip's length and flag, and for English TTS its line and what its
+    ASR heard."""
+    real = repo.SOURCES[source].lang
+    tts = "vi" if real == "en" else "en"
+    parts = {"segments": ["id", "speaker", "duration_s"], f"asr_{real}": ["id", "cer"], "clean": ["id", "drop"],
+             f"{tts}_audio": ["id", f"{tts}_duration_s", f"{tts}_broken"]}
+    if tts == "en":
+        parts["en_audio"].append("en_asr")
+        parts["text_en"] = ["id", "text_en"]
+    return parts
+
+
+def shard_40k(source: str, name: str, parts: dict[str, list[str]]) -> pa.Table:
+    """A 40k source's shard: its voiced rows (the TTS's flag set), the only ones its caches can hold."""
+    segments = read(repo.REPO, f"{source}/segments/{name}", parts["segments"])
+    if not segments.num_rows:  # a tar without captions (yodas 0077): its TTS part's columns are typed null
+        return ROWS_40K.empty_table()
+    tables = {"segments": segments, **{part: read(repo.REPO, f"{source}/{part}/{name}", columns)
+                                       for part, columns in parts.items() if part != "segments"}}
+    for part, table in tables.items():
+        if not table["id"].equals(segments["id"]):
+            raise RuntimeError(f"{source}/{part}/{name} does not hold the segments' rows in their order")
+    real = repo.SOURCES[source].lang
+    tts = "vi" if real == "en" else "en"
+    audio, rows = tables[f"{tts}_audio"], segments.num_rows
+    clips = {real: segments["duration_s"], tts: audio[f"{tts}_duration_s"]}
+    table = pa.table({
+        "id": segments["id"],
+        "corpus": pa.repeat(source, rows),
+        "speaker": segments["speaker"],
+        "en_s": clips["en"],
+        "vi_s": clips["vi"],
+        "cer": tables[f"asr_{real}"]["cer"],
+        "broken": audio[f"{tts}_broken"],
+        "drop": tables["clean"]["drop"],
+        "text_en": tables["text_en"]["text_en"] if tts == "en" else pa.nulls(rows, pa.string()),
+        "en_asr": audio["en_asr"] if tts == "en" else pa.nulls(rows, pa.string()),
+    }).cast(ROWS_40K)
+    return table.filter(pc.is_valid(table["broken"]))
+
+
+def rows_40k(pool: ThreadPoolExecutor) -> pa.Table:
+    files = hub_files(repo.REPO)
+    tables = []
+    for source in SOURCES_40K:
+        parts = parts_40k(source)
+        shards = tranche_shards(source, files, parts)
+        found = pa.concat_tables(pool.map(lambda name: shard_40k(source, name, parts), shards))
+        print(f"{source}: {len(shards)} shards, {found.num_rows:,} voiced rows", flush=True)
         tables.append(found)
     return pa.concat_tables(tables)
 
@@ -197,7 +283,7 @@ def patch_broken(directory: Path) -> None:
     rows_path = directory / "rows.parquet"
     table = pq.read_table(rows_path)
     files = hub_files(repo.REPO)
-    jobs = [(source, name) for source in TRANCHE for name in tranche_shards(source, files)]
+    jobs = [(source, name) for source in TRANCHE for name in tranche_shards(source, files, PARTS)]
     with ThreadPoolExecutor(READERS) as pool:
         parts = list(pool.map(lambda item: read(repo.REPO, f"{item[0]}/en_audio/{item[1]}", ["id", "en_broken"]), jobs))
     broken_tbl = pa.concat_tables(parts)
@@ -210,6 +296,17 @@ def patch_broken(directory: Path) -> None:
     pq.write_table(table, tmp, compression="zstd")
     tmp.rename(rows_path)
     print(f"patched broken on {rows_path}: {int(pc.sum(col).as_py()):,} broken rows of {table.num_rows:,}", flush=True)
+
+
+def leave_out(gates: np.ndarray, name: str, rows: np.ndarray) -> None:
+    """Gives the gate `name` to `rows` that `gates` (codes of GATES, 1-based; 0 kept) still keeps."""
+    gates[rows & (gates == 0)] = GATES.index(name) + 1
+
+
+def recording_s(table: pa.Table) -> np.ndarray:
+    """Each row's recording's seconds: its Vietnamese clip in a Vietnamese corpus, else its English one."""
+    return np.where(np.isin(table["corpus"].to_numpy(zero_copy_only=False), VIETNAMESE),
+                    table["vi_s"].to_numpy(zero_copy_only=False), table["en_s"].to_numpy(zero_copy_only=False))
 
 
 def shared_runs(text: str, seen: set[str]) -> bool:
@@ -252,11 +349,11 @@ def curate(table: pa.Table, measures: Path | None) -> tuple[pa.Table, np.ndarray
     cer = table["cer"].fill_null(0.0).to_numpy(zero_copy_only=False)
     broken = (table["broken"].fill_null(False).to_numpy(zero_copy_only=False)
               if "broken" in table.column_names else np.zeros(len(ids), dtype=bool))
-    real_s = np.where(np.isin(corpus, TRANCHE), vi_s, en_s)  # the recording's clip, for a speaker's hours
+    real_s = recording_s(table)  # for a speaker's hours
     gate = np.zeros(len(ids), dtype=np.int8)
 
     def drop(name: str, rows: np.ndarray, target: np.ndarray = gate) -> None:
-        target[rows & (target == 0)] = GATES.index(name) + 1
+        leave_out(target, name, rows)
 
     libri = corpus == "libriheavy"
     drop("no clip", np.isnan(en_s) | np.isnan(vi_s))
@@ -334,22 +431,69 @@ def curate(table: pa.Table, measures: Path | None) -> tuple[pa.Table, np.ndarray
     return table, *directions, audio["measured"]
 
 
+def english_cer(norm, line: str, asr: str) -> float:
+    """An English line's CER against its ASR, on the strings the check's WER compares (`voice.english_compared`)."""
+    import jiwer
+
+    ref, hyp = english_compared(norm, line, asr)
+    if not ref.strip():
+        return 0.0  # nothing to say: the check's WER is 0 too
+    return jiwer.cer(ref, hyp) if hyp.strip() else 1.0
+
+
+def vietnamese_letters(en_asr: str, text_en: str) -> bool:
+    """Whether the English ASR wrote Vietnamese letters the English line lacks: a clause the TTS spoke in Vietnamese,
+    or a Vietnamese name the ASR spelled otherwise (tranche-cache.md#gates)."""
+    have = set(unicodedata.normalize("NFC", text_en).lower())
+    return any(c in VI_LETTERS and c not in have for c in unicodedata.normalize("NFC", en_asr).lower())
+
+
+def curate_40k(table: pa.Table) -> tuple[pa.Table, np.ndarray, np.ndarray]:
+    """The 40k rows (`read-40k`'s) in id order and each one's first gate in GATES (1-based; 0 kept) for vi-en and for
+    en-vi (the module's docstring): their caches keep every voiced row both ways, so the TTS's own flags leave the
+    direction whose target it is here, each row's real clip staying a repeat row's target and its pair's timing."""
+    table = table.sort_by("id")
+    vietnamese = np.isin(table["corpus"].to_numpy(zero_copy_only=False), VIETNAMESE)  # English TTS: vi-en's target
+    broken = table["broken"].to_numpy(zero_copy_only=False)
+    clean = pc.is_valid(table["drop"]).to_numpy(zero_copy_only=False)
+    vi_en, en_vi = np.zeros(table.num_rows, dtype=np.int8), np.zeros(table.num_rows, dtype=np.int8)
+    leave_out(vi_en, "clean", clean)
+    leave_out(en_vi, "clean", clean)
+
+    def texts(rows: np.ndarray) -> Iterator[tuple[int, str, str, float]]:
+        """Each of `rows` with its English line, its ASR and its English clip's seconds."""
+        at = pa.array(rows)
+        return zip(rows.tolist(), table["text_en"].take(at).to_pylist(), table["en_asr"].take(at).to_pylist(),
+                   table["en_s"].take(at).to_pylist())
+
+    norm = english_normalizer()
+    fallback = np.zeros(table.num_rows, dtype=bool)
+    for row, line, asr, seconds in texts(np.nonzero(vietnamese & broken & (vi_en == 0))[0]):
+        fallback[row] = normal_pace(seconds, line) and english_cer(norm, line, asr) <= FALLBACK_CER
+    leave_out(vi_en, "broken", vietnamese & broken & ~fallback)
+    leave_out(en_vi, "broken", ~vietnamese & broken)
+    letters = np.zeros(table.num_rows, dtype=bool)
+    for row, line, asr, _ in texts(np.nonzero(vietnamese & (vi_en == 0))[0]):
+        letters[row] = vietnamese_letters(asr, line)
+    leave_out(vi_en, "Vietnamese letters", letters)
+    return table, vi_en, en_vi
+
+
 def report(table: pa.Table, vi_en: np.ndarray, en_vi: np.ndarray, measured: np.ndarray) -> None:
-    """Hours of each corpus's recordings each way: taken by each gate, kept, and of those kept
-    the ones the audio pass has not measured."""
+    """Hours and rows of each corpus's recordings each way: taken by each gate, kept, and of those
+    kept the ones the audio pass has not measured."""
     corpus = table["corpus"].to_numpy(zero_copy_only=False)
-    real_s = np.where(np.isin(corpus, TRANCHE), table["vi_s"].to_numpy(zero_copy_only=False),
-                      table["en_s"].to_numpy(zero_copy_only=False)) / 3600
     names = sorted(set(corpus))
     for direction, gate in (("vi-en", vi_en), ("en-vi", en_vi)):
-        print(f"\n{direction}: hours of each corpus's recordings")
-        print(f"{'':<16}" + "".join(f"{name:>11}" for name in [*names, "total"]))
         lines = [("all", np.ones(len(gate), dtype=bool)),
                  *((name, gate == i + 1) for i, name in enumerate(GATES)),
                  ("kept", gate == 0), ("kept, unmeasured", (gate == 0) & ~measured)]
-        for label, rows in lines:
-            cells = [real_s[rows & (corpus == name)].sum() for name in names] + [real_s[rows].sum()]
-            print(f"{label:<16}" + "".join(f"{cell:>11,.0f}" for cell in cells))
+        for unit, weight in (("hours", recording_s(table) / 3600), ("rows", np.ones(len(gate)))):
+            print(f"\n{direction}: {unit} of each corpus's recordings")
+            print(f"{'':<20}" + "".join(f"{name:>11}" for name in [*names, "total"]))
+            for label, rows in lines:
+                cells = [weight[rows & (corpus == name)].sum() for name in names] + [weight[rows].sum()]
+                print(f"{label:<20}" + "".join(f"{cell:>11,.0f}" for cell in cells))
 
 
 def reasons(gate: np.ndarray) -> pa.DictionaryArray:
@@ -359,7 +503,7 @@ def reasons(gate: np.ndarray) -> pa.DictionaryArray:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["read", "patch-broken", "gate"])
+    parser.add_argument("stage", choices=["read", "read-40k", "patch-broken", "gate"])
     parser.add_argument("--dir", type=Path, default=DIR)
     parser.add_argument("--measures", type=Path, help="gate: the audio pass's measures (curate_audio.py --root)")
     args = parser.parse_args()
@@ -370,14 +514,25 @@ def main() -> None:
         pq.write_table(table, args.dir / "rows.parquet", compression="zstd")
         print(f"wrote {table.num_rows:,} rows to {args.dir / 'rows.parquet'}")
         return
+    if args.stage == "read-40k":
+        with ThreadPoolExecutor(READERS) as pool:
+            table = rows_40k(pool)
+        pq.write_table(table, args.dir / "rows-40k.parquet", compression="zstd")
+        print(f"wrote {table.num_rows:,} rows to {args.dir / 'rows-40k.parquet'}")
+        return
     if args.stage == "patch-broken":
         patch_broken(args.dir)
         return
-    table, vi_en, en_vi, measured = curate(pq.read_table(args.dir / "rows.parquet"), args.measures)
-    out = table.drop_columns(["text"]).append_column("vi_en", reasons(vi_en)).append_column("en_vi", reasons(en_vi))
-    pq.write_table(out, args.dir / "curation.parquet", compression="zstd")
-    print(f"wrote {out.num_rows:,} rows to {args.dir / 'curation.parquet'}")
-    report(table, vi_en, en_vi, measured)
+    first, first_vi_en, first_en_vi, measured = curate(pq.read_table(args.dir / "rows.parquet"), args.measures)
+    new, new_vi_en, new_en_vi = curate_40k(pq.read_table(args.dir / "rows-40k.parquet"))
+    vi_en, en_vi = np.concatenate([first_vi_en, new_vi_en]), np.concatenate([first_en_vi, new_en_vi])
+    out = pa.concat_tables([first.select(COLUMNS), new.select(COLUMNS)])
+    if pc.count_distinct(out["id"]).as_py() != out.num_rows:
+        raise RuntimeError("an id is in more than one row: its gates would be ambiguous")
+    out = out.append_column("vi_en", reasons(vi_en)).append_column("en_vi", reasons(en_vi))
+    pq.write_table(out, args.dir / "curation-40k.parquet", compression="zstd")
+    print(f"wrote {out.num_rows:,} rows to {args.dir / 'curation-40k.parquet'}")
+    report(out, vi_en, en_vi, np.concatenate([measured, np.zeros(new.num_rows, dtype=bool)]))
 
 
 if __name__ == "__main__":
