@@ -39,12 +39,20 @@ delays' cap) to 1 s past its end, so some start in the silence after it:
     VI   ... [row k]  gap  [row k+1] ...
     EN   ...        late [row k en]  [row k+1 en] ...
 
+A run's codes stream onto the box behind it (`fetch.py`), so its plan walks the shards a block at a
+time (`plan_blocks`): each folder's shards in a seeded order, the folders interleaved by their rows'
+hours, cut into blocks of BLOCK_BYTES of codes. Streams join rows of one block, and batches shuffle
+within their block; the blocks follow each other, every epoch in the same order. A run whose codes
+fit one block (validation's) plans exactly as one plan over all its rows would.
+
 Which rows load, and where each row's target may start (`start_floor`), is `rows.py`'s;
-the packs they load from are `packs.py`'s, and the rooms `rooms.py`'s.
+the manifests they load from are `manifest.py`'s, and the rooms `rooms.py`'s.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
 from collections import defaultdict
@@ -55,9 +63,10 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from training.finetune.packs import FRAME_RATE, Layout
+from training.finetune.fetch import Shard
+from training.finetune.manifest import FRAME_RATE, Layout
 from training.finetune.rooms import encode_track
-from training.finetune.rows import Row
+from training.finetune.rows import Codes, Row
 
 # Stream lengths, seconds. Upstream's coarse stage trained on 30-75 s utterances and its RL stage
 # on 120 s sequences; upstream Hibiki-Zero degrades after ~1.6 minutes of input, and a phone hears
@@ -86,6 +95,11 @@ SILENCE_WARMUP = 16  # frames of Mimi's start-up codes when it encodes from a fr
 # Teacher-forced validation streams and their batch order use one fixed seed, so every run and
 # validate.py score the same streams, and --val-batches takes a random subset.
 VALIDATION_SEED = 0
+# A block's codes, what the plan's next step may wait for: ~15 min of a 9 MB/s line, 1.5% of the
+# 3B's curated Phase 1 and 2 caches (docs/upstream_3b_plan/01_data_and_curation.md), whose
+# ~580 GB of trained and repeat codes a 350 GB disk cannot hold at once.
+# h100.sh's preflight keeps room for three (`blocks_gib`): change both together.
+BLOCK_BYTES = 8_000_000_000
 
 
 @dataclass(frozen=True)
@@ -113,11 +127,49 @@ def _gap(rng: random.Random) -> int:
     return rng.randint(low, high)
 
 
-def plan_streams(rows: list[Row], min_frames: int, max_frames: int, seed: int) -> list[Stream]:
-    """Cut every row, once, into streams of min_frames..max_frames frames (the last of a direction
-    may be shorter), but for a SINGLE_ROW_STREAMS share of streams that hold one row. A stream
-    holds one direction's rows: the directions are planned one after the other, from one draw."""
-    longest = max(max(row.source_frames, row.target_end) for row in rows)
+def block_seed(seed: int, block: int) -> int:
+    """A block's draws: block 0 draws as a whole plan with `seed` does, the others apart from
+    every other run's seed."""
+    return seed + (block << 32)
+
+
+def plan_blocks(rows: list[Row], shards: list[Shard], seed: int) -> list[list[int]]:
+    """The run's shards (`rows.load_rows`'s) in the order its plan reaches them, cut into blocks of
+    at most BLOCK_BYTES of codes (a shard alone may hold more). Each folder's shards come in an
+    order drawn with `seed`; the folders interleave by their rows' source hours, so every block
+    holds about the run's mix. Within a block the shards keep their order in `shards`."""
+    weight = np.zeros(len(shards))
+    np.add.at(weight, [row.shard for row in rows], [row.source_frames for row in rows])
+    folders: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for index, shard in enumerate(shards):
+        folders[(shard.repo, shard.folder)].append(index)
+    keyed = []
+    for number, members in enumerate(folders.values()):
+        random.Random(block_seed(seed, number)).shuffle(members)
+        total = max(float(weight[members].sum()), 1.0)
+        before = 0.0
+        for index in members:
+            keyed.append(((before + weight[index] / 2) / total, number, index))
+            before += weight[index]
+    keyed.sort()
+    blocks: list[list[int]] = []
+    size = 0
+    for _, _, index in keyed:
+        if not blocks or size + shards[index].codes_bytes > BLOCK_BYTES:
+            blocks.append([])
+            size = 0
+        blocks[-1].append(index)
+        size += shards[index].codes_bytes
+    return [sorted(block) for block in blocks]
+
+
+def plan_streams(rows: list[Row], indices: list[int], min_frames: int, max_frames: int, seed: int) -> list[Stream]:
+    """Cut every row of `indices`, once, into streams of min_frames..max_frames frames (the last of
+    a direction may be shorter), but for a SINGLE_ROW_STREAMS share of streams that hold one row. A
+    stream holds one direction's rows: the directions are planned one after the other, from one draw."""
+    if not indices:
+        return []
+    longest = max(max(rows[index].source_frames, rows[index].target_end) for index in indices)
     if min_frames <= longest + MAX_LEAD + 1:
         raise ValueError(f"Streams of {min_frames} frames cannot hold a {longest}-frame row")
     # A stream still under min_frames (at most min_frames - 1) grows by at most a long gap and a
@@ -129,17 +181,18 @@ def plan_streams(rows: list[Row], min_frames: int, max_frames: int, seed: int) -
         )
     rng = random.Random(seed)
     streams: list[Stream] = []
-    for direction in sorted({row.direction for row in rows}):
-        streams += _plan_direction(rows, direction, min_frames, max_frames, rng)
+    for direction in sorted({rows[index].direction for index in indices}):
+        streams += _plan_direction(rows, indices, direction, min_frames, max_frames, rng)
     return streams
 
 
 def _plan_direction(
-    rows: list[Row], direction: str, min_frames: int, max_frames: int, rng: random.Random
+    rows: list[Row], indices: list[int], direction: str, min_frames: int, max_frames: int, rng: random.Random
 ) -> list[Stream]:
     docs: dict[str, list[tuple[int, int]]] = defaultdict(list)
     units: list[list[int]] = []
-    for index, row in enumerate(rows):
+    for index in indices:
+        row = rows[index]
         if row.direction != direction:
             continue
         if row.doc is None:
@@ -193,12 +246,14 @@ def _plan_direction(
 
 
 def assemble(
-    stream: Stream, rows: list[Row], silence: torch.Tensor, layout: Layout,
+    stream: Stream, rows: list[Row], codes_of: Codes, silence: torch.Tensor,
     source_quiet: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """The stream's int32 codes [33, frames]; `silence` is the `silence_track`. The source holds
-    `source_quiet` (a `rooms.room_codes` track; default the silence) wherever nobody speaks; the target
-    stays silent."""
+    """The stream's int32 codes [33, frames], its rows' read by `codes_of`; `silence` is the
+    `silence_track`. The source holds `source_quiet` (a `rooms.room_codes` track; default the
+    silence) wherever nobody speaks; the target stays silent."""
+    layout = codes_of.layout
+    cached = [torch.from_numpy(codes_of(rows[piece.row])) for piece in stream.pieces]
     q = layout.dep_q
     frames = stream.frames
     # Silence encoded from a fresh state, as inference encodes a stream: start-up codes, then
@@ -210,13 +265,12 @@ def assemble(
     source_eos = last_piece.source_start + last.source_frames
     codes = torch.full((layout.rows, frames), -1, dtype=torch.int32)
     codes[0, :text_eos] = layout.pad_id
-    codes[0, text_eos] = int(last.codes[0, last.target_frames])
+    codes[0, text_eos] = int(cached[-1][0, last.target_frames])
     codes[1 : 1 + q, :text_eos] = quiet[:, :text_eos]
     codes[1 + q :] = quiet if source_quiet is None else source_quiet[:, :frames]
     codes[1 + q :, source_eos] = layout.card
-    for piece in stream.pieces:
+    for piece, source in zip(stream.pieces, cached, strict=True):
         row = rows[piece.row]
-        source = torch.from_numpy(row.codes)
         if (source[0, : row.delay_frames] != layout.pad_id).any():
             raise RuntimeError(f"{row.id} has text before its delay")
         if int(source[1 + q, row.source_frames]) != layout.card:
@@ -267,14 +321,15 @@ def model_rows(layout: Layout, codebooks: int) -> list[int]:
 
 
 class StreamDataset(Dataset):
-    """Streams planned once from `rows` with `seed`; each item is assembled on demand, at the
-    cache's layout, then cut to `codebooks` a stream (`model_rows`; None keeps them all). `layout`
-    stays the cache's: a cut item's rows are `model_rows`, not `layout`'s."""
+    """Streams planned once from `rows` with `seed`, block by block (`plan_blocks`); each item is
+    assembled on demand from its rows' codes (`codes`), at the cache's layout, then cut to
+    `codebooks` a stream (`model_rows`; None keeps them all). `layout` stays the cache's: a cut
+    item's rows are `model_rows`, not `layout`'s."""
 
     def __init__(
         self,
         rows: list[Row],
-        layout: Layout,
+        codes: Codes,
         silence: torch.Tensor,
         stream_frames: tuple[int, int],
         seed: int,
@@ -282,6 +337,7 @@ class StreamDataset(Dataset):
         rooms: torch.Tensor | None = None,
         room_share: float = 0.0,
     ):
+        layout = codes.layout
         if silence.shape[0] != layout.dep_q:
             raise ValueError(f"Silence has {silence.shape[0]} codebooks, need {layout.dep_q}")
         if silence.shape[1] < stream_frames[1]:
@@ -291,13 +347,27 @@ class StreamDataset(Dataset):
         if not 0.0 <= room_share <= 1.0 or (room_share > 0) != (rooms is not None):
             raise ValueError(f"A room share of {room_share} needs rooms exactly when it is above 0")
         self.rows = rows
+        self.codes = codes
         self.layout = layout
         self.silence = silence
         self.rooms = rooms
         self.room_share = room_share
         self.seed = seed
         self.keep = None if codebooks is None or codebooks == layout.dep_q else model_rows(layout, codebooks)
-        self.streams = plan_streams(rows, *stream_frames, seed)
+        self.blocks = plan_blocks(rows, codes.shards, seed)
+        block_of = np.empty(len(codes.shards), dtype=np.int64)
+        for number, block in enumerate(self.blocks):
+            block_of[block] = number
+        members: list[list[int]] = [[] for _ in self.blocks]
+        for index, row in enumerate(rows):
+            members[block_of[row.shard]].append(index)
+        self.streams: list[Stream] = []
+        self.block_streams: list[tuple[int, int]] = []  # each block's streams, first and past the last
+        for number, indices in enumerate(members):
+            first = len(self.streams)
+            self.streams += plan_streams(rows, indices, *stream_frames, block_seed(seed, number))
+            self.block_streams.append((first, len(self.streams)))
+        self.stream_block = np.repeat(np.arange(len(self.blocks)), [end - first for first, end in self.block_streams])
 
     def __len__(self) -> int:
         return len(self.streams)
@@ -315,7 +385,7 @@ class StreamDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict[str, Any]:
         stream = self.streams[index]
-        codes = assemble(stream, self.rows, self.silence, self.layout, self.source_quiet(index))
+        codes = assemble(stream, self.rows, self.codes, self.silence, self.source_quiet(index))
         return {
             "codes": codes if self.keep is None else codes[self.keep],
             "frames": stream.frames,
@@ -324,23 +394,27 @@ class StreamDataset(Dataset):
         }
 
     def batches(self, batch_frames: int, shuffle_seed: int | None) -> list[list[int]]:
-        """Length-sorted streams grouped so each padded batch holds at most `batch_frames`
-        frames; the batch order is shuffled with `shuffle_seed`, or kept for None."""
-        order = sorted(range(len(self.streams)), key=lambda index: self.streams[index].frames)
+        """Each block's streams, sorted by length and grouped so each padded batch holds at most
+        `batch_frames` frames, the block's batch order shuffled with `shuffle_seed` (`block_seed`)
+        or kept for None; the blocks in order. A batch's block is `stream_block` of any stream of it."""
         batches: list[list[int]] = []
-        current: list[int] = []
-        for index in order:
-            padded = math.ceil(self.streams[index].frames / FRAME_BUCKET) * FRAME_BUCKET
-            if padded > batch_frames:
-                raise ValueError(f"A {padded}-frame stream exceeds --batch-frames {batch_frames}")
-            if current and (len(current) + 1) * padded > batch_frames:
-                batches.append(current)
-                current = []
-            current.append(index)
-        if current:
-            batches.append(current)
-        if shuffle_seed is not None:
-            random.Random(shuffle_seed).shuffle(batches)
+        for number, (first, end) in enumerate(self.block_streams):
+            order = sorted(range(first, end), key=lambda index: self.streams[index].frames)
+            block: list[list[int]] = []
+            current: list[int] = []
+            for index in order:
+                padded = math.ceil(self.streams[index].frames / FRAME_BUCKET) * FRAME_BUCKET
+                if padded > batch_frames:
+                    raise ValueError(f"A {padded}-frame stream exceeds --batch-frames {batch_frames}")
+                if current and (len(current) + 1) * padded > batch_frames:
+                    block.append(current)
+                    current = []
+                current.append(index)
+            if current:
+                block.append(current)
+            if shuffle_seed is not None:
+                random.Random(block_seed(shuffle_seed, number)).shuffle(block)
+            batches += block
         return batches
 
     def exposure(self) -> dict[str, float | int]:
@@ -351,6 +425,21 @@ class StreamDataset(Dataset):
             "stream_frames": sum(stream.frames for stream in self.streams),
             "source_hours": source_frames / FRAME_RATE / 3600,
         }
+
+
+def plan_digest(dataset: StreamDataset, *orders: np.ndarray) -> str:
+    """A run's plan in one SHA-256: its shards, blocks, every stream's pieces and length, and the
+    orders it takes them in (`orders`), which a resume must replay."""
+    digest = hashlib.sha256()
+    digest.update(json.dumps([[shard.repo, shard.folder, shard.name, shard.sha256] for shard in dataset.codes.shards]
+                             + dataset.blocks).encode())
+    digest.update(np.array([stream.frames for stream in dataset.streams], dtype=np.int64).tobytes())
+    digest.update(np.array([len(stream.pieces) for stream in dataset.streams], dtype=np.int64).tobytes())
+    digest.update(np.array([value for stream in dataset.streams for piece in stream.pieces
+                            for value in (piece.row, piece.source_start, piece.target_start)], dtype=np.int64).tobytes())
+    for order in orders:
+        digest.update(np.asarray(order, dtype=np.int64).tobytes())
+    return digest.hexdigest()
 
 
 def collate(samples: list[dict[str, Any]]) -> dict[str, Any]:

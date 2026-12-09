@@ -19,7 +19,7 @@ The gates, each on the rows the gates before it kept:
 
     no clip         a tranche row whose English was never voiced: in no cache
     broken          a tranche row whose English TTS failed the ASR check (`en_broken`): in no cache
-    ocr             a Libriheavy row whose English carries OCR damage (`packs.OCR_MARK`): dropped
+    ocr             a Libriheavy row whose English carries OCR damage (`manifest.OCR_MARK`): dropped
                     by the loader already, excluded here before overlap/duplicate/speaker
     markup          a Libriheavy row with [193] page numbers or OCR `*` glitches (both ways), or
                     `_italic_` marks (`vi-en` only, where literal `_` sits in target `text_en`;
@@ -60,7 +60,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from huggingface_hub import HfApi
 
-from training.finetune.packs import OCR_MARK
+from training.finetune.manifest import OCR_MARK
 from training.hub import read_columns
 from training.paths import EN_VI_REPO, EN_VI_REVISION, REPO_ROOT
 from training.tranche import repo

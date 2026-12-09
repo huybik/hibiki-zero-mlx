@@ -277,9 +277,9 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   `--config-path`, `--text-weight 50` and its profile's sizes). `h100.sh` claims, locks,
   preflights and syncs as `run` does ([sft-recovery](sft-recovery.md#launcher)); its boot-hook
   line and a restore use `grpo` where an SFT run's use `run`, and fail on the other's run.
-  - **Its caches**: the tranche's VI→EN rows; EN→VI, the tranche's noisy copies and round 4e's 500
-    `en_speech` shards clean and noisy, timed by their `vi-en` copy (`--pair-cache-dir`):
-    [envi-data](envi-data.md#the-runs-on-it).
+  - **Its caches**: the tranche's VI→EN rows; EN→VI, the noisy `en_speech` cache, timed by its `vi-en`
+    copy (`--pair-cache-dir`), all Hub folders whose codes the run fetches as it goes
+    ([cache-streaming](cache-streaming.md)); their history in [envi-data](envi-data.md#the-runs-on-it).
   - **Start weight:** `--model-weight` loads on every resume, before the pair replaces it: keep it
     in `weights/`, not in an SFT run directory that gets cleared.
   - **Sizes** ([sft-recovery](sft-recovery.md#launcher)): disk 131 GiB on the 3B (94 at

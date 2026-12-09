@@ -18,10 +18,12 @@ Modules, run from the repository root as `python -m training.finetune.<module>`:
   `grpo_profile` times its stages before a run.
 - `validate`: teacher-forced diagnostics on a cache's validation streams.
 - `eval`: correct-source free-running text/audio evaluation.
-- `packs`: per-shard packs of a cache, the only form a run reads (`--drop-shards` deletes the
-  packed shards); `rows`: the rows a run loads from them, memory-mapped, where each target
-  may start, and the direction toggle's repeat rows; `streams`: stream planning and assembly,
-  frame-budget batches; `rooms`: room noise in the source between sentences.
+- `manifest`: a cache is a Hub folder (`hf://datasets/<owner>/<repo>/<path>`) with a manifest of
+  its rows, all a run plans from; `fetch`: the child process that fetches the shards' codes in
+  the plan's order and deletes those needed last when the disk fills; `rows`: the rows a run
+  loads from the manifests, where each target may start, and the direction toggle's repeat rows;
+  `streams`: stream planning in blocks of shards and assembly, frame-budget batches; `rooms`: room
+  noise in the source between sentences.
 - `direction`: the direction toggle, a table summed into every frame: adds it to a checkpoint and
   gives each row's or stream's condition.
 - `lm_training`: moshi's LM made faster for training and generation, with the same math.

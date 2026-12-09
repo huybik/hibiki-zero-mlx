@@ -28,6 +28,7 @@ rewards to read. Sample GPU utilization beside it (nvidia-smi every 0.5 s).
 from __future__ import annotations
 
 import argparse
+import atexit
 import gc
 import json
 import time
@@ -50,13 +51,14 @@ from training.finetune.model import (
     load_teacher,
     run_tokenizer,
 )
-from training.finetune.packs import FRAME_RATE
+from training.finetune.manifest import FRAME_RATE
 from training.finetune.rooms import add_room_args
-from training.finetune.rows import load_rows
+from training.finetune.fetch import Fetcher
+from training.finetune.manifest import CacheFolder
+from training.finetune.rows import Codes, load_rows
 from training.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
-    require_dir,
     require_file,
     resolve_repo_path,
 )
@@ -64,10 +66,11 @@ from training.paths import (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache-dir", type=Path, nargs="+", required=True)
+    parser.add_argument("--cache-dir", type=CacheFolder.parse, nargs="+", required=True,
+                        help="Hub folders, hf://datasets/<owner>/<repo>/<path> (manifest.py).")
     parser.add_argument("--curation", type=Path, help="A curation (training.finetune.curate's table): the rows it leaves out of their direction are not trained (rows.load_rows).")
-    parser.add_argument("--pair-cache-dir", type=Path, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
-    parser.add_argument("--repeat-cache-dir", type=Path, nargs="+", default=[], help="As a run's (grpo.py).")
+    parser.add_argument("--pair-cache-dir", type=CacheFolder.parse, nargs="+", default=[], help="The other direction's caches of the same rows, read only for their manifests' text, which times each row's source (rows.load_rows); not needed for caches given with --cache-dir.")
+    parser.add_argument("--repeat-cache-dir", type=CacheFolder.parse, nargs="+", default=[], help="As a run's (grpo.py).")
     parser.add_argument("--model-weight", type=Path, required=True, help="Start checkpoint.")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--config-path", type=Path, default=DEFAULT_CONFIG_PATH)
@@ -168,7 +171,7 @@ def window_estimate(args, dataset, rollouts, stream_ids, delays, extra, eos_id, 
     def length(index: int) -> int:
         return grpo_rollout.rollout_frames(dataset.streams[index].frames, tail, args.frames)
 
-    order = grpo_rollout.stream_order(len(dataset), args.seed)[: args.tau * args.streams]
+    order = grpo_rollout.stream_order(dataset, args.seed)[: args.tau * args.streams]
     window = torch.tensor([length(int(index)) for index in order]).repeat_interleave(args.group)
     estimate: dict = {"streams": len(order), "rollout_frames_mean": float(window.float().mean())}
     measured = {gen_batch: report[f"generate_batch_{gen_batch}"]["ms_per_step"]
@@ -258,18 +261,24 @@ def main() -> None:
     torch.set_float32_matmul_precision("high")
     out_dir = resolve_repo_path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    cache_dirs = [require_dir(path, "code cache directory") for path in args.cache_dir]
     info = load_checkpoint_info(args)
     tokenizer = info.get_text_tokenizer()
-    pair_dirs = [require_dir(path, "pair code cache directory") for path in args.pair_cache_dir]
     curation = require_file(args.curation, "curation") if args.curation is not None else None
-    repeat_dirs = [require_dir(path, "repeat code cache directory") for path in args.repeat_cache_dir]
-    rows, layout = load_rows(cache_dirs, args.max_frames, args.tokenizer, pair_dirs, curation, repeat_dirs)
+    rows, layout, shards = load_rows(args.cache_dir, args.max_frames, args.tokenizer, args.pair_cache_dir, curation,
+                                     args.repeat_cache_dir)
+    codes = Codes(shards, layout)
     codebooks = int(info.lm_config["dep_q"])  # a stream's, fewer for a phone student
     teach = grpo_objective.teacher_info(args, codebooks)
-    dataset = grpo_rollout.stream_dataset(args, info, rows, layout, codebooks, info.get_mimi(device=device))
+    dataset = grpo_rollout.stream_dataset(args, info, rows, codes, codebooks, info.get_mimi(device=device))
     count = max(args.gen_batch)
-    stream_ids = [int(i) for i in grpo_rollout.stream_order(len(dataset), args.seed)[: count // args.group]]
+    order = grpo_rollout.stream_order(dataset, args.seed)
+    stream_ids = [int(i) for i in order[: count // args.group]]
+    # The codes of the blocks of the profiled streams and the first window's, pinned on disk.
+    used = np.concatenate([order[: count // args.group], order[: args.tau * args.streams]])
+    fetcher = Fetcher(shards, [], 0, 0, [shards[index] for block in sorted(set(dataset.stream_block[used].tolist()))
+                                      for index in dataset.blocks[block]], out_dir)
+    atexit.register(fetcher.close)
+    fetcher.wait_pinned()
     sources = torch.stack([grpo_rollout.stream_source(dataset, index, codebooks)
                            for index in stream_ids for _ in range(args.group)])
     directions = [dataset.streams[index].direction for index in stream_ids for _ in range(args.group)]
@@ -300,7 +309,7 @@ def main() -> None:
     eos_id, pad_id = int(tokenizer.eos_id()), int(tokenizer.pad_id())
     jobs = []
     for group, index in enumerate(stream_ids):
-        sentences = grpo_rollout.stream_sentences(dataset.streams[index], rows, tokenizer)
+        sentences = grpo_rollout.stream_sentences(dataset.streams[index], rows, codes, tokenizer)
         tokens = rollouts[group * args.group : (group + 1) * args.group, 0].numpy().copy()
         jobs.append((tokens, sentences))
     start = time.time()

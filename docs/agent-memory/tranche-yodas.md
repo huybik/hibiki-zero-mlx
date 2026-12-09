@@ -182,8 +182,7 @@ stop to report and merge after validation done, dont start 20k h yet").
 
 - Caches: `restart.sh cache` builds both directions in one pass (`--direction both`, deleting the
   parts it has read); every YODAS row needs its pair in the other direction, which times its source
-  ([sft-training](sft-training.md#target-timing)). Then `packs --drop-shards` on
-  `cache/yodas` and `cache/en-vi/yodas`. Built 2026-11-26 a direction at a time (2,129× and 2,180×
+  ([sft-training](sft-training.md#target-timing)). Built 2026-11-26 a direction at a time (2,129× and 2,180×
   real time, 44 min each way, 10.2 GB packed): vi-en kept 85.0% of VoxCPM2's rows (0000–0003) and 72.6% of
   VieNeu's, en-vi 83.8% and 71.2%. The gap is mostly length: VieNeu's ~12% longer English puts
   18.8% of its rows past the trainer's 280 frames against VoxCPM2's 8.7% (~10 of its 12 points);

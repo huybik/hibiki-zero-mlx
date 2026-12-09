@@ -11,7 +11,8 @@ shares (`training.cache.build`, [cache-build](../../docs/agent-memory/cache-buil
                       sample with its `doc` and `seq` so the trainer joins a document's rows in
                       order. Pushes each source's folder every 30 min and at its end, in a thread
                       beside the build (`repo.Pushes`), deleting each shard here once it is in, and
-                      logs `done:` once the last is in; a rerun skips the shards written or pushed,
+                      logs `done:` once the last is in and each folder's manifest after it
+                      (training/finetune/manifest.py); a rerun skips the shards written or pushed,
                       and first pushes any written but not yet pushed.
                       With --direction en-vi the languages trade places for two-way training (the
                       Vietnamese text timed by the Vietnamese aligner, the Vietnamese clip the target,
@@ -60,6 +61,8 @@ from typing import Any
 
 from training.cache.build import MODELS, Builder, DualBuilder, default_workers, summary
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
+from training.finetune import manifest
+from training.finetune.manifest import CacheFolder
 from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, exclusive
 from training.tranche.clean import dropped
 from training.tranche.filters import GATES, eval_grams, overlaps
@@ -288,7 +291,12 @@ def build(args: argparse.Namespace) -> None:
                 built = None
         finally:
             pushes.wait()
-    if built:  # once every shard is on the Hub, as whatever waits on this line expects
+        # Each folder pushed to gets its manifest, from the rows kept as its shards were pushed (repo.Pushes),
+        # so a run streams it (training/finetune/manifest.py).
+        directions = DIRECTIONS if args.direction == "both" else (args.direction,)
+        for key in sorted(set(unpushed) | {cache_key(d, source) for source, _ in todo for d in directions}):
+            manifest.build(CacheFolder(CACHE_REPO, key), push=True, entries=cache_dir(args.root, key) / manifest.ENTRIES)
+    if built:  # once every shard and manifest is on the Hub, as whatever waits on this line expects
         hours, wall = built
         log(f"done: {len(todo)} shards, {hours:.1f} h of Mimi audio in {wall / 3600:.2f} h "
             f"({hours * 3600 / max(wall, 1e-9):.0f}x RT)")

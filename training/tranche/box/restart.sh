@@ -31,9 +31,11 @@ fi
 # The 3B from upstream on the curated data (upstream-sft.md, docs/upstream_3b_plan/02_sft_recipe.md): its start (the
 # upstream weights on the Vietnamese tokenizer swap, with the direction toggle's table), the curation, the rooms
 # (--room-share 0.5 from update 0, the bank fetched here, not inside the run), the validation caches both ways and the
-# 11 sets of the two-way runs.
+# 11 sets of the two-way runs. The caches are Hub folders, the tranche's (T) and the run repo's (H): the run plans from
+# their manifests and fetches their codes as it goes (training/finetune/manifest.py, fetch.py), so it starts in minutes.
 if [[ $job == upstream-* ]]; then
-  T=/workspace/tranche/repo/cache E=data/eval W=weights/upstream_3b_vi6k.safetensors D=weights/upstream_3b_vi6k_direction
+  T=hf://datasets/anquachdev/mimi-en-vi-speech-20k H=hf://datasets/huybik/hibiki-zero-vi-full-sft
+  E=data/eval W=weights/upstream_3b_vi6k.safetensors D=weights/upstream_3b_vi6k_direction
   # Built once; the box may then drop $W (upstream's own weight stays: h100.sh's preflight pins it for every run).
   if [[ ! -f $D/config.json ]]; then
     [[ -f $W ]] || .venv/bin/python -m training.vi_tokenizer.init_weights \
@@ -44,7 +46,7 @@ if [[ $job == upstream-* ]]; then
   .venv/bin/python -c 'from pathlib import Path; from training.audio.augment import fetch_bank; print(fetch_bank(Path("data/rirs_noises")))'
   up=(--config-path $D/config.json --model-weight $D/model.safetensors --curation data/curation/curation.parquet
       --room-share 0.5
-      --val-cache-dir data/cache/en-vi-grounded-v2/validation data/cache/en-vi/en-vi-grounded-v2/validation
+      --val-cache-dir $H/en-vi-grounded-v2/validation $H/en-vi/en-vi-grounded-v2/validation
       --eval-pairs $E/fleurs-vi/dev.jsonl $E/fleurs-en/dev.jsonl $E/multimed-vi/select.jsonl
                    $E/en-vi-val/cv27.jsonl $E/en-vi-val/libriheavy.jsonl $E/en-vi-val-noisy/cv27.jsonl
                    $E/en-vi-val-noisy/libriheavy.jsonl $E/en-vi-val-en/cv27.jsonl $E/en-vi-val-en/libriheavy.jsonl
@@ -52,12 +54,14 @@ if [[ $job == upstream-* ]]; then
       --eval-batch-size 256 --keep-checkpoints 1)
 fi
 # The slices student's jobs (student-slices.md, slices-runs.md) share their training and validation caches (the
-# tranche's both ways, round 4e's en_speech shards, en_speech's en-vi) and their validation sets.
+# tranche's both ways, round 4e's en_speech shards, en_speech's en-vi), Hub folders as the upstream jobs', and
+# their validation sets.
 if [[ $job == student-slices-* ]]; then
-  T=/workspace/tranche/repo/cache E=data/eval V=data/cache/en-vi/en-vi-grounded-v2
-  data=(--cache-dir $T/pho $T/vivoice $T/giga data/cache/en_speech_sub/en-vi-grounded-v2-noisy/train
+  T=hf://datasets/anquachdev/mimi-en-vi-speech-20k H=hf://datasets/huybik/hibiki-zero-vi-full-sft
+  E=data/eval V=$H/en-vi/en-vi-grounded-v2
+  data=(--cache-dir $T/pho $T/vivoice $T/giga $H/en_speech_sub/en-vi-grounded-v2-noisy/train
         $T/en-vi/pho $T/en-vi/vivoice $T/en-vi/giga $V/train
-        --val-cache-dir data/cache/en-vi-grounded-v2/validation $V/validation)
+        --val-cache-dir $H/en-vi-grounded-v2/validation $V/validation)
   pairs=(--eval-pairs $E/fleurs-vi/dev.jsonl $E/fleurs-en/dev.jsonl $E/multimed-vi/select.jsonl
          $E/en-vi-val/cv27.jsonl $E/en-vi-val/libriheavy.jsonl $E/en-vi-val-en/cv27.jsonl $E/en-vi-val-en/libriheavy.jsonl)
 fi
@@ -212,9 +216,9 @@ case $job in
   # data may continue it).
   upstream-stable)
        cmd=(./training/h100.sh run upstream_stable
-            --cache-dir $T/giga $T/pho $T/vivoice data/cache/en-vi/en-vi-grounded-v2-noisy/train
-            --pair-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
-            --repeat-cache-dir data/cache/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy
+            --cache-dir $T/giga $T/pho $T/vivoice $H/en-vi/en-vi-grounded-v2-noisy/train
+            --pair-cache-dir $H/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy $T/en-vi/giga $T/en-vi/pho
+            --repeat-cache-dir $H/en-vi-grounded-v2-noisy/train $T/en-vi/vivoice-noisy
             "${up[@]}" --bf16-adamw --batch-frames 8192 --lr 3e-6 --schedule constant --warmup-fraction 0.05
             --seed 53 --epochs 2 --patience 2 --min-gain 0.3) ;;
   # Its GRPO, lined up: waits for upstream-stable to end, then starts on its best (upstream_grpo.sh).

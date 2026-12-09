@@ -120,8 +120,7 @@ draws use split `train`. It skips the shards held out for evaluation
   PhoAudiobook row (2,572) has the trainer's layout (`T = max(en, vi) + 1`, one text EOS at
   `en_frames`, the codec EOS at `vi_frames`, -1 after). Against the CPU build of shard 0's first
   24 rows, shapes, text rows and delays are identical, alignment scores within 0.0021, and
-  0.0074% of audio codes differ (Mimi's float32 on CPU against CUDA). `streams` packs the shards
-  and plans streams that keep a doc's rows in order: of adjacent pieces, 1,883 are the next `seq`,
+  0.0074% of audio codes differ (Mimi's float32 on CPU against CUDA). `streams` plans streams that keep a doc's rows in order: of adjacent pieces, 1,883 are the next `seq`,
   18 skip a dropped row, 61 change doc. The MLX build of a viVoice shard matches the box's
   ([cache-build](cache-build.md#across-devices)).
 - Kept: PhoAudiobook 99.0%, viVoice 96.6%, GigaSpeech 2 83.0% (of its shard 0: `en_broken`

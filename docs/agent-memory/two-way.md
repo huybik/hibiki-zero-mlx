@@ -1,8 +1,8 @@
 # Two-way speech: English to Vietnamese beside Vietnamese to English
 
-Read when touching a direction (`--direction`, `cache.rows.Settings.direction`, a shard's or pack's
+Read when touching a direction (`--direction`, `cache.rows.Settings.direction`, a shard's or manifest's
 `direction`), the run's text tokenizer (`--tokenizer`, `model.run_tokenizer`, `paths.swap_slots`, a
-pack's `tokenizer` and `text.bin`), the Vietnamese aligner (`cache.timing.ALIGNERS["vi"]`), an
+manifest's `tokenizer` and `token_ids`), the Vietnamese aligner (`cache.timing.ALIGNERS["vi"]`), an
 `en-vi` cache, the English-audio evaluation sets, or the two-way run; the next one is
 [teacher-next](teacher-next.md).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) · [Where a direction lives](#where-a-direction-lives) ·
@@ -45,7 +45,7 @@ input, and two 3B models do not fit a 6 GB phone. Decided 2026-11-10, for two-wa
 | checkpoints | metadata `text_tokenizer`: the run's `--tokenizer` file name (none before 2026-11-10: the base) |
 | trainers | `--tokenizer` defaults to the start weight's; each shard checked against it ([below](#tokenizer-checks)); `--val-cache-dir` takes each direction's cache, scored apart |
 | tranche cache | `--direction en-vi`: `<root>/cache/en-vi/<source>/`, the cache repo's `en-vi/<source>/` (`cache_key`) |
-| streams | Packs (`PACK_VERSION` 5 on) store each pack's direction (a shard without one is `vi-en`) and tokenizer; `Row.direction`, `Piece.source_start`/`target_start` |
+| streams | Manifests store each shard's direction (a shard without one is `vi-en`) and tokenizer ([cache-streaming](cache-streaming.md)); `Row.direction`, `Piece.source_start`/`target_start` |
 | evaluation | a pairs file's audio column picks its direction (`eval_rows.EVAL_DIRECTIONS`: `vi_audio` → `text_en`, `en_audio` → `text_vi`); sets `fleurs-en`, `en-vi-val-en` ([sft-evaluation](sft-evaluation.md#evaluation-sets)) |
 
 `cache.noisy` (the noisy re-encode) takes either direction's source ([noisy-source](noisy-source.md#noisy-cache)); the next run's data is in [envi-data](envi-data.md).
@@ -59,7 +59,7 @@ Every trainer and `eval.py`/`validate.py` check the run's `--tokenizer` against 
   tokenizer's file name. `--tokenizer` defaults to that file under `weights/`, so a two-way
   checkpoint evaluates on the swap with no flag. A base weight reaches the swap only through
   `init_weights`. The swap's `.model` needs its `_init.json` beside it in `weights/`.
-- A cache shard (`rows.load_rows`): its pack records the shard's `tokenizer` (none is the
+- A cache shard (`rows.load_rows`): its folder's manifest records the shard's `tokenizer` (none is the
   base). The same file loads whole. A shard on the base loads into a run on the swap
   without the rows whose text track uses one of the 6,000 slots the swap gave new pieces
   (`paths.swap_slots`, read from `<model>_init.json` beside the tokenizer): the rest decode the
@@ -72,9 +72,7 @@ Every trainer and `eval.py`/`validate.py` check the run's `--tokenizer` against 
   names without diacritics, "Dak Lak", "Huynh Ngoc Tru"; 2–4 more pieces each), none of
   `en_speech`'s. VI→EN English then trains on the base's split of such a name and EN→VI on the
   swap's; both decode alike. Only a re-tokenized and re-timed `vi-en` cache would change it.
-- Packs (`PACK_VERSION` 5 on) keep the rows' text tracks in `text.bin` for that check, so it
-  reads ~3% of the codes. Old and new code repack each other's packs, so run one version on a
-  cache folder at a time.
+- Manifests keep the rows' text tokens for that check, so it reads no codes.
 - Each `--val-cache-dir` gets its own stream plan and its own entry in `val_log.jsonl`'s
   `teacher_forced` (by its path), so a direction's losses stay apart and a `vi-en` cache's
   streams stay the same when an `en-vi` one joins (not across a planner change, such as late
@@ -165,15 +163,10 @@ pilot ("use more data for the two ways run"), update on round 4's 8,192 frames. 
 both directions of every row round 4e trained, and the pilot's test at its first validation.
 
 - Its `en-vi` inputs, all on the Hub: `fleurs-en` and `en-vi-val-en`; the 3 `en_speech`
-  validation shards and round 4e's 500 train shards (`box/en_speech_sub.txt`) by `cache.en_speech
+  validation shards and round 4e's 500 train shards (`en_speech_sub/`, [tranche-box](tranche-box.md#fetching-from-the-hub)) by `cache.en_speech
   --direction en-vi`, at `en-vi/en-vi-grounded-v2/` of `huybik/hibiki-zero-vi-full-sft` (dataset;
   the other 1,332 train shards are there too, [envi-data](envi-data.md#on-the-hub)); every
   tranche shard `en-vi` (`cache build`), at the cache repo's `en-vi/<source>/`.
-- Every cache keeps only its packs on the box: `python -m training.finetune.packs --drop-shards
-  <dirs>` (1,306 `vi-en` shards to packs freed 78.7 GB; the trainer then loaded 5,085,492 rows on
-  the swap, the same 1,265 reassigned dropped), each folder only once the Hub lists its shards
-  (`--drop-shards` does not check): both directions' shards and packs (~290 GB) would not fit the
-  350 GB disk beside a run's checkpoints.
 - `cache.publish` names its Hub prefix after the out-dir's name, which for
   `data/cache/en-vi/en-vi-grounded-v2` is the `vi-en` cache's: never run it on that folder.
 - `init_weights` moves round 4's final model onto the swap

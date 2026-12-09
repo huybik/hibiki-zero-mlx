@@ -83,15 +83,14 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [On the Hub](
 - **GRPO** (`grpo_launch.sh`, from 2026-11-23; user: "should we run on both clean + noisy?", then
   "ok go with your recommendation"): VI→EN, the tranche's `pho`, `vivoice` and `giga`; EN→VI, the
   tranche's noisy copies (`en-vi/<source>-noisy`, never beside the clean folder) and round 4e's 500
-  `en_speech` shards (`box/en_speech_sub.txt`) clean and noisy, in
+  `en_speech` shards (`en_speech_sub/` on the Hub) clean and noisy, in
   `data/cache/en-vi/en-vi-grounded-v2{,-noisy}/train`, timed by the same 500 shards' `vi-en` noisy
   copy (`--pair-cache-dir data/cache/en_speech_sub/en-vi-grounded-v2-noisy/train`, read for its
   text; an extra `en-vi` shard has no pair and raises). EN→VI is ~59% of the rows, from ~55% in
   the 3B's GRPO and `both_heads_z`, which had the tranche's clean `en-vi` rows and the 500 clean
-  shards. As packs
-  (`packs --drop-shards` as each folder lands): 57 + ~52 + ~41 GB and the pair ~21, ~172 GB;
-  with the run, weights, env and evaluation sets ~250 of a 350 GB disk. All 1,832 shards both ways
-  would need ~420, and a run of 2,000 updates reads only a few percent of the rows.
+  shards. 500 shards were what a 350 GB disk held when runs read their caches locally; runs now
+  stream them ([cache-streaming](cache-streaming.md)), and a run of 2,000 updates reads only a few
+  percent of the rows.
 - **The next two-way SFT run** trains on all of it ([Decision](#decision)), on an H100 SXM:
   its folders, hours and plan in [teacher-next](teacher-next.md#data).
 

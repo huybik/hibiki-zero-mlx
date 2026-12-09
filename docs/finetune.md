@@ -17,8 +17,9 @@ in [sft-training](agent-memory/sft-training.md), the caches a run trains on in
   epoch takes ~10 h on an H200 NVL or a 700 W H100 SXM, ~14 h on an H100 NVL
   ([sft-speed](agent-memory/sft-speed.md#by-gpu)).
 - Driver 580 or newer (CUDA 13), 80 GiB of RAM in the container, Bash 5.1+, and 350 GB of disk:
-  the environment, weights, caches, packs and evaluation sets took 157 GiB, and a 3B run needs
-  130 GiB free on top of what it holds (`run` checks it).
+  a 3B run needs 130 GiB free on top of what it holds (`run` checks it, counting the cache codes
+  already fetched as free: the run deletes them as it needs the room). The caches need no room of
+  their own: a run fetches their codes as it trains ([sft-training](agent-memory/sft-training.md#trainer)).
 
 Never commit an HF token, SSH endpoint, or pod-specific path.
 
@@ -33,24 +34,15 @@ export HF_HOME=/workspace/.hf_home HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft
   "hibiki-pytorch-77f82164@110.safetensors" "mimi-pytorch-e351c8d8@125.safetensors" \
   tokenizer_spm_48k_multi6_2.model --local-dir weights
 ./training/h100.sh preflight
-d() { ./.venv/bin/hf download huybik/hibiki-zero-vi-full-sft --repo-type dataset "$@"; }
-d --local-dir data/cache --include "en-vi-grounded-v2/*/shard_*.pt"
-d --local-dir data/cache --include "en-vi/en-vi-grounded-v2/*/shard_*.pt"
-./.venv/bin/python -m training.finetune.packs \
-  data/cache/en-vi-grounded-v2/train data/cache/en-vi-grounded-v2/validation
-./.venv/bin/python -m training.finetune.packs --drop-shards \
-  data/cache/en-vi/en-vi-grounded-v2/train data/cache/en-vi/en-vi-grounded-v2/validation
-d --local-dir data --include "eval/*"
+./.venv/bin/hf download huybik/hibiki-zero-vi-full-sft --repo-type dataset --local-dir data --include "eval/*"
 ./.venv/bin/python -m training.finetune.eval_sets --sets giga-heldout  # HF_TOKEN with access
 ```
 
 - Download logged in (anonymous downloads hit HF's rate limit; `hf download` resumes), one
   `--include` a call: given two, `hf` reads the second as a file name.
-- The caches above are the `en_speech` cache and its EN→VI pairs. Pack every split before `run`,
-  which checks the free disk before the trainer would pack it; `--drop-shards` deletes each shard
-  once packed and on the Hub ([sft-training](agent-memory/sft-training.md#trainer)). The noisy split
-  (`en-vi-grounded-v2-noisy/train/*`, 73 GB) replaces the clean `train`: both, with their ~70 GB
-  packs, fill the disk at the first checkpoints. Building one:
+- The caches are not downloaded: a run names them as Hub folders, plans from their manifests and
+  fetches their codes as it goes ([sft-training](agent-memory/sft-training.md#trainer)). A folder
+  without a manifest is refused with the command that builds and pushes one. Building a cache:
   [training/cache](../training/cache/README.md).
 - Training refuses to start without `data/eval/`; `giga-heldout` is built on the pod, kept off that
   public repo by GigaSpeech 2's terms
@@ -59,10 +51,11 @@ d --local-dir data --include "eval/*"
 ## Run
 
 ```bash
+C=hf://datasets/huybik/hibiki-zero-vi-full-sft
 ./training/h100.sh run RUN_NAME \
-  --cache-dir data/cache/en-vi-grounded-v2/train \
-  --val-cache-dir data/cache/en-vi-grounded-v2/validation \
-  --pair-cache-dir data/cache/en-vi/en-vi-grounded-v2/{train,validation}
+  --cache-dir $C/en-vi-grounded-v2-noisy/train \
+  --val-cache-dir $C/en-vi-grounded-v2/validation \
+  --pair-cache-dir $C/en-vi/en-vi-grounded-v2-noisy/train $C/en-vi/en-vi-grounded-v2/validation
 ```
 
 - Arguments after `RUN_NAME` go to `training.finetune.train` (`--help`); `--pair-cache-dir` is the
@@ -106,7 +99,7 @@ promoted best (`RUN_NAME/best/`, if any) and the logs, and continue:
 run=RUN_NAME
 git checkout "$(curl -fsSL "https://huggingface.co/huybik/hibiki-zero-vi-full-sft/resolve/main/$run/run.json" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')"
-# ...setup and caches as above, then:
+# ...setup as above, then:
 r="$(mktemp -d /workspace/hibiki-recovery.XXXXXX)" && dir="runs/$run" && mkdir -p "$dir"
 ./.venv/bin/hf download "$HIBIKI_HF_REPO" \
   "$run/run.json" "$run/metadata/run_config.json" "$run/metadata/train_args.json" \
@@ -144,8 +137,8 @@ the non-regression gate ([sft-evaluation](agent-memory/sft-evaluation.md#evaluat
 teacher-forced on another cache:
 
 ```bash
-./.venv/bin/python -m training.finetune.validate --cache-dir data/cache/en-vi-grounded-v2/validation \
-  --pair-cache-dir data/cache/en-vi/en-vi-grounded-v2/validation \
+./.venv/bin/python -m training.finetune.validate --cache-dir $C/en-vi-grounded-v2/validation \
+  --pair-cache-dir $C/en-vi/en-vi-grounded-v2/validation \
   --checkpoint runs/RUN_NAME/best_stepNNNNNN.safetensors
 ./.venv/bin/python -m training.finetune.eval --pairs data/eval/multimed-vi/select.jsonl --limit 1718 \
   --checkpoint runs/RUN_NAME/best_stepNNNNNN.safetensors --batch-size 64 --stop-on-eos \
