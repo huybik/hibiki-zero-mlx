@@ -101,6 +101,9 @@ inference/ (Apple Silicon)
   (`lm_gen_config`) and per-layer `quantization`, loaded strictly by both runtimes; a Core ML LM
   (`lm_coreml`) runs only in Swift. The gate feeds files as training's evaluation does →
   [mlx-inference](docs/agent-memory/mlx-inference.md#model-directories).
+- When a run, evaluation or decision ends, add it to Connect's research record as well as its
+  note: the notes hold the current state, the record the project's history and its map →
+  [research-record](docs/agent-memory/research-record.md).
 
 ## Topic Index
 
@@ -155,6 +158,7 @@ inference/ (Apple Silicon)
 | **Other** | | |
 | Python, secrets, storage, pushing | [environment](docs/agent-memory/environment.md) | `.env`, `/Volumes/data` |
 | The pod guide, the technical report, the vision | [docs-and-plans](docs/agent-memory/docs-and-plans.md) | `docs/` |
+| Connect's research record (Research Crafter): where it lives, adding a result | [research-record](docs/agent-memory/research-record.md) | connect's `research/` |
 
 ## Canonical resources
 
