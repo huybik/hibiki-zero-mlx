@@ -27,7 +27,9 @@ LOCAL_REPO = Path(__file__).resolve().parents[2] if modal.is_local() else Path("
 ENV_ROOT = "/opt/hibiki"  # the image's checkout of h100.sh alone, and its .venv
 PYTHON = f"{ENV_ROOT}/.venv/bin/python"
 MOUNTED = "/root/hibiki"  # this checkout's code, mounted at each start
-WORK = Path("/root/work")  # the code a container runs: a copy of MOUNTED, or a clone of the run's commit
+# The code a container runs (a copy of MOUNTED, or a clone of the run's commit), where a box keeps it: the eval sets
+# name their audio by that path.
+WORK = Path("/workspace/hibiki-zero")
 VOL = Path("/vol")
 REPO_URL = "https://github.com/huybik/hibiki-zero-mlx"
 RUN_REPO = "huybik/hibiki-zero-vi-full-sft"
