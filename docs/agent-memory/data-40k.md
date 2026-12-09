@@ -178,9 +178,7 @@ What each stage changed for the plan (its section in brackets):
     since 2026-12-07 ~09:30 UTC+7, +8% on the bench ([tranche-tts](tranche-tts.md#in-production)). yodas2 and
     vietspeech were done by 2026-12-07 15:48 UTC+7; yodas_en then ran 68.7 rows/s at 8 s references (~4.5 min a
     shard, 4.4% broken), and from 0078 (22:00) at 6 s. Still broken 20-22% on
-    yodas_more's first shards and 17-20% on yodas 0023–0025, ~93% of them on WER (median 0.30): conversational
-    lines full of Vietnamese names, which the ASR spells otherwise ("Hong Yen Thuy" heard "Hongyintui"), the case
-    the plan's CER fallback is for.
+    yodas_more's first shards and 17-20% on yodas 0023–0025 (what the broken rows are: below).
   - **Done 2026-12-08 15:02 UTC+7**, every shard on the Hub: 24,010 h voiced, 9.7% of the rows broken (kept in the
     shards as `{lang}_broken`; the cache build keeps them both ways, for the curation to drop: [curation](curation.md#the-40k-caches)), ~21,700 h not: English ~7,500 of 9,140 h, Vietnamese
     ~14,200 of 14,870. yodas_en from 0078 at 6 s: 11,421 h in 17.1 h, ~670× real time. The box cost ~$29.
@@ -194,10 +192,16 @@ What each stage changed for the plan (its section in brackets):
     | yodas_en | 335 | 6,215,125 | 4.3% | 14,872 |
     | **All** | **1,936** | **10,067,805** | **9.7%** | **24,010** |
 
-  - One try a row ([tranche-tts](tranche-tts.md#the-check)), so ~2,300 h stay broken. A second try at yodas_en's
-    ~640 h would take ~1 h of the box and rescue ~250 h, if VoxCPM2's GigaSpeech 2 retries carry over. The English
-    sources' ~1,660 h fail on the ASR's spelling of names, which a retry repeats: scoring them by CER is the
-    remedy. Neither was run (user, 2026-12-08: the cache build next).
+  - One try a row ([tranche-tts](tranche-tts.md#the-check)), so ~2,300 h stay broken; no second try was run (user,
+    2026-12-08: the cache build next). The English sources' broken rows, scored again on the Mac from the stored
+    `en_asr` (2026-12-09; 713,591 rows, 1,519 h by `en_duration_s`), are mostly real defects, not the ASR's spelling
+    of names: 382 h off pace; at normal pace 143 h at CER ≤ 0.10 (names; the curation keeps them,
+    [curation](curation.md#the-40k-caches)), 260 h at 0.10–0.15 and 734 h over (repeated or dropped phrases, wrong
+    words; median CER 0.19). Short lines break most (52% under 6 words, 29% at 6–12, 11% over 25), lines starting
+    mid-sentence hardly more (19.3% against 18.0%). So a second try would serve them as it would yodas_en's ~640 h
+    (VoxCPM2's GigaSpeech 2 retries rescued 38%), and each row it changes needs its caches built again. The scripts
+    and per-row scores: `rescore/` in the session's scratchpad, for
+    `/Volumes/data/hibiki-zero-evals/mac/rescore-40k-2026-12-09/`.
   - Its logs, GPU and memory samples and the bench records: `voice-40k-records.tgz` (45 MB, sha256 2b8b4717…93a1),
     for `/Volumes/data/hibiki-zero-evals/box-64380350/`.
 - Caches: **on box 64380350 from 2026-12-08 17:25 UTC** (00:25 UTC+7), `restart.sh cache` from `/workspace/hibiki-zero`

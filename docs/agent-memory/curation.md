@@ -27,8 +27,12 @@ yodas2, vietspeech, yodas_en; [data-40k](data-40k.md)) hold every voiced row bot
 ([tranche-cache](tranche-cache.md#gates)), and a row the curation does not name trains. So their curation (the
 plan's Tier 1, [01](../upstream_3b_plan/01_data_and_curation.md) section 6) must leave out of the direction whose
 target is the TTS: `en_broken` (`vi-en` of a Vietnamese source) and `vi_broken` (`en-vi` of yodas_en), except
-where the plan's proper-noun fallback keeps them (WER ≤ 0.25, CER ≤ 0.10, normal pace; `en_wer`, `en_asr`,
-`en_duration_s` in the TTS part); and in `vi-en`, an `en_asr` with Vietnamese letters `text_en` lacks (a lead-in
+where the proper-noun fallback keeps them: CER ≤ 0.10 at normal pace (`voice.PACE`), on the Whisper-normalized
+`text_en` and `en_asr` that the check's WER compares (`en_duration_s` gives the pace). It keeps 74,372 rows, 143 h of
+the English sources' 1,519 h broken (2026-12-09, [data-40k](data-40k.md#state)). The plan's added WER ≤ 0.25 keeps
+104 h: the rows it leaves out are short lines where one name puts the WER over it, and they read as well as the
+rest by sample (~10 of 12 each a name or a misheard first word, as "Linh Lan" heard "Ling Lang"); from CER 0.10 about
+half are real defects. And in `vi-en`, an `en_asr` with Vietnamese letters `text_en` lacks (a lead-in
 the TTS spoke in Vietnamese; the cache build's rule before 2026-12-08, in git). The same rows' real clips stay fit as
 repeat-row targets and pairs. The pilot's tars 0000–0022 were cached before `clean.py`: their curation also leaves
 out its drops (`<source>/clean/`).
