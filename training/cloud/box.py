@@ -156,7 +156,8 @@ def hook(optimizer, args, kwargs):
         torch.cuda.synchronize()
         prof, state["prof"] = state["prof"], None
         prof.__exit__(None, None, None)
-        kernels = [e for e in prof.key_averages() if e.device_type == DeviceType.CUDA and e.self_device_time_total > 0]
+        kernels = [e for e in prof.key_averages() if e.device_type == DeviceType.CUDA and e.self_device_time_total > 0
+                   and not e.key.startswith(("##", "Optimizer."))]  # annotations, not kernels
         sums = {}
         for e in kernels:
             kind = next(k for k, pattern in KINDS if re.search(pattern, e.key, re.I))
@@ -165,12 +166,17 @@ def hook(optimizer, args, kwargs):
         lines += [f"  {k:10s} {v:8.1f} ms" for k, v in sorted(sums.items(), key=lambda kv: -kv[1])]
         for e in sorted(kernels, key=lambda e: -e.self_device_time_total)[:70]:
             lines.append(f"{e.self_device_time_total / 1e3 / count:8.2f} ms {e.count / count:6.1f}x  {e.key[:150]}")
-        ops = [e for e in prof.key_averages(group_by_input_shape=True)
-               if e.device_type == DeviceType.CPU and e.self_device_time_total > 0]
-        lines.append("ops launching them, by input shapes:")
-        for e in sorted(ops, key=lambda e: -e.self_device_time_total)[:60]:
-            lines.append(f"{e.self_device_time_total / 1e3 / count:8.2f} ms {e.count / count:6.1f}x  {e.key[:60]} "
-                         f"{str(e.input_shapes)[:160]}")
+        for title, grouped in (("ops launching them:", False), ("ops launching them, by input shapes:", True)):
+            ops = [e for e in prof.key_averages(group_by_input_shape=grouped)
+                   if e.device_type == DeviceType.CPU and e.self_device_time_total > 0 and not e.key.startswith("##")]
+            lines.append(title)
+            for e in sorted(ops, key=lambda e: -e.self_device_time_total)[:40 if grouped else 30]:
+                lines.append(f"{e.self_device_time_total / 1e3 / count:8.2f} ms {e.count / count:6.1f}x  {e.key[:60]} "
+                             f"{str(e.input_shapes)[:160] if grouped else ''}")
+        for e in prof.key_averages(group_by_input_shape=True):  # every shape of the eager adds
+            if e.key in ("aten::add", "aten::add_") and e.self_device_time_total > 0:
+                lines.append(f"{e.self_device_time_total / 1e3 / count:8.2f} ms {e.count / count:6.1f}x  {e.key} "
+                             f"{str(e.input_shapes)[:160]}")
         open(path, "w").write("\n".join(lines) + "\n")
         print("profile written", flush=True)
 register_optimizer_step_post_hook(hook)
