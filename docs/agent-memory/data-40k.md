@@ -200,10 +200,9 @@ What each stage changed for the plan (its section in brackets):
     words; median CER 0.19). Short lines break most (52% under 6 words, 29% at 6–12, 11% over 25), lines starting
     mid-sentence hardly more (19.3% against 18.0%). So a second try would serve them as it would yodas_en's ~640 h
     (VoxCPM2's GigaSpeech 2 retries rescued 38%), and each row it changes needs its caches built again. The scripts
-    and per-row scores: `rescore/` in the session's scratchpad, for
-    `/Volumes/data/hibiki-zero-evals/mac/rescore-40k-2026-12-09/`.
-  - Its logs, GPU and memory samples and the bench records: `voice-40k-records.tgz` (45 MB, sha256 2b8b4717…93a1),
-    for `/Volumes/data/hibiki-zero-evals/box-64380350/`.
+    and per-row scores: `/Volumes/data/hibiki-zero-evals/mac/rescore-40k-2026-12-09/`.
+  - Its logs, GPU and memory samples and the bench records: `voice-40k-records.tgz` (45 MB, sha256 2b8b4717…93a1)
+    in `/Volumes/data/hibiki-zero-evals/box-64380350/`.
 - Caches: **on box 64380350 from 2026-12-08 17:25 UTC** (00:25 UTC+7), `restart.sh cache` from `/workspace/hibiki-zero`
   (log `/workspace/logs/cache.log`): 1,936 shards both ways (yodas 0023–0079, yodas_more 80, yodas2 1,437,
   vietspeech 27, yodas_en 335; the pilot's 0000–0022 were cached before), each shard deleted on the box once pushed
@@ -213,7 +212,7 @@ What each stage changed for the plan (its section in brackets):
   ([curation](curation.md#the-40k-caches)). It stopped at 18:45 after 53 shards (yodas 0023–0075), when dropping the
   inputs of an empty shard deleted the blob the next empty one shared, and ran again from 18:55 with the fix (#281;
   [tranche-cache](tranche-cache.md)), past every empty shard. The bench's records: `cache-bench-records.tgz` (7 MB, sha256
-  93ef27e2…9517) on the box, for `/Volumes/data/hibiki-zero-evals/box-64380350/` (the volume was not mounted).
+  93ef27e2…9517) in `/Volumes/data/hibiki-zero-evals/box-64380350/`.
 - The unified data plan and status: [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md).
 
 ## Synthetic voices
