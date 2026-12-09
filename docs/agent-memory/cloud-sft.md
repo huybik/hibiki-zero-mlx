@@ -28,8 +28,11 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
 - `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
   `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`
   (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code)
-  and `segment` (`H100!`, a clone of the run's commit, its codes on an 800 GiB local disk; 22.5 h, then it spawns
-  the next while segments remain).
+  and `segment` (`H100!`, a clone of the run's commit, its codes on an 800 GiB local disk). `train --hours H` sets a
+  deadline H hours on, the budget's: a segment runs to 22.5 h or the deadline and spawns the next while an hour is
+  left, and a preempted one (Modal restarts it on the same input) keeps the deadline. Its CPU and memory are
+  (request, limit), 8–16 cores and 64–192 GiB: Modal bills the larger of request and use, and 16 cores and 128 GiB
+  reserved would add ~40% to the H100's $4.29 an hour (2026-12-10).
 - `training/cloud/hf_job.sh`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W, 23-CPU quota, ~2 TB RAM
   visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`, one `segment`.
 
@@ -49,6 +52,27 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   (475 launches; ~13 at HBM speed), compiled Triton 66.6 (the SiLU gating's backward ~19, near HBM speed), eager
   elementwise and embedding backward 24.5, cuDNN flash attention 12.6, copies and memsets 10.6; the depformer's
   16-step attention runs as bmm's on cuBLAS's 64x16 tiles (~15 of the matmuls).
+- The loop's levers (2026-12-09/10, each the same tokens, loss within 0.001), 18,909 → **20,962 frames/s (+10.9%)**,
+  0.36 s an update, peak 75.2 GiB, GPU 98.9% busy:
+  - bf16 AdamW's three roundings from one `tl.randint4x` draw an element (`bf16_adamw.py`): +3.6%, its kernel
+    36.9 → 19.6 ms (~70% of HBM speed for its 46 GB);
+  - the loss on the delayed timeline (`losses.scored_forward`: targets and masks shifted to the logits, not moshi's
+    per-codebook roll, NaN fill and stack of the [B, 16, T, 2,048] logits): 0.5 GiB less, its time hidden until the
+    next lever;
+  - no host sync in an update: +3.7%. moshi's conditioner copied the direction tokens from pageable memory (two
+    `.to(device)`; `direction.conditions` now pins them, non-blocking) and `audio_codebook_weights` built a tensor
+    from a list on the GPU: each stopped the CPU until the GPU caught up, so launches no longer ran ahead;
+  - the trunk's 33 embeddings summed in one compiled graph (`forward_trunk_hidden`, where moshi's `forward_text`
+    adds them one bf16 kernel at a time): +3.0%.
+- Tried and dropped: the depformer's 16-position attention as broadcast products (+20% time, +2.9 GiB: inductor
+  materializes them); inductor's `coordinate_descent_tuning` (−1.7%, 3.6 GiB less, compile 4 min longer); the
+  depformer's 16 inputs compiled (−0.5%); two elements a Philox draw (−1.2%).
+- Modal once placed the bench on an H100 at 1,385 MHz and 568 W (−11.8% for the same code): `sm_mhz` is a metric,
+  and a bench far under the usual ~1,630 MHz at ~690 W runs again before it counts.
+- Profile with the syncs gone (10 updates, 376 ms each under the profiler, before the compiled embeddings): kernels
+  369 ms; matmuls 247, compiled Triton 69, AdamW 19.8, cuDNN attention 12.9, the depformer's bmm's 16, embedding
+  backward and its `where` masks 9.7, copies 5.5. What is left outside the matmuls is ~1% a lever, about a bench's
+  cost each against a ~$200 run's 1%.
 - Startup (container to first update) 5–11 min, compile and the first 100 updates 2.5–8 min: a segment pays them
   once a day.
 

@@ -7,10 +7,11 @@ from the repo root with the `.env`'s HF tokens in the environment and the credit
   modal run training/cloud/modal_app.py::prep                    # box.py prepare onto the volume
   modal run training/cloud/modal_app.py::manifests --folders "hf://... hf://...; hf://..."  # build, push manifests
   modal run training/cloud/modal_app.py::bench [--out F] [--profile N] [--extra "ARGS"]  # box.py bench, this code
-  modal run --detach training/cloud/modal_app.py::train --run NAME --commit SHA --segments N  # a run, chained
+  modal run --detach training/cloud/modal_app.py::train --run NAME --commit SHA --hours H  # H hours of a run
 
 `train` runs `box.py segment` on a clone of the run's commit (its recovery prefix's run.json once it has one), its
-fetched codes on the container's disk; a segment stopped by its hours spawns the next, at most `segments` in all.
+fetched codes on the container's disk, until `hours` from the launch (the credits' budget): segments under Modal's
+24 h timeout, each stopped by its hours spawning the next. A preempted segment restarts on the same deadline.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import modal
@@ -34,6 +36,7 @@ VOL = Path("/vol")
 REPO_URL = "https://github.com/huybik/hibiki-zero-mlx"
 RUN_REPO = "huybik/hibiki-zero-vi-full-sft"
 SEGMENT_HOURS = 22.5  # under Modal's 24 h timeout, with the final sync's upload after it
+MIN_HOURS = 1.0  # a shorter segment would spend most of itself starting (restore, compile, warm-up)
 
 app = modal.App("hibiki-sft")
 volume = modal.Volume.from_name("hibiki", create_if_missing=True)
@@ -114,8 +117,9 @@ def bench_run(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
 # cores and 128 GiB reserved they would add ~40% to the H100's $4.29 an hour (pricing, 2026-12-10).
 @app.function(image=image, gpu="H100!", cpu=(8, 16), memory=(65536, 196608), ephemeral_disk=800 * 1024,
               timeout=24 * 3600, volumes={VOL: volume}, secrets=secrets)
-def segment(run: str, commit: str, segments: int) -> int:
-    """One segment of `run` (box.py segment), then the next while its hours ran out and `segments` allow."""
+def segment(run: str, commit: str, deadline: float) -> int:
+    """One segment of `run` (box.py segment) to SEGMENT_HOURS or `deadline` (Unix time), then the next while the
+    deadline leaves MIN_HOURS."""
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import EntryNotFoundError
 
@@ -123,11 +127,16 @@ def segment(run: str, commit: str, segments: int) -> int:
         commit = json.loads(Path(hf_hub_download(RUN_REPO, f"{run}/run.json")).read_text())["commit"]
     except EntryNotFoundError:
         pass
+    hours = min(SEGMENT_HOURS, (deadline - time.time()) / 3600)
+    if hours < MIN_HOURS:
+        print(f"{run}: {hours:.2f} h to its deadline, no segment", flush=True)
+        return 3
     workdir(commit, Path("/root/hub"))
-    status = box("segment", run, "--hours", str(SEGMENT_HOURS)).returncode
-    print(f"segment of {run} on {commit} ended with {status}; {segments - 1} left", flush=True)
-    if status == 3 and segments > 1:
-        segment.spawn(run, commit, segments - 1)
+    status = box("segment", run, "--hours", f"{hours:.2f}").returncode
+    left = (deadline - time.time()) / 3600
+    print(f"segment of {run} on {commit} ended with {status}; {left:.1f} h to its deadline", flush=True)
+    if status == 3 and left >= MIN_HOURS:
+        segment.spawn(run, commit, deadline)
     return status
 
 
@@ -161,5 +170,5 @@ def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", pro
 
 
 @app.local_entrypoint()
-def train(run: str, commit: str, segments: int = 1) -> None:
-    segment.spawn(run, commit, segments)
+def train(run: str, commit: str, hours: float) -> None:
+    segment.spawn(run, commit, time.time() + hours * 3600)
