@@ -55,7 +55,8 @@ in, so 12,737 h, and ~600 h of repeat rows ([Direction](#direction)): ~104,000 u
 - All are Hub folders (`restart.sh`'s `T` and `H`): the run plans from their manifests and fetches the trained and
   repeat shards' codes as it goes, the pair folders' never ([cache-streaming](cache-streaming.md)).
 - 12,737 h splits 41/59 VI→EN/EN→VI; the plan aims at 45–55%. The 40k run's rows add the same kinds both ways
-  (real VI → TTS EN, real EN → TTS VI; [data-40k](data-40k.md#state)), to which the stable phase can continue.
+  (real VI → TTS EN, real EN → TTS VI; [data-40k](data-40k.md#state)), to which the stable phase can continue, with
+  `--curation` `curation-40k.parquet`, which keeps every gate of `curation.parquet` ([curation](curation.md#the-40k-caches)).
 
 ## Direction
 

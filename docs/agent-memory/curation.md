@@ -22,20 +22,55 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [The 40k cach
 
 ## The 40k caches
 
-`curate.py` covers the first data only (`TRANCHE`, `en_speech`). The 40k run's caches (yodas 0023–0079, yodas_more,
-yodas2, vietspeech, yodas_en; [data-40k](data-40k.md)) hold every voiced row both ways, the TTS's flagged ones too
-([tranche-cache](tranche-cache.md#gates)), and a row the curation does not name trains. So their curation (the
-plan's Tier 1, [01](../upstream_3b_plan/01_data_and_curation.md) section 6) must leave out of the direction whose
-target is the TTS: `en_broken` (`vi-en` of a Vietnamese source) and `vi_broken` (`en-vi` of yodas_en), except
-where the proper-noun fallback keeps them: CER ≤ 0.10 at normal pace (`voice.PACE`), on the Whisper-normalized
-`text_en` and `en_asr` that the check's WER compares (`en_duration_s` gives the pace). It keeps 74,372 rows, 143 h of
-the English sources' 1,519 h broken (2026-12-09, [data-40k](data-40k.md#state)). The plan's added WER ≤ 0.25 keeps
-104 h: the rows it leaves out are short lines where one name puts the WER over it, and they read as well as the
-rest by sample (~10 of 12 each a name or a misheard first word, as "Linh Lan" heard "Ling Lang"); from CER 0.10 about
-half are real defects. And in `vi-en`, an `en_asr` with Vietnamese letters `text_en` lacks (a lead-in
-the TTS spoke in Vietnamese; the cache build's rule before 2026-12-08, in git). The same rows' real clips stay fit as
-repeat-row targets and pairs. The pilot's tars 0000–0022 were cached before `clean.py`: their curation also leaves
-out its drops (`<source>/clean/`).
+The 40k run's caches (yodas 0000–0079, yodas_more, yodas2, vietspeech, yodas_en; [data-40k](data-40k.md)) hold every
+voiced row both ways, the TTS's flagged ones too ([tranche-cache](tranche-cache.md#gates)), and a row the curation does
+not name trains. `curate.py read-40k` reads their voiced rows (the only ones a cache can hold) and `gate` gives them the
+plan's Tier 1 ([01](../upstream_3b_plan/01_data_and_curation.md) section 6) on what their caches keep for it
+(`curate_40k`), beside the first data's gates, into one curation, `curation-40k.parquet` ([State](#state)):
+
+- `clean`, both ways: the pilot's tars 0000–0022 were voiced and cached before `clean.py`, so their curation leaves
+  out its drops (`<source>/clean/`); the other shards' drops were never voiced.
+- `broken`, in the direction whose target is the TTS: `en_broken` in `vi-en` of a Vietnamese source, `vi_broken` in
+  `en-vi` of yodas_en. The proper-noun fallback keeps an English one at normal pace (`voice.normal_pace`) whose CER is
+  at most 0.10 (`FALLBACK_CER`) on the Whisper-normalized `text_en` and `en_asr` the check's WER compares
+  (`voice.english_compared`): 74,372 rows, 143.3 h by `en_duration_s`, of the 713,591 rows and 1,519 h broken in the
+  English sources (yodas from 0023), the very rows the rescoring kept ([data-40k](data-40k.md#state)); 1,975 of them
+  then leave on `Vietnamese letters` (by a sample of 8, Vietnamese names the TTS read and the ASR wrote in Vietnamese,
+  as "Quách Văn Phải" for "Quach Van Phai"). The plan's added WER ≤ 0.25 would keep 104 h: the rows it leaves out are
+  short lines where one name puts the WER over it, and they read as well as the rest by sample (~10 of 12 each a name
+  or a misheard first word, as "Linh Lan" heard "Ling Lang"); from CER 0.10 about half are real defects. Vietnamese
+  has no fallback: its check is already a CER (over 0.15, `voice.BROKEN`), so a broken clip at normal pace is over
+  0.15, and no note gives it another rule.
+- `Vietnamese letters`, in `vi-en`: an `en_asr` with Vietnamese letters `text_en` lacks (a lead-in the TTS spoke in
+  Vietnamese, or a name; the cache build's rule before 2026-12-08).
+- The same rows' real clips stay fit as repeat-row targets and pairs: the other direction meets `clean` only. No
+  other Tier 1 gate is applied to them yet: no audio measures (voice match, HNR, target band, two speakers), no
+  duplicate or speaker cap but the cleaning's.
+- Which rows train is the run's folders: `--cache-dir` `yodas`, `yodas_more`, `yodas2`, `vietspeech` (`vi-en`, real
+  VI → TTS EN) and `en-vi/yodas_en` (`en-vi`, real EN → TTS VI). Their pairs, `en-vi/yodas`, `en-vi/yodas_more`,
+  `en-vi/yodas2`, `en-vi/vietspeech` and `yodas_en`, go in `--pair-cache-dir`, read for their text only, so no TTS
+  clip is heard (a row's direction is its shard's, `rows.load_rows`). A `--repeat-cache-dir` folder repeats its real
+  targets under the curation's gates of its own direction; VietSpeech's 16 kHz clips (Vietnamese input only) meet no
+  band gate here, so `en-vi/vietspeech` is no repeat folder.
+
+Built 2026-12-09 ([State](#state)). Rows and hours of the recording (the Vietnamese clip, yodas_en's English), of the
+voiced rows: each gate's in the direction it leaves (`clean` both), and what each direction keeps:
+
+| Source | Voiced | `clean` | `broken` | `Vietnamese letters` | Kept `vi-en` | Kept `en-vi` |
+|---|---:|---:|---:|---:|---:|---:|
+| yodas 0000–0022 | 264,664 (1,012 h) | 102,226 (389 h) | 12,082 (44 h) | 1,974 (8 h) | 148,382 (571 h) | 162,438 (623 h) |
+| yodas 0023–0079 | 955,668 (2,296 h) | | 163,036 (338 h) | 7,356 (20 h) | 785,276 (1,938 h) | all |
+| yodas_more | 395,704 (932 h) | | 88,129 (190 h) | 2,090 (6 h) | 305,485 (736 h) | all |
+| yodas2 | 1,692,851 (4,132 h) | | 239,939 (471 h) | 17,008 (47 h) | 1,435,904 (3,614 h) | all |
+| vietspeech | 808,457 (915 h) | | 148,115 (141 h) | 4,251 (6 h) | 656,091 (768 h) | all |
+| yodas_en | 6,215,125 (15,117 h) | | 265,491 (516 h, `en-vi`) | | all | 5,949,634 (14,602 h) |
+
+- The trained directions keep 3,331,138 rows, 7,627 h of Vietnamese `vi-en`, and 5,949,634 rows, 14,602 h of English
+  `en-vi`, less what the build's own gates dropped from the caches (alignment, timing, frame cap, FLEURS: 0.3–8%,
+  [data-40k](data-40k.md#state)): a row missing from a cache is not trained whatever its gate.
+- The pilot's `clean` (389 h, mostly synthetic voices) is the only gate here that takes rows from its caches: its build
+  dropped the TTS-flagged rows itself, so its `broken` and `Vietnamese letters` rows were never cached, and the few
+  broken ones the fallback keeps are not in them either.
 
 ## Gates
 
@@ -46,7 +81,9 @@ of every script: Arrow's `\w` is ASCII's, and had read "mẹ ơi" and "mè ơi" 
 | Gate | Leaves out | Why |
 |---|---|---|
 | no clip | a tranche row whose English was never voiced (256 h) | in no cache |
-| broken | a tranche row whose English TTS failed the ASR check (`en_broken`, 830 h: 816 h GigaSpeech 2) | in no cache; must leave before duplicate/speaker |
+| clean | a 40k row the cleaning dropped (`<source>/clean/`), both ways: the pilot's yodas 0000–0022 (389 h) | cached before `clean.py` ([The 40k caches](#the-40k-caches)) |
+| broken | a tranche row whose English TTS failed the ASR check (`en_broken`, 830 h: 816 h GigaSpeech 2); a 40k row's TTS flag in its target's direction, but the proper-noun fallback | in no cache; must leave before duplicate/speaker |
+| Vietnamese letters | `vi-en`: a 40k row whose `en_asr` has Vietnamese letters `text_en` lacks (86 h) | a lead-in the TTS spoke in Vietnamese, or a name |
 | ocr | a Libriheavy row matching `manifest.OCR_MARK` (172 h) | dropped by loader; must leave before overlap/speaker |
 | markup | Libriheavy `[193]` page numbers and OCR `*` glitches (both ways, 105 h), plus `_italic_` marks (`vi-en` only, +219 h) | reader speaks `_italic_` words and `text_vi` has no `_` |
 | transcript | a GigaSpeech 2 row whose ASR CER against its transcript is over 0.10 | 0.10–0.15 held a wrong number in 5 of 20 ([tranche-cache](tranche-cache.md#gates)) |
@@ -130,6 +167,14 @@ Final gate run (2026-11-30, every row measured): VI→EN **12,096 h** kept, EN�
 Done (2026-11-30): the audio pass measured every row the pre-audio gates keep, and `gate` wrote the
 final `curation.parquet`.
 
+- The 40k caches' curation (2026-12-09, [The 40k caches](#the-40k-caches)): in `/Volumes/data/datasets/curation/`,
+  `rows-40k.parquet` (501 MB, 10,332,469 voiced rows, as many as each source's voicing) and `curation-40k.parquet`
+  (119 MB, sha256 `63455ab9d55504c4e6eb8be2e44856f7b62c9cde26c7d4c1b49527c0a9219738`, 19,110,833 rows: the first
+  data's 8,778,364, every column and gate equal to `curation.parquet`'s, then the 40k rows; its gates' dictionary
+  gained `clean` and `Vietnamese letters`), with `read-40k.log` and `gate-40k.log`. On the Hub at
+  `curation/curation-40k.parquet`, commit `83cc8f7`, checked by sha256. Ids are unique across the table, and
+  `rows.curated_out` leaves out 3,597,484 rows `vi-en` and 6,352,953 `en-vi`. A run on the 40k caches passes it as
+  `--curation`; one on the first data alone keeps the same rows with it.
 - `/Volumes/data/datasets/curation/`: `rows.parquet`, `curation.parquet` (md5
   `1d20a6910421749fbfed1095da7d9776`, 8,778,364 rows, gated at `2b6b70d`), `measures/` (`en_speech`
   2,937 files, `vivoice` 796, `pho` 333, `giga` 228; 7,232,941 rows), the logs, and the box's in
@@ -182,17 +227,21 @@ final `curation.parquet`.
 
 ```bash
 python -m training.finetune.curate read --dir /Volumes/data/datasets/curation          # ~40 min, Mac
+python -m training.finetune.curate read-40k --dir /Volumes/data/datasets/curation      # ~20 min, Mac
 python -m training.finetune.curate patch-broken --dir /Volumes/data/datasets/curation  # ~30-90 s
 python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation.parquet  # see below
 python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
-  --measures /Volumes/data/datasets/curation/measures                                  # ~1-2 min
+  --measures /Volumes/data/datasets/curation/measures                                  # ~6 min
 ```
 
-- `read` needs `HF_TOKEN_AN` (the tranche repo is gated); `patch-broken` adds/refreshes `broken`
-  (`en_broken`) onto an existing `rows.parquet` without re-reading the rest.
-- `gate` without `--measures` (or with an empty measures directory) applies pre-audio gates only.
-- Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `curation.parquet`
-  (54 MB), `measures/<corpus>/<shard>.parquet` and logs.
+- `read` and `read-40k` need `HF_TOKEN_AN` (the tranche repo is gated); `patch-broken` adds/refreshes `broken`
+  (`en_broken`) onto an existing `rows.parquet` without re-reading the rest. `read-40k` reads 4–5 parts' columns a
+  shard, 1,959 shards, 16 at a time.
+- `gate` reads `rows.parquet` and `rows-40k.parquet` and writes `curation-40k.parquet`; `curation.parquet`, the first
+  data's alone, is no longer written. On the Mac it took 344 s and 16.5 GB at its peak (2026-12-09, `nice -n 19`; the
+  first data's gates alone ~130 s). Without `--measures` (or with an empty measures directory) it applies pre-audio gates only.
+- Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `rows-40k.parquet` (501 MB),
+  `curation.parquet` (54 MB), `curation-40k.parquet` (119 MB), `measures/<corpus>/<shard>.parquet` and logs.
 - The audio pass on the Mac, from the main checkout (`code/`): `training/finetune/curate_mac.sh`
   (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the whole pass, 2026-11-29;
   [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while

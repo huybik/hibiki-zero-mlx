@@ -53,8 +53,8 @@ inference/ (Apple Silicon)
   ([teacher-next](docs/agent-memory/teacher-next.md)) is not run. The YODAS pilot showed
   no gain; the user then chose ~40k h of real speech, half each language, by
   `docs/upstream_3b_plan/01_data_and_curation.md`, generated on a rented box through its caches (done 2026-12-09,
-  [data-40k](docs/agent-memory/data-40k.md#state)); their curation, which rows each direction trains on, is next
-  ([curation](docs/agent-memory/curation.md#the-40k-caches)).
+  [data-40k](docs/agent-memory/data-40k.md#state)); their curation, which rows each direction trains on, is built
+  (`curation-40k.parquet`, the plan's Tier 1 on the TTS's flags: [curation](docs/agent-memory/curation.md#the-40k-caches)).
 
 ## Essential invariants
 
