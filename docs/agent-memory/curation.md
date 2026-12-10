@@ -193,21 +193,19 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
   pass `vi-en`; yodas_en, 1,200 rows of 0100 and of 0213: `speaker_sim` p50 0.51 and 0.49 (VieNeu's Vietnamese of
   English voices), 65% and 62% pass `en-vi`. Scripts, logs, measures: `/Volumes/data/hibiki-zero-evals/mac/tier2-2026-12-10/`.
 
-  | Source | Shards | Rows measured | Hours | Kept, expected | Embedding | Download |
+  | Source | Shards | Rows measured | Hours | Passed (expected) / kept | Embedding, est. | Download |
   |---|---:|---:|---:|---:|---:|---:|
-  | yodas_en | 66 of 335 | 965,931 | 2,393 | ~1,480 (62%) | 3.5 h | 102 GB |
-  | yodas2 | 380 of 1,437 | 291,896 | 728 | ~620 (85%) | 1.1 h | 41 GB |
-  | yodas | 20 of 80 | 193,436 | 538 | ~460 | 0.8 h | 35 GB |
-  | yodas_more | 22 of 80 | 62,285 | 153 | ~130 | 0.2 h | 20 GB |
-  | vietspeech | 18 of 27 | 424,999 | 500 | ~425 | 0.8 h | 24 GB |
+  | yodas_en | 66 of 335 | 965,931 | 2,393 | 1,548 (~1,480) / 1,250 | 3.5 h | 102 GB |
+  | yodas2 | 380 of 1,437 | 291,896 | 728 | 634 (~620) / 571 | 1.1 h | 41 GB |
+  | yodas | 20 of 80 | 193,436 | 538 | 460 (~460) / 415 | 0.8 h | 35 GB |
+  | yodas_more | 22 of 80 | 62,285 | 153 | 127 (~130) / 114 | 0.2 h | 20 GB |
+  | vietspeech | 18 of 27 | 424,999 | 500 | 400 (~425) / 375 | 0.8 h | 24 GB |
 
-  ~6.6 h of embedding at ~1,370 s of padded audio a second; the downloads (221 GB, ~9 MB/s on average) overlap it.
-- Dry run (2026-12-10, first data and the check's rows; 170 s, 8.2 GB peak, `nice -n 19`, log in that folder): the first
-  data's quotas met (GigaSpeech 2 had 3,279 h, PhoAudiobook 823, viVoice 329, Libriheavy 5,356, Common Voice 573),
-  `vi-en` 1,027 h of 2,500, `en-vi` 1,252; repeat targets kept 4,055 h `vi-en` (en_speech), 270 h `en-vi` (viVoice).
-- Open: the overnight pass ([Running](#running)), `anneal`, its upload to the Hub (`curation/`, which `box.py prepare`
-  fetches) and whether each quota is met: VietSpeech comes last, so a short night cuts it (a rerun resumes); under
-  ~52% passing, yodas_en's quota comes short (its rate rests on 2,400 rows).
+  Estimated ~6.6 h of embedding; the pass took 4.2 h (2026-12-10 17:08–21:22 at `2b97f1f9`, yodas_en 2.2 h, no pause).
+- Built 2026-12-10 (`anneal` at `2b97f1f9`, 156 s, 10.6 GB peak; logs in that folder): every quota met, 2,500 h each
+  way (`vi-en` 1,299,855 rows, `en-vi` 928,024; the first data passed GigaSpeech 2 3,279 h, PhoAudiobook 823, Libriheavy
+  5,356), repeat targets kept 4,802 h `vi-en`, 800 h `en-vi`. On the Hub's `curation/` (`box.py prepare` fetches it):
+  `curation_anneal.parquet` (sha256 `19870de9`), and its inputs `rows-40k.parquet`, `measures.tar` (all corpora).
 
 ## Results
 
