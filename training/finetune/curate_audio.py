@@ -2,11 +2,14 @@
 need the audio ([curation](../../docs/agent-memory/curation.md#audio)), on CUDA or MPS:
 
     python -m training.finetune.curate_audio --root /workspace/curate --curation curation-40k.parquet
-        [--corpora en_speech vivoice pho giga] [--shards N] [--only REGEX] [--workers N] [--device cuda|mps] [--ane]
+        [--corpora en_speech vivoice pho giga yodas ...] [--shards CORPUS=N ...] [--only REGEX] [--workers N]
+        [--device cuda|mps] [--ane]
 
 For each shard (the EN-VI dataset's at `EN_VI_REVISION`, its English recording and its VieNeu
-Vietnamese; a tranche shard's segments and en_audio parts, its Vietnamese recording and its VoxCPM2
-English), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id with both clips:
+Vietnamese; a tranche shard's segments part, its recording, and its voiced part, `en_audio` of a
+Vietnamese source, VoxCPM2's English in the first tranche and VieNeu's in the 40k sources, `vi_audio`
+of yodas_en, VieNeu's Vietnamese), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id
+with both clips:
 
     real_bw_hz, tts_bw_hz  real recording's bandwidth as Mimi hears it (`audio.bandwidth`);
                            `tts_bw_hz` is null (48 kHz TTS is not gated on bandwidth)
@@ -15,7 +18,12 @@ English), parquets `<root>/<corpus>/<shard>[.<n>].parquet`, a row per id with bo
                            each clip's harmonics-to-noise ratio (`audio.hnr.hnr_db`); `real_hnr_db`
                            and `real_bw_hz` are null for `NEVER_TARGET` corpora (GigaSpeech 2, PhoAudiobook)
     halves_sim             cosine of the recording's first and second half of speech: a second
-                           voice in it lowers it (`curate.HALVES`: viVoice, GigaSpeech 2)
+                           voice in it lowers it (`curate.HALVES`: the YouTube and podcast corpora)
+
+The 40k sources' rows serve Tier 2 alone (`curate.py anneal`), so the pass skips those it cannot
+keep in the direction they train (their recording the source): Tier 1 leaves them out there, or
+their CER is over Tier 2's. `--shards CORPUS=N` measures N of a corpus's shards spread evenly over
+them, a sample (the 40k sources') or a profile.
 
 Speed (see the curation note's Audio section):
 - Skips rows dropped by `PRE_AUDIO_GATES` in BOTH directions, `tts_bw_hz` everywhere, and real
@@ -56,13 +64,13 @@ from training.audio.bandwidth import bandwidth_hz
 from training.audio.decode import Rejected, decode
 from training.audio.hnr import hnr_db
 from training.finetune import voice_scores
-from training.finetune.curate import (HALVES, NOT_TARGETS, PARTS, PRE_AUDIO_GATES, TRANCHE, en_speech_shards,
-                                      hub_files, tranche_shards)
+from training.finetune.curate import (HALVES, NOT_TARGETS, PARTS, PRE_AUDIO_GATES, SOURCES_40K, TRANCHE, VIETNAMESE,
+                                      en_speech_shards, hub_files, over_anneal_cer, parts_40k, tranche_shards)
 from training.hub import read_columns, read_file
 from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.tranche import repo
 
-CORPORA = ("en_speech", *TRANCHE)
+CORPORA = ("en_speech", *TRANCHE, *SOURCES_40K)
 # Corpora whose real recording is never a target (both GigaSpeech 2 and PhoAudiobook): skip real
 # bandwidth and real HNR completely.
 NEVER_TARGET = set(NOT_TARGETS)
@@ -86,7 +94,14 @@ def _to_i16(x: np.ndarray) -> np.ndarray:
 
 def shards(corpus: str) -> list[str]:
     """The shards the curation reads (`curate.py`)."""
-    return en_speech_shards() if corpus == "en_speech" else tranche_shards(corpus, hub_files(repo.REPO), PARTS)
+    if corpus == "en_speech":
+        return en_speech_shards()
+    return tranche_shards(corpus, hub_files(repo.REPO), parts_40k(corpus) if corpus in SOURCES_40K else PARTS)
+
+
+def spread(names: list[str], n: int) -> list[str]:
+    """`n` of `names` spread evenly over them, the first included."""
+    return [names[i * len(names) // n] for i in range(min(n, len(names)))]
 
 
 def shard_ids(corpus: str, name: str) -> list[str]:
@@ -120,10 +135,13 @@ def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> 
         real, tts = t["en_audio"], t["vi_audio"]
     else:
         segments = _columns(repo.REPO, f"{corpus}/segments/{name}", ["id", "audio"])
-        voiced = _columns(repo.REPO, f"{corpus}/en_audio/{name}", ["id", "en_audio"])
+        if not segments.num_rows:  # a tar without captions (yodas 0077): its voiced part's columns are typed null
+            return []
+        part = "vi_audio" if repo.SOURCES[corpus].lang == "en" else "en_audio"
+        voiced = _columns(repo.REPO, f"{corpus}/{part}/{name}", ["id", part])
         if not segments["id"].equals(voiced["id"]):
-            raise RuntimeError(f"{corpus}/en_audio/{name} does not hold the segments' rows in their order")
-        t, real, tts = segments, segments["audio"], voiced["en_audio"]
+            raise RuntimeError(f"{corpus}/{part}/{name} does not hold the segments' rows in their order")
+        t, real, tts = segments, segments["audio"], voiced[part]
     rows = zip(t["id"].to_pylist(), real.combine_chunks().field("bytes").to_pylist(),
                tts.combine_chunks().field("bytes").to_pylist(), strict=True)
     return [row for row in rows if row[1] and row[2] and row[0] not in skip and row[0] not in done]
@@ -313,37 +331,49 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--curation", type=Path, required=True,
-                        help="curate.py's table: rows dropped by pre-audio gates in BOTH directions are skipped")
+                        help="curate.py's table: rows dropped by pre-audio gates in BOTH directions are skipped, "
+                             "and the 40k sources' rows Tier 2 cannot keep in the direction they train")
     parser.add_argument("--corpora", nargs="+", choices=CORPORA, default=list(CORPORA))
-    parser.add_argument("--shards", type=int, help="at most this many shards a corpus (a profile)")
+    parser.add_argument("--shards", nargs="+", default=[], metavar="CORPUS=N",
+                        help="N shards of CORPUS spread evenly over its shards (a sample or a profile)")
     parser.add_argument("--only", help="a regex a shard's name must match (a profile)")
     parser.add_argument("--workers", type=int, default=max(1, int(cpu_budget()) - 2))
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--ane", action="store_true",
                         help="on a Mac (--device mps): run most speaker embeddings on the Neural Engine (speaker_ane.py)")
     args = parser.parse_args()
+    counts = {corpus: int(n) for corpus, n in (item.split("=") for item in args.shards)}
+    if unknown := set(counts) - set(args.corpora):
+        parser.error(f"--shards names corpora --corpora lacks: {sorted(unknown)}")
     gpu_hnr = torch_device_type(args.device) == "cuda"
-    gates = pq.read_table(args.curation, columns=["id", "vi_en", "en_vi"])
+    gates = pq.read_table(args.curation, columns=["id", "corpus", "cer", "vi_en", "en_vi"])
     pre = pa.array(sorted(PRE_AUDIO_GATES))
     both_dropped = pc.and_(
         pc.is_in(gates["vi_en"].cast(pa.string()), pre),
         pc.is_in(gates["en_vi"].cast(pa.string()), pre),
-    )
-    skip = set(gates["id"].filter(both_dropped).to_pylist())
+    ).to_numpy(zero_copy_only=False)
+    row_corpus = gates["corpus"].to_numpy(zero_copy_only=False)
+    left_out = {column: pc.is_valid(gates[column]).to_numpy(zero_copy_only=False) for column in ("vi_en", "en_vi")}
+    trained_out = np.where(np.isin(row_corpus, VIETNAMESE), left_out["vi_en"], left_out["en_vi"])
+    tier2_out = np.isin(row_corpus, SOURCES_40K) & (
+        trained_out | over_anneal_cer(row_corpus, gates["cer"].to_numpy(zero_copy_only=False)))
+    skip = set(gates["id"].filter(pa.array(both_dropped | tier2_out)).to_pylist())
     plan = []
     with ThreadPoolExecutor(64) as checks:  # id reads are latency-bound: 16 planned 1,330 shards in ~24 min
         for corpus in args.corpora:
             names = [name for name in shards(corpus) if not args.only or re.search(args.only, name)]
+            if corpus in counts:
+                names = spread(names, counts[corpus])
             done = [frozenset(pc.unique(pa.concat_arrays([pq.read_table(path, columns=["id"])["id"].combine_chunks()
                                                           for path in paths.values()])).to_pylist()) if paths else None
                     for paths in (written(args.root, corpus, name) for name in names)]
             ids = checks.map(lambda item: shard_ids(corpus, item[0]) if item[1] is not None else [], zip(names, done))
             todo = [(corpus, name, shard_done or frozenset()) for name, shard_done, shard in zip(names, done, ids)
                     if shard_done is None or any(row not in skip and row not in shard_done for row in shard)]
-            plan += todo[: args.shards]
+            plan += todo
     plan = interleave(plan)
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
-        f"{args.workers} workers, {len(skip):,} rows dropped pre-audio, gpu_hnr={gpu_hnr}")
+        f"{args.workers} workers, {len(skip):,} rows skipped, gpu_hnr={gpu_hnr}")
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"),
                              initializer=worker, initargs=(gpu_hnr,)) as pool:
         pool.submit(int).result()

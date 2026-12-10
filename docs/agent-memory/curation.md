@@ -1,11 +1,11 @@
 # Curation
 
-Read when touching `training/finetune/curate.py`, `curate_audio.py`, `speaker_ane.py`, `training/audio/bandwidth.py`,
-a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: which rows of the
-current training data each direction leaves out, by the 40k data-quality plan, and the measures
-behind it.
+Read when touching `training/finetune/curate.py`, `curate_audio.py`, `curate_mac.sh`, `speaker_ane.py`,
+`training/audio/bandwidth.py`, a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: which
+rows of the current training data each direction leaves out, by the 40k data-quality plan (Tier 1, and the decay's
+Tier 2), and the measures behind it.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [The 40k caches](#the-40k-caches) · [Gates](#gates) · [Audio](#audio) ·
-[Results](#results) · [State](#state) · [Running](#running)
+[Tier 2](#tier-2) · [Results](#results) · [State](#state) · [Running](#running)
 
 ## Decision
 
@@ -44,8 +44,8 @@ plan's Tier 1 ([01](../upstream_3b_plan/01_data_and_curation.md) section 6) on w
 - `Vietnamese letters`, in `vi-en`: an `en_asr` with Vietnamese letters `text_en` lacks (a lead-in the TTS spoke in
   Vietnamese, or a name; the cache build's rule before 2026-12-08).
 - The same rows' real clips stay fit as repeat-row targets and pairs: the other direction meets `clean` only. No
-  other Tier 1 gate is applied to them yet: no audio measures (voice match, HNR, target band, two speakers), no
-  duplicate or speaker cap but the cleaning's.
+  other Tier 1 gate is applied to them: no audio gate (voice match, HNR, target band, two speakers; only a sample is
+  measured, for [Tier 2](#tier-2)), no duplicate or speaker cap but the cleaning's.
 - Which rows train is the run's folders: `--cache-dir` `yodas`, `yodas_more`, `yodas2`, `vietspeech` (`vi-en`, real
   VI → TTS EN) and `en-vi/yodas_en` (`en-vi`, real EN → TTS VI). Their pairs, `en-vi/yodas`, `en-vi/yodas_more`,
   `en-vi/yodas2`, `en-vi/vietspeech` and `yodas_en`, go in `--pair-cache-dir`, read for their text only, so no TTS
@@ -102,13 +102,15 @@ of every script: Arrow's `\w` is ASCII's, and had read "mẹ ơi" and "mè ơi" 
 ## Audio
 
 `curate_audio.py` measures every row not dropped in both directions by `PRE_AUDIO_GATES`, decoded
-as the cache build decodes it (`audio/decode.py`):
+as the cache build decodes it (`audio/decode.py`). A 40k source's rows serve [Tier 2](#tier-2) alone, so it skips
+those Tier 2 cannot keep in the direction they train (Tier 1 leaves them out there, or their CER is over Tier 2's),
+and measures a sample of shards (`--shards CORPUS=N`, spread evenly; the voiced part is `vi_audio` for yodas_en):
 
 - Bandwidth (`audio/bandwidth.py`, `bandwidth_hz`): HiFiTTS-2's estimate (highest frequency within
   50 dB of the Welch peak) at Mimi's 24 kHz, vectorized with `scipy.fft.rfft` (3–4× faster than
   `scipy.signal.welch`, 0 Hz max diff on 24/48 kHz real speech). Measured only for real recordings
-  that can be targets (`en_speech` and `vivoice`); skipped on `giga`, `pho` (`NEVER_TARGET = set(NOT_TARGETS)`)
-  and all TTS clips (`tts_bw_hz` is null).
+  (VietSpeech's 16 kHz too, so Tier 2's band gate keeps it out of `en-vi`); skipped on `giga`, `pho`
+  (`NEVER_TARGET = set(NOT_TARGETS)`) and all TTS clips (`tts_bw_hz` is null).
   - Why TTS is not gated on 10.5 kHz: VieNeu's natural energy above 10 kHz is ~4e-5
     ([vi-tts](vi-tts.md)). On 1.54M measured `en_speech` rows, VieNeu clips under 10.5 kHz had
     higher HNR (6.30 vs 5.89 dB), 3× fewer `<2 dB` clips (0.40% vs 1.23%), identical `speaker_sim`
@@ -118,13 +120,13 @@ as the cache build decodes it (`audio/decode.py`):
   `head`): clips right-padded to length buckets (`EMBED_BUCKETS_S`: 1 s steps to 6 s, then 2 s), masked
   frame-mean and float32 masked TSTP; on MPS a float16 trunk with every BatchNorm folded into its
   convolution (+14%, max diff 4e-7). Min cosine 0.994, median 0.9992 against each clip alone in
-  float32. Halves only for `vivoice` and `giga`.
+  float32. Halves only for `HALVES`, the YouTube and podcast corpora: `vivoice`, `giga` and the 40k's yodas sources.
   - Short clips read as two voices: under 0.40 on the 40k sources' kept rows (2,000 a source of yodas, yodas2,
     yodas_more, yodas_en; 2026-12-01, `/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/halves*.py`):
     31–42% of rows up to 4 s, 13–20% at 4–6 s, 6–12% at 6–8 s, 2–7% past 8 s (5–8% of hours in all; yodas_more
     most). One voice by construction: Common Voice's readers (cv27-00029, 3,000 clips) 3.0% at 4–6 s and under 1%
-    from 6 s, VieNeu's clones of them 15.8% up to 4 s and 5.2% at 4–6 s. So the gate cannot yet cover the plan's
-    2–5 s turns without a length rule, and was not run before voicing.
+    from 6 s, VieNeu's clones of them 15.8% up to 4 s and 5.2% at 4–6 s. So Tier 2's gate takes recordings of 6 s
+    or more only.
   - Mac (`--ane`): ~72% of each chunk's audio runs on the Neural Engine (`speaker_ane.py`) beside MPS,
     in fixed-shape float16 Core ML programs, one per bucket (with enumerated shapes Core ML left the
     ResNet off the Neural Engine: ~520 s of audio/s, slower than the CPU alone; fixed shapes ~2,850),
@@ -154,8 +156,58 @@ as the cache build decodes it (`audio/decode.py`):
   pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3-4x), offloads HNR to GPU,
   and halves IPC traffic.
 - Synthetic voices: every viVoice row and the new sources' are scored (`<source>/synth/<shard>.parquet`,
-  `synth_score` under `synth.SYNTH_BELOW` is synthetic; [data-40k](data-40k.md#cleanup)). viVoice: 20.9% of its rows,
-  not yet a gate here; the new sources' flagged rows are dropped before translation.
+  `synth_score` under `synth.SYNTH_BELOW` is synthetic; [data-40k](data-40k.md#cleanup)). viVoice: 20.9% of its rows
+  (56,277), [Tier 2](#tier-2)'s `synthetic` gate, no Tier 1 gate; the new sources' flagged rows are dropped before
+  translation.
+
+## Tier 2
+
+`curate.py anneal` writes `curation_anneal.parquet`, the plan's Tier 2 ([01](../upstream_3b_plan/01_data_and_curation.md)
+section 6) for the WSD decay ([02](../upstream_3b_plan/02_sft_recipe.md) section 5), which runs on the 40k data and
+passes it instead of `curation-40k.parquet`: the same rows, columns and Tier 1 gates, then per direction on the rows
+Tier 1 keeps (names appended to `GATES`, so old codes keep their meaning). A direction's rows whose recording is its
+target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the quota.
+
+| Gate | Leaves out | Why |
+|---|---|---|
+| synthetic | viVoice rows its synth parts flag, both ways (56,277 of 269,350) | the plan's zero synthetic rows; the 40k sources' left before translation; GigaSpeech 2, PhoAudiobook and en_speech are not scored |
+| unmeasured | a row with no audio measures | Tier 2 is measured rows only: the 40k sources are measured in a sample |
+| anneal transcript | the recording's transcript CER over 0.10 (English) or 0.15 (Vietnamese); a null CER (en_speech) meets none | the plan's |
+| anneal two speakers | a recording of 6 s or more whose halves score under 0.40 | Tier 1's at any length for viVoice and GigaSpeech 2; under 6 s one voice reads as two too often ([Audio](#audio)) |
+| anneal voice | `speaker_sim` under 0.45 (or under a second of speech) | the plan's |
+| anneal band | a real target under 10.5 kHz | Tier 1's rule, on the 40k sources' real clips as repeat targets (and VietSpeech's 16 kHz in `en-vi`) |
+| anneal clarity | the target clip's HNR under 4.0 dB (the TTS's or the recording's, as `curate` picks), or under a second of speech | the plan's |
+| quota | a real-in row (the recording its source) past its corpus group's hours (`QUOTA_H`), in its id's blake2b order | each direction ~2,500 h; no ranking by quality, which would favour some voices |
+
+- Quotas, real-in hours: `vi-en` 1,100 yodas+yodas_more+yodas2 and 525 GigaSpeech 2 (spontaneous YouTube and podcasts,
+  65%), 300 PhoAudiobook and 200 viVoice (read and narrated, 20%), 375 VietSpeech (15%: single sentences, p50 3.7 s,
+  `vi-en`'s shortest clips); `en-vi` 1,250 yodas_en (spontaneous, 50%), 950 Libriheavy and 300 Common Voice (read;
+  Common Voice's many speakers and accents at 300 h, not its ~10% of the read hours). The epoch before the decay trained
+  mostly on yodas_en's spontaneous English (14,602 h): an all-read `en-vi` decay would regress it unseen, the
+  validation sets being read speech, so Tier 2 needs the 40k sources' measured sample.
+- Not in it: the plan's `mt_qe` (not scored), its 2–5 s short-turn slices (none built), a speaker cap or duplicate gate
+  on the 40k rows beyond the cleaning's (2 h a video; the hash thins each channel evenly).
+- The sample (`--shards`: the i·L/N-th of a source's L shards) is sized by Tier 2's CER (it keeps 84% of yodas_en's
+  Tier 1 hours, 86% yodas, 74% yodas2, 70% yodas_more, 97% VietSpeech) and a check (2026-12-10, MPS): YODAS2
+  vi100-00000438, 998 rows: `speaker_sim` p10/50/90 0.45/0.62/0.71, VieNeu English HNR p50 6.5 dB, 91% of the hours
+  pass `vi-en`; yodas_en, 1,200 rows of 0100 and of 0213: `speaker_sim` p50 0.51 and 0.49 (VieNeu's Vietnamese of
+  English voices), 65% and 62% pass `en-vi`. Scripts, logs, measures: `/Volumes/data/hibiki-zero-evals/mac/tier2-2026-12-10/`.
+
+  | Source | Shards | Rows measured | Hours | Kept, expected | Embedding | Download |
+  |---|---:|---:|---:|---:|---:|---:|
+  | yodas_en | 66 of 335 | 965,931 | 2,393 | ~1,480 (62%) | 3.5 h | 102 GB |
+  | yodas2 | 380 of 1,437 | 291,896 | 728 | ~620 (85%) | 1.1 h | 41 GB |
+  | yodas | 20 of 80 | 193,436 | 538 | ~460 | 0.8 h | 35 GB |
+  | yodas_more | 22 of 80 | 62,285 | 153 | ~130 | 0.2 h | 20 GB |
+  | vietspeech | 18 of 27 | 424,999 | 500 | ~425 | 0.8 h | 24 GB |
+
+  ~6.6 h of embedding at ~1,370 s of padded audio a second; the downloads (221 GB, ~9 MB/s on average) overlap it.
+- Dry run (2026-12-10, first data and the check's rows; 170 s, 8.2 GB peak, `nice -n 19`, log in that folder): the first
+  data's quotas met (GigaSpeech 2 had 3,279 h, PhoAudiobook 823, viVoice 329, Libriheavy 5,356, Common Voice 573),
+  `vi-en` 1,027 h of 2,500, `en-vi` 1,252; repeat targets kept 4,055 h `vi-en` (en_speech), 270 h `en-vi` (viVoice).
+- Open: the overnight pass ([Running](#running)), `anneal`, its upload to the Hub (`curation/`, which `box.py prepare`
+  fetches) and whether each quota is met: VietSpeech comes last, so a short night cuts it (a rerun resumes); under
+  ~52% passing, yodas_en's quota comes short (its rate rests on 2,400 rows).
 
 ## Results
 
@@ -163,9 +215,6 @@ Final gate run (2026-11-30, every row measured): VI→EN **12,096 h** kept, EN�
 (tables in [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md#3-existing-data-curation-curationparquet--done); the partial run of 2026-11-29 had 12,512 h and 7,858 h).
 
 ## State
-
-Done (2026-11-30): the audio pass measured every row the pre-audio gates keep, and `gate` wrote the
-final `curation.parquet`.
 
 - The 40k caches' curation (2026-12-09, [The 40k caches](#the-40k-caches)): in `/Volumes/data/datasets/curation/`,
   `rows-40k.parquet` (501 MB, 10,332,469 voiced rows, as many as each source's voicing) and `curation-40k.parquet`
@@ -175,49 +224,37 @@ final `curation.parquet`.
   `curation/curation-40k.parquet`, commit `83cc8f7`, checked by sha256. Ids are unique across the table, and
   `rows.curated_out` leaves out 3,597,484 rows `vi-en` and 6,352,953 `en-vi`. A run on the 40k caches passes it as
   `--curation`; one on the first data alone keeps the same rows with it.
-- `/Volumes/data/datasets/curation/`: `rows.parquet`, `curation.parquet` (md5
+- The first data's audio pass measured every row its pre-audio gates keep (2026-11-30).
+  `/Volumes/data/datasets/curation/`: `rows.parquet`, `curation.parquet` (md5
   `1d20a6910421749fbfed1095da7d9776`, 8,778,364 rows, gated at `2b6b70d`), `measures/` (`en_speech`
   2,937 files, `vivoice` 796, `pho` 333, `giga` 228; 7,232,941 rows), the logs, and the box's in
   `box-62513802/`. The box holds nothing of it.
-- On the Hub, beside the caches: `huybik/hibiki-zero-vi-full-sft` (dataset), `curation/`:
-  `curation.parquet`, `rows.parquet` and `measures.tar` (the `measures/` tree), commit `553679a`,
-  checked by sha256.
-- The Mac's last run (`curate_mac.sh`, 10 workers): 854 shards (432 revisits), 16:18-22:34 on
-  2026-11-30; ~216 rows/s on GigaSpeech 2 (embedding 97-99% of the time), ~75 rows/s on
-  Libriheavy with viVoice revisits. A network outage (DNS down from 15:26) had stopped the run
-  before it.
-- A rerun measures only rows `measures/` lacks: a revisit (rows a changed gate now keeps in a
-  measured shard) goes into `<shard>.<n>.parquet`. It downloads its whole shard's audio (~240 MB a
-  Libriheavy shard) and embeds little, so `interleave` spreads revisits among the new shards, whose
-  embedding hides their downloads (in a run of them, the first start waited 363 s on the Hub for 109
-  PhoAudiobook revisits).
-- Downloads: a shard read for its audio comes whole in one curl stream into memory (`hub.read_file`),
-  not by column ranges (`read_columns`, ~11 MB/s a stream: the Libriheavy stretch waited on the Hub
-  42% of the time at ~15 MB/s in all). The Mac's line gives one stream ~31 MB/s and parallel ranges
-  less (8: 23 MB/s), so more streams cannot pass ~30-45 MB/s; a new Libriheavy shard with a revisit
-  beside it needs ~35 MB/s, GigaSpeech 2's ~14. Planning reads the measured shards' ids 64 at a time
-  (16 took ~24 min). The pass reads through pyarrow's system memory pool: the default (mimalloc on
+- On the Hub, beside the caches: `huybik/hibiki-zero-vi-full-sft` (dataset), `curation/`: `curation.parquet`,
+  `rows.parquet` and `measures.tar` (the `measures/` tree), commit `553679a`, checked by sha256.
+- The first data's pass (`curate_mac.sh`, 10 workers): ~216 rows/s on GigaSpeech 2 (embedding 97-99% of the time),
+  ~75 rows/s on Libriheavy with viVoice revisits.
+- A rerun measures only rows `measures/` lacks: a revisit (rows a changed gate now keeps in a measured shard) goes
+  into `<shard>.<n>.parquet`. It downloads its whole shard's audio and embeds little, so `interleave` spreads revisits
+  among the new shards, whose embedding hides their downloads (109 PhoAudiobook revisits in a row waited 363 s).
+- Downloads: a shard read for its audio comes whole in one curl stream into memory (`hub.read_file`), not by column
+  ranges (`read_columns`, ~11 MB/s a stream: the Libriheavy stretch waited on the Hub 42% of the time). The Mac's line
+  gives one stream ~31 MB/s and parallel ranges less (8: 23 MB/s), so more streams cannot pass ~30-45 MB/s; a new
+  Libriheavy shard with a revisit beside it needs ~35 MB/s, GigaSpeech 2's ~14. Planning reads the measured shards'
+  ids 64 at a time (16 took ~24 min). The pass reads through pyarrow's system memory pool: the default (mimalloc on
   macOS) kept what it freed (6 shard reads: 234 MB to 1.7 GB held, the system pool ~280 MB).
-  Speech is 0.9 of each clip's duration (an assumption) with the 2.0 s bucket padding (Libriheavy
-  +10%, GigaSpeech 2 +28%: its clips are short, median 2.8 s), at the measured ~1,370 s of padded
-  audio a second. GigaSpeech 2 downloads 211 GB (228 shards of 0.92 GB, both parts).
-- Memory on the Mac (2026-11-30, Libriheavy, flat over 10 min): the main process ~9 GB at 640 s
-  MPS batches (5.2 GB of it MPS cache) and 10 workers ~4.6 GB, with ~9 GB wired (MPS, Neural
-  Engine); at `voice_scores.BATCH_S` 320 and 6 workers, ~7 GB + ~2.7 GB and ~6.5-7.5 GB wired, at
-  the same rows/s (119 against 127). Workers measure ~300 rows/s at 10, the embedding takes ~120.
-  The footprints hid most of it: macOS's malloc keeps freed blocks of its medium zone (32 KB-8 MB:
-  each row's audio bytes, the workers' int16 clips) and its large cache resident, outside every
-  footprint, and under pressure compressed them rather than dropping them. Killing a 6-minute
-  pass (6 workers, 320 s) freed 28.4 GB of anonymous and compressed memory against 10.4 GB of
-  footprints; with `MallocMediumZone=0 MallocLargeCache=0` 5.3 GB against 5.7 GB, at ~111 rows/s
-  against ~127 (`MallocLargeCache=0` alone: 20.9 GB). Per process it is bounded (a process parsing
-  shards held ~3 GB after 24 parses and after 72), but it adds up over 8-12 processes. Not a leak
-  of the downloads, the MPS embedding or the Neural Engine, each of which held memory flat alone.
-  Before the fix, the pass beside the user's Chrome test sessions (~25-30 GB) thrashed: swap grew
-  ~3 GB/min to 81 GB and the Mac hung (watchdog panic, 2026-11-29 23:32). `curate_mac.sh` sets
-  both malloc variables and pauses the pass under memory pressure. With them a worker holds ~145 MB
-  (was ~460), so the script runs 10 again: at 6 the workers were the bottleneck (Libriheavy: 26% of
-  the pass waiting on them, 62% embedding, 12% on the Hub; ~70 rows/s).
+- Sizing a pass: speech is 0.9 of each clip's duration (an assumption), padded to its bucket (Libriheavy +10%,
+  GigaSpeech 2 +28%: median 2.8 s), at the measured ~1,370 s of padded audio a second.
+- Memory on the Mac (2026-11-30, Libriheavy, flat over 10 min): the main process ~9 GB at 640 s MPS batches (5.2 GB
+  of it MPS cache), 10 workers ~4.6 GB, ~9 GB wired (MPS, Neural Engine); at `voice_scores.BATCH_S` 320 and 6 workers
+  ~7 + ~2.7 GB and ~7 GB wired at the same rows/s. Workers measure ~300 rows/s at 10, the embedding takes ~120. The
+  footprints hid most of it: macOS's malloc keeps freed blocks of its medium zone (32 KB-8 MB: rows' audio bytes, the
+  workers' int16 clips) and its large cache resident outside every footprint, compressed under pressure rather than
+  dropped: killing a 6-minute pass freed 28.4 GB against 10.4 GB of footprints, with `MallocMediumZone=0
+  MallocLargeCache=0` 5.3 GB against 5.7 GB at ~111 rows/s against ~127. Bounded per process (~3 GB after 24 shard
+  parses and after 72), it adds up over 8-12 processes; the downloads, the MPS embedding and the Neural Engine each
+  held memory flat alone. Before the fix the pass beside the user's Chrome sessions (~25-30 GB) swapped 81 GB and hung
+  the Mac (2026-11-29). `curate_mac.sh` sets both malloc variables and pauses the pass under memory pressure; a worker
+  then holds ~145 MB (was ~460), so it runs 10 (at 6 the workers were the bottleneck: ~70 rows/s on Libriheavy).
 - Speed levers: all four the handover listed are in (finer buckets, BatchNorm folded, GigaSpeech 2's
   whole from its halves, the Neural Engine), and `nice -n 10`. Untried: channels-last on MPS.
 - Open for the user: whether VieNeu targets get the 10.5 kHz band gate back ([Audio](#audio)
@@ -232,6 +269,8 @@ python -m training.finetune.curate patch-broken --dir /Volumes/data/datasets/cur
 python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation-40k.parquet  # see below
 python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
   --measures /Volumes/data/datasets/curation/measures                                  # ~6 min
+python -m training.finetune.curate anneal --dir /Volumes/data/datasets/curation \
+  --measures /Volumes/data/datasets/curation/measures                                  # ~3 min
 ```
 
 - `read` and `read-40k` need `HF_TOKEN_AN` (the tranche repo is gated); `patch-broken` adds/refreshes `broken`
@@ -240,19 +279,21 @@ python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
 - `gate` reads `rows.parquet` and `rows-40k.parquet` and writes `curation-40k.parquet`; `curation.parquet`, the first
   data's alone, is no longer written. On the Mac it took 344 s and 16.5 GB at its peak (2026-12-09, `nice -n 19`; the
   first data's gates alone ~130 s). Without `--measures` (or with an empty measures directory) it applies pre-audio gates only.
+- `anneal` reads `curation-40k.parquet`, the measures and viVoice's synth parts (`HF_TOKEN_AN`): [Tier 2](#tier-2).
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `rows-40k.parquet` (501 MB),
   `curation.parquet` (54 MB), `curation-40k.parquet` (119 MB), `measures/<corpus>/<shard>.parquet` and logs.
-- The audio pass on the Mac, from the main checkout (`code/`): `training/finetune/curate_mac.sh`
-  (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the whole pass, 2026-11-29;
-  [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
+- The audio pass on the Mac, from any checkout (it reads the main one's `.env`), its arguments `curate_audio`'s:
+  `training/finetune/curate_mac.sh` (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the first data's
+  whole pass, 2026-11-29; [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
   `kern.memorystatus_vm_pressure_level` is above normal and resumes it after 5 min at normal, logging
   both. A pass that fails after measuring a shard starts again 5 min later (a network outage on
   2026-11-30 outlasted the Hub retries' 31 min and stopped it); one that fails before any stops it. Its PID is in `audio-mac.pid`; `kill` it to stop the pass, never `pkill -f`:
 
   ```bash
-  nohup training/finetune/curate_mac.sh > /dev/null 2>&1 &
+  nohup training/finetune/curate_mac.sh --corpora yodas_en yodas2 yodas yodas_more vietspeech \
+    --shards yodas_en=66 yodas2=380 yodas=20 yodas_more=22 vietspeech=18 > /dev/null 2>&1 &   # Tier 2's sample, ~7 h
   ```
 
-  It plans for ~10 min (each measured shard's ids from the Hub), converts the Neural Engine programs
+  It plans for a minute or two (~10 min with many measured shards: their ids from the Hub), converts the Neural Engine programs
   into `weights/coreml/` the first time (~1 min), then logs a line a shard. A rerun measures only the
   rows `measures/` lacks; delete any `measures/*/*.tmp` a stop left first.
