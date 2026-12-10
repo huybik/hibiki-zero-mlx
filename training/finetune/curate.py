@@ -69,7 +69,8 @@ with every gate kept, then per direction on the rows it keeps, each on those the
     unmeasured           a row the audio pass has not measured: Tier 2 keeps measured rows alone
     anneal transcript    its recording's transcript CER over ANNEAL_MAX_CER of the recording's language
     anneal two speakers  a recording of ANNEAL_HALVES_FROM_S or more whose halves score under MIN_HALVES_SIM
-    anneal voice         a clone under ANNEAL_MIN_SPEAKER_SIM against its recording (or under a second of speech)
+    anneal voice         a clone under `anneal_voice_bar` against its recording (or under a second of speech):
+                         ANNEAL_MIN_SPEAKER_SIM from ANNEAL_VOICE_FULL_S, ANNEAL_VOICE_SLOPE less a second shorter
     anneal band          a real-recording target under MIN_TARGET_BW_HZ
     anneal clarity       the target clip's HNR under ANNEAL_MIN_TARGET_HNR_DB, or under a second of speech
     quota                a real-in row (the recording its source) past its corpus group's hours in QUOTA_H, in the
@@ -147,6 +148,10 @@ ANNEAL_GATES = ["synthetic", "unmeasured", "anneal transcript", "anneal two spea
                 "anneal clarity", "quota"]
 ANNEAL_MAX_CER = {"en": 0.10, "vi": 0.15}  # the recording's transcript against its ASR, by the recording's language
 ANNEAL_MIN_SPEAKER_SIM = 0.45
+# Short clips' embeddings score lower (yodas_en's p50 0.39 at 2-3 s, 0.53 over 12 s): a bar falling with the length
+# leaves out about the share 0.45 does at 8 s or more at every length (curation.md#tier-2).
+ANNEAL_VOICE_FULL_S = 8.0
+ANNEAL_VOICE_SLOPE = 0.02  # a second
 ANNEAL_MIN_TARGET_HNR_DB = 4.0
 # Under 6 s one voice's halves score under MIN_HALVES_SIM too often (13-20% at 4-6 s, curation.md#audio).
 ANNEAL_HALVES_FROM_S = 6.0
@@ -568,6 +573,11 @@ def over_quota(table: pa.Table, seconds: np.ndarray, rows: np.ndarray, quotas: d
     return out
 
 
+def anneal_voice_bar(seconds: np.ndarray) -> np.ndarray:
+    """The `speaker_sim` a clone of a recording of `seconds` needs in Tier 2."""
+    return ANNEAL_MIN_SPEAKER_SIM - ANNEAL_VOICE_SLOPE * np.maximum(0.0, ANNEAL_VOICE_FULL_S - seconds)
+
+
 def anneal(table: pa.Table, measures: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Tier 2's gates (the module's docstring) on a Tier 1 curation `table` (`gate`'s): each row's first gate in GATES
     for vi-en and for en-vi, Tier 1's kept as they are, and whether the audio pass measured the row. A direction's
@@ -590,7 +600,7 @@ def anneal(table: pa.Table, measures: Path) -> tuple[np.ndarray, np.ndarray, np.
         with np.errstate(invalid="ignore"):  # NaN: under a second of speech, or a measure of no use (null)
             leave_out(gate, "anneal two speakers",
                       (seconds >= ANNEAL_HALVES_FROM_S) & (audio["halves_sim"] < MIN_HALVES_SIM))
-            leave_out(gate, "anneal voice", ~(audio["speaker_sim"] >= ANNEAL_MIN_SPEAKER_SIM))
+            leave_out(gate, "anneal voice", ~(audio["speaker_sim"] >= anneal_voice_bar(seconds)))
             leave_out(gate, "anneal band", real_target & (audio["real_bw_hz"] < MIN_TARGET_BW_HZ))
             leave_out(gate, "anneal clarity", ~(hnr >= ANNEAL_MIN_TARGET_HNR_DB))
         leave_out(gate, "quota", over_quota(table, seconds, ~real_target & (gate == 0), QUOTA_H[direction]))

@@ -3,7 +3,7 @@ need the audio ([curation](../../docs/agent-memory/curation.md#audio)), on CUDA 
 
     python -m training.finetune.curate_audio --root /workspace/curate --curation curation-40k.parquet
         [--corpora en_speech vivoice pho giga yodas ...] [--shards CORPUS=N ...] [--only REGEX] [--workers N]
-        [--device cuda|mps] [--ane]
+        [--under-s S] [--device cuda|mps] [--ane]
 
 For each shard (the EN-VI dataset's at `EN_VI_REVISION`, its English recording and its VieNeu
 Vietnamese; a tranche shard's segments part, its recording, and its voiced part, `en_audio` of a
@@ -23,7 +23,8 @@ with both clips:
 The 40k sources' rows serve Tier 2 alone (`curate.py anneal`), so the pass skips those it cannot
 keep in the direction they train (their recording the source): Tier 1 leaves them out there, or
 their CER is over Tier 2's. `--shards CORPUS=N` measures N of a corpus's shards spread evenly over
-them, a sample (the 40k sources') or a profile.
+them, a sample (the 40k sources') or a profile; `--under-s S` only the rows whose recording is shorter than S (Tier
+2's short turns beyond the sample).
 
 Speed (see the curation note's Audio section):
 - Skips rows dropped by `PRE_AUDIO_GATES` in BOTH directions, `tts_bw_hz` everywhere, and real
@@ -65,7 +66,8 @@ from training.audio.decode import Rejected, decode
 from training.audio.hnr import hnr_db
 from training.finetune import voice_scores
 from training.finetune.curate import (HALVES, NOT_TARGETS, PARTS, PRE_AUDIO_GATES, SOURCES_40K, TRANCHE, VIETNAMESE,
-                                      en_speech_shards, hub_files, over_anneal_cer, parts_40k, tranche_shards)
+                                      en_speech_shards, hub_files, over_anneal_cer, parts_40k, recording_s,
+                                      tranche_shards)
 from training.hub import read_columns, read_file
 from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.tranche import repo
@@ -338,6 +340,8 @@ def main() -> None:
     parser.add_argument("--shards", nargs="+", default=[], metavar="CORPUS=N",
                         help="N shards of CORPUS spread evenly over its shards (a sample or a profile)")
     parser.add_argument("--only", help="a regex a shard's name must match (a profile)")
+    parser.add_argument("--under-s", type=float,
+                        help="measure only rows whose recording is shorter than this many seconds")
     parser.add_argument("--workers", type=int, default=max(1, int(cpu_budget()) - 2))
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--ane", action="store_true",
@@ -347,7 +351,7 @@ def main() -> None:
     if unknown := set(counts) - set(args.corpora):
         parser.error(f"--shards names corpora --corpora lacks: {sorted(unknown)}")
     gpu_hnr = torch_device_type(args.device) == "cuda"
-    gates = pq.read_table(args.curation, columns=["id", "corpus", "cer", "vi_en", "en_vi"])
+    gates = pq.read_table(args.curation, columns=["id", "corpus", "cer", "vi_en", "en_vi", "en_s", "vi_s"])
     pre = pa.array(sorted(PRE_AUDIO_GATES))
     both_dropped = pc.and_(
         pc.is_in(gates["vi_en"].cast(pa.string()), pre),
@@ -358,7 +362,8 @@ def main() -> None:
     trained_out = np.where(np.isin(row_corpus, VIETNAMESE), left_out["vi_en"], left_out["en_vi"])
     tier2_out = np.isin(row_corpus, SOURCES_40K) & (
         trained_out | over_anneal_cer(row_corpus, gates["cer"].to_numpy(zero_copy_only=False)))
-    skip = set(gates["id"].filter(pa.array(both_dropped | tier2_out)).to_pylist())
+    too_long = recording_s(gates) >= args.under_s if args.under_s else np.zeros(len(row_corpus), dtype=bool)
+    skip = set(gates["id"].filter(pa.array(both_dropped | tier2_out | too_long)).to_pylist())
     plan = []
     with ThreadPoolExecutor(64) as checks:  # id reads are latency-bound: 16 planned 1,330 shards in ~24 min
         for corpus in args.corpora:
