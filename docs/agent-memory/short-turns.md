@@ -69,21 +69,24 @@ Each has 400 turns of 1–5 s and at least 3 words (`SHORT_MIN_WORDS`: a backcha
   archives 86 and 98, none of `giga-heldout/test`'s recordings, by its rules at `GIGA_SHORT_REVISION` (the tranche
   repo with every 40k source's text), and none whose transcript a training row says word for word (`words`): those
   rows' machine English (the reference) was trained. GigaSpeech 2's terms keep it in the private
-  `huybik/hibiki-zero-vi-real-restricted`, under `eval/giga-heldout/`; `box.py prepare` fetches it.
+  `huybik/hibiki-zero-vi-real-restricted`, under `eval/giga-heldout/`; `box.py prepare` fetches it. Built
+  2026-12-10: 400 of 3,025 candidates, 261 recordings, 8,256 gated texts left out as said in training; median
+  3.8 s (31 under 2 s, 75 of 2–3, 118 of 3–4, 176 of 4–5).
 - `yodas-en/short.jsonl` (EN→VI): whole caption runs (a turn: words starting at most 1 s apart, the words around
   it more, with no tag between; the silence is shorter by the last word's length; cut as the ingest cuts a run; the
   ingest's 2 s gave 65 turns in 79 videos), from YODAS3
   `data/en/audio/1000.tar` and on into `1001.tar` (the ingest took 0000–0334), in their order; Qwen3-ASR (`mlx-community/Qwen3-ASR-1.7B-8bit`, the ingest's model in MLX) must hear English within
   0.15 CER of the caption, its transcript is `text_en`, none shares a run with FLEURS en. `text_vi` is Opus 5.5's
-  translation through the Mac's local API: a reference no training row was made with. In the public `eval/`.
+  translation through the Mac's local API: a reference no training row was made with. In the public `eval/`. Built
+  2026-12-10 from 1000.tar alone: 400 of 707 turns heard in 604 videos, 266 videos, none in any 40k source's row ids;
+  median 3.1 s (64 under 2 s, 119 of 2–3, 118 of 3–4, 99 of 4–5), 7 words at the median.
 
-`box.py prepare` fails when a set `EVALS` names is not there after its downloads: upload both before a run at this
-commit, the decay's included.
+`box.py prepare` fails when a set `EVALS` names is not there after its downloads.
 
 ## State
 
-- 2026-12-10 23:20 UTC+7: both sets building on the Mac (`run.sh`; logs, the script at build:
+- 2026-12-10: both sets built on the Mac at `e1a64056` and on the Hub (logs, `run.sh`, the code at build:
   `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`); the `--under-s 5` pass on yodas_en since 22:36.
-- Before the decay launches: both sets on the Hub; then, after the pass, `curate.py anneal` again with the length's
+- Before the decay launches: after the pass, `curate.py anneal` again with the length's
   voice bar and its `curation_anneal.parquet` and `measures.tar` on the Hub's `curation/` (the one there is the flat
   bar's, [curation](curation.md#tier-2)), and the decay's rows loaded again from the manifests.
