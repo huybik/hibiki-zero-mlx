@@ -82,7 +82,11 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
 
 ## Runs
 
-(the 40k run: below once started)
+- `upstream_40k` (Connect E92): Modal app `ap-j6Wn9fDjNE5O7mxE4yvJlR`, started 2026-12-10 07:31 +07 at `1af6b2f`,
+  `train --hours 33` (deadline 2026-12-11 16:31 +07); pairs and logs on the Hub at each validation (every 9,000
+  updates, ~1 h). Check: `MODAL_PROFILE=connect modal app logs <app>`, the prefix's `val_log.jsonl`, and
+  `modal billing report --for today`. Then HF Jobs h200, `hf_job.sh upstream_40k <commit> 30` with `--timeout 30h`,
+  only once Modal's last segment has stopped.
 
 ## State
 
