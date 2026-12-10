@@ -101,7 +101,12 @@ SHORT_ROWS = 400
 SHORT_PER_RECORDING = 2
 SHORT_SEED = 0
 GIGA_SHORT_REVISION = "7e3e499c51e76cfe06d64f766234fdfc4805370b"  # repo.REPO, 2026-12-08: every 40k source's text
-YODAS_EN_SHORT = ("espnet/yodas3.1", "0f84863482334602de47c4bfe2ff8f0b1dd25a46", "data/en/audio/1000.tar")  # the ingest took 0000-0334
+# YODAS3's English tars the short turns come from, in order: the ingest took 0000-0334.
+YODAS_EN_SHORT = ("espnet/yodas3.1", "0f84863482334602de47c4bfe2ff8f0b1dd25a46",
+                  ("data/en/audio/1000.tar", "data/en/audio/1001.tar"))
+# A turn: words with no pause this long between them, one before and after (the ingest's 2 s, `yodas.RUN_GAP_S`, gave
+# 65 turns in the 1000 tar's first 79 videos).
+TURN_GAP_S = 1.0
 ASR_MLX = "mlx-community/Qwen3-ASR-1.7B-8bit"  # the ingest's Qwen3-ASR-1.7B, in MLX
 TRANSLATOR = "claude-opus-5-5"
 LOCAL_API = "http://127.0.0.1:8787"  # the Mac's Claude API (~/.local/share/claude-local-api)
@@ -460,8 +465,8 @@ def build_giga_short(out_dir: Path) -> None:
 
 
 def short_turns(meta: dict, webm: bytes) -> list[dict[str, Any]]:
-    """A YODAS3 video's whole caption runs of SHORT_S (a turn between pauses of `yodas.RUN_GAP_S` or tags), each cut as
-    the ingest cuts a run (`yodas.cut_run`), at most SHORT_PER_RECORDING, tried in an order drawn from the video's id."""
+    """A YODAS3 video's whole caption runs of SHORT_S (a turn between pauses of TURN_GAP_S or tags), each cut as the
+    ingest cuts a run (`yodas.cut_run`), at most SHORT_PER_RECORDING, tried in an order drawn from the video's id."""
     import av
 
     from training.tranche import yodas
@@ -469,7 +474,7 @@ def short_turns(meta: dict, webm: bytes) -> list[dict[str, Any]]:
     words_, tags, tag_share = yodas.caption(meta)
     if not words_ or tag_share > yodas.MAX_TAG_SHARE:
         return []
-    runs = yodas.runs_of(words_, tags)
+    runs = yodas.runs_of(words_, tags, TURN_GAP_S)
     order = [k for k, run in enumerate(runs) if run[-1][0] - run[0][0] + yodas.TAIL_S[0] <= SHORT_S[1]]
     rng = random.Random(meta["id"])
     rng.shuffle(order)
@@ -523,7 +528,7 @@ def translate_claude(texts: list[str]) -> list[str]:
 
 
 def build_yodas_en_short(out_dir: Path) -> None:
-    """yodas-en/short: English turns (`short_turns`) from YODAS_EN_SHORT's tar, streamed in its order until
+    """yodas-en/short: English turns (`short_turns`) from YODAS_EN_SHORT's tars, streamed in their order until
     SHORT_ROWS are heard: Qwen3-ASR (ASR_MLX) hears each in English within yodas_en's max_cer of its caption, its
     transcript is text_en, and one sharing a run with FLEURS en is left out; text_vi is `translate_claude`'s."""
     import numpy as np
@@ -537,7 +542,7 @@ def build_yodas_en_short(out_dir: Path) -> None:
     model = load(ASR_MLX)
     grams = eval_grams(out_dir, "en")
     max_cer = repo.SOURCES["yodas_en"].max_cer
-    source, revision, path = YODAS_EN_SHORT
+    source, revision, paths = YODAS_EN_SHORT
     heard: list[dict[str, Any]] = []
     tried = videos = 0
 
@@ -551,30 +556,33 @@ def build_yodas_en_short(out_dir: Path) -> None:
                 heard.append(turn | {"text_en": text})
 
     pending: list[dict[str, Any]] = []
-    with HfFileSystem().open(f"datasets/{source}@{revision}/{path}", "rb", block_size=2**24) as stream, \
-            tarfile.open(fileobj=stream, mode="r|") as tar:
-        meta = None
-        for member in tar:
-            data = tar.extractfile(member).read()
-            if member.name.endswith(".json"):
-                meta = json.loads(data)
-                continue
-            if meta is None or Path(member.name).stem != meta["id"]:
-                raise ValueError(f"{path}: {member.name} has no metadata before it")
-            pending += short_turns(meta, data)
-            meta, videos = None, videos + 1
-            if len(pending) >= 64:
-                tried += len(pending)
-                hear(pending)
-                pending = []
-                print(f"yodas-en/short: {videos} videos, {len(heard)} of {tried} turns heard", flush=True)
-            if len(heard) >= SHORT_ROWS:
-                break
+    for path in paths:
+        if len(heard) >= SHORT_ROWS:
+            break
+        with HfFileSystem().open(f"datasets/{source}@{revision}/{path}", "rb", block_size=2**24) as stream, \
+                tarfile.open(fileobj=stream, mode="r|") as tar:
+            meta = None
+            for member in tar:
+                data = tar.extractfile(member).read()
+                if member.name.endswith(".json"):
+                    meta = json.loads(data)
+                    continue
+                if meta is None or Path(member.name).stem != meta["id"]:
+                    raise ValueError(f"{path}: {member.name} has no metadata before it")
+                pending += [turn | {"tar": path} for turn in short_turns(meta, data)]
+                meta, videos = None, videos + 1
+                if len(pending) >= 64:
+                    tried += len(pending)
+                    hear(pending)
+                    pending = []
+                    print(f"yodas-en/short: {videos} videos, {len(heard)} of {tried} turns heard", flush=True)
+                if len(heard) >= SHORT_ROWS:
+                    break
     if pending and len(heard) < SHORT_ROWS:
         tried += len(pending)
         hear(pending)
     if len(heard) < SHORT_ROWS:
-        raise RuntimeError(f"{path} gave {len(heard)} short turns, under {SHORT_ROWS}")
+        raise RuntimeError(f"{', '.join(paths)} gave {len(heard)} short turns, under {SHORT_ROWS}")
     rows = heard[:SHORT_ROWS]
     references = translate_claude([row["text_en"] for row in rows])
     audio_dir = out_dir / "yodas-en" / "audio"
@@ -587,7 +595,7 @@ def build_yodas_en_short(out_dir: Path) -> None:
         out.append({"id": f"yodas-en/short/{name}", "en_audio": repo_display_path(wav), "text_en": row["text_en"],
                     "text_vi": text_vi, "duration_s": round(len(row["clip"]) / yodas.RATE, 3), "doc": row["doc"],
                     "caption": row["caption"],
-                    "source_row": f"{source}@{revision[:8]}:{path}#{row['doc']}@{row['start_s']}-{row['end_s']}"})
+                    "source_row": f"{source}@{revision[:8]}:{row['tar']}#{row['doc']}@{row['start_s']}-{row['end_s']}"})
     print(f"yodas-en/short: {len(out)} rows from {len({row['doc'] for row in out})} of {videos} videos "
           f"({tried} turns tried)")
     write_rows(out_dir / "yodas-en" / "short.jsonl", out)
