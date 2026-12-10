@@ -185,9 +185,8 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
   Common Voice's many speakers and accents at 300 h, not its ~10% of the read hours). The epoch before the decay trained
   mostly on yodas_en's spontaneous English (14,602 h): an all-read `en-vi` decay would regress it unseen, the
   validation sets being read speech, so Tier 2 needs the 40k sources' measured sample.
-- Not in it: the plan's `mt_qe` (not scored), its 2–5 s short-turn slices (none built), a speaker cap or duplicate gate
-  on the 40k rows beyond the cleaning's (2 h a video; the hash thins each channel evenly), and a yodas row Tier 1
-  leaves out of `vi-en` (its English TTS broken) as an `en-vi` repeat target: the pass skips it, so it is unmeasured.
+- Not in it: `mt_qe` (not scored), 2–5 s turns (none built), a 40k speaker cap beyond the cleaning's 2 h a video (the
+  hash thins channels evenly), a yodas row out of `vi-en` (broken TTS) as `en-vi` repeat target (the pass skips it).
 - The sample (`--shards`: the i·L/N-th of a source's L shards) is sized by Tier 2's CER (it keeps 84% of yodas_en's
   Tier 1 hours, 86% yodas, 74% yodas2, 70% yodas_more, 97% VietSpeech) and a check (2026-12-10, MPS): YODAS2
   vi100-00000438, 998 rows: `speaker_sim` p10/50/90 0.45/0.62/0.71, VieNeu English HNR p50 6.5 dB, 91% of the hours
