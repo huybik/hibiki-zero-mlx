@@ -108,7 +108,18 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   Vietnamese clips meet the curation's `clean` gate only; `en-vi/vietspeech` is 16 kHz): EN→VI 451,136 repeat rows,
   1,087 h, 5.0% of 21,742 h, from 3,090,684 qualifying clips of 7,447 h, picked by id CRC across the folders (so
   ~49 h of them vivoice's); VI→EN unchanged, 15,574,926 rows (a manifest-only `rows.load_rows` of both sets
-  matched the trainer's counts). Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
+  matched the trainer's counts). Connect E93: Modal app `ap-lshE8NvyEj9H3ABCCAO1kE` from 13:19 +07 at `514d355`
+  (`--hours 29`), 2,592,024 streams, 271,749 updates, 0.37 s an update; validations take ~7 min. Each validation
+  (raw lines: `/Volumes/data/hibiki-zero-evals/modal-upstream_40k_rep-2026-12-10/`), against the 45,000 start:
+
+  | Update | Mean (11) | FLEURS vi / en | vi-rep / en-rep | TF VI→EN / EN→VI | End offset | vi-rep sim / HNR |
+  |---|---|---|---|---|---|---|
+  | 0 (45,000) | 39.64 | 40.62 / 41.97 | 43.03 / 65.68 | 3.380 / 2.227 | 4.0 / 3.1 s | 0.54 / 8.9 dB |
+  | 9,000 | 40.24 | 41.14 / 42.42 | 59.83 / 67.00 | 3.369 / 2.212 | 5.3 / 2.1 s | 0.58 / 8.2 dB |
+
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates; the Vietnamese repeat output's HNR fell
+  0.7 dB (its new targets are YouTube's, under `clean` alone; Tier 2 gates them for the decay).
+  Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
   decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
   - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749
     constant updates since upstream's model), seed 55, on the plan's Tier 2 (`curation_anneal.parquet`,
