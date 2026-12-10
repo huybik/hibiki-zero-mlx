@@ -16,7 +16,6 @@ from pathlib import Path
 
 from training.finetune import direction
 from training.finetune.eval_rows import (
-    EVAL_SET,
     ids_from_args,
     read_eval_sets,
     repeat_sets,
@@ -153,9 +152,10 @@ def main() -> None:
         **{field.name: getattr(args, field.name) for field in fields}
     )
     checkpoint_info = load_checkpoint_info(args)
-    names = [name for name in sets if any(row[EVAL_SET] == name for row in rows)]  # --ids may leave a set empty
+    names = list(sets)
     if direction.toggled(checkpoint_info.lm_config):  # its repeat sets too, as a toggle model's run validates it
-        repeat_names, repeats = repeat_sets(selecting_sets(names, rows), rows)
+        every_row = [row for set_rows in sets.values() for row in set_rows]
+        repeat_names, repeats = repeat_sets(selecting_sets(names, every_row), rows)
         names, rows = names + repeat_names, rows + repeats
 
     print(f"Loading Mimi on {device} from {repo_display_path(args.mimi_weight)}")

@@ -12,7 +12,7 @@
 #     "apt-get update -qq && apt-get install -y -qq curl > /dev/null && curl -fsSL \
 #      https://raw.githubusercontent.com/huybik/hibiki-zero-mlx/COMMIT/training/cloud/hf_job.sh | bash -s COMMIT 30 segment RUN"
 set -euo pipefail
-if [[ $# -lt 3 || ( $3 == segment && $# -lt 4 ) ]]; then  # before the setup's paid half hour
+if [[ $# -lt 4 || ( $3 != segment && $3 != grpo-profile ) ]]; then  # before the setup's paid half hour
   echo "usage: hf_job.sh COMMIT TIMEOUT_HOURS segment RUN | grpo-profile START [-- ARGS]" >&2
   exit 2
 fi
