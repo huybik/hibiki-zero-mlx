@@ -4,7 +4,7 @@
 The trainer saves a pair every --save-every steps, often enough to bound what a preemption loses;
 a pair is 37.5 GB, so while training runs only the pairs at its validation steps are uploaded.
 The final sync, once the training process has exited, uploads the newest pair whatever its step.
-Pruned files' storage is freed as they go (`purge_pruned`).
+The logs go up with each pair and on the final sync. Pruned files' storage is freed as they go (`purge_pruned`).
 """
 from __future__ import annotations
 
@@ -374,7 +374,8 @@ def sync_once(run_dir: Path, repo: str, final: bool) -> None:
     for step, stage in staged_pairs.items():
         if step != newest_pair or step < remote_latest:
             remove_stage(stage)
-    if newest_pair is not None and newest_pair > remote_latest:
+    uploaded_pair = newest_pair is not None and newest_pair > remote_latest
+    if uploaded_pair:
         stage = staged_pairs.get(newest_pair)
         if stage is None:
             _, model, trainer = next(pair for pair in wanted if pair[0] == newest_pair)
@@ -415,7 +416,9 @@ def sync_once(run_dir: Path, repo: str, final: bool) -> None:
             )
         upload_best(repo, stage, newest_best)
     pruned = prune_remote_best(repo) or pruned
-    if final:
+    # The logs go up with each pair too: a machine lost without its final sync (a preempted cloud container) then
+    # keeps every validation before the pair, and the resumed run validates the pair's own step again.
+    if final or uploaded_pair:
         sync_run_artifacts(run_dir, repo)
     # The final sync also frees what an interrupted prune or the logs it replaced left behind,
     # after the logs' upload, so a failed purge never keeps them off the Hub.

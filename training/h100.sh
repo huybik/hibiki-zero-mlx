@@ -4,6 +4,7 @@
 # its weights, `sizes`).
 #
 #   setup             a pinned .venv (free-threaded Python 3.14, Torch 2.15 on CUDA 13.4), then cpus
+#   install           the same .venv without the GPU checks or cpus: a container image's build
 #   cpus              the container's CPU quota into /etc/environment for every later shell; rerun
 #                     after a container restart, which rewrites the file
 #   preflight         GPU, driver, pins, memory, disk, upstream weights
@@ -59,9 +60,15 @@ require_empty_dir() {
 
 setup() {
   [[ "$(uname -s)" == Linux ]] || die "setup must run on the Linux GPU pod"
-  command -v uv >/dev/null || die "uv is required"
   require_cuda_driver
   require_gpu
+  install
+  cpus
+}
+
+install() {  # the pinned .venv alone, no GPU needed: setup's, and a container image's build (training/cloud/)
+  [[ "$(uname -s)" == Linux ]] || die "install must run on Linux"
+  command -v uv >/dev/null || die "uv is required"
   [[ ! -e "$VENV" ]] || die "refusing to reuse existing environment: $VENV"
   command -v cc >/dev/null && command -v cmake >/dev/null || die "a C compiler and cmake are required (source builds)"
   # Free-threaded Python 3.14, as every box env that can run it (environment.md). torch.compile loads Triton, which
@@ -99,7 +106,6 @@ setup() {
   uv pip freeze -p "$partial" > "$partial/h100-freeze.txt"
   mv "$partial" "$VENV"
   echo "Training environment installed in $VENV"
-  cpus
 }
 
 cpus() {
@@ -502,6 +508,9 @@ case "$command" in
   setup)
     setup
     ;;
+  install)
+    install
+    ;;
   cpus)
     cpus
     ;;
@@ -517,7 +526,7 @@ case "$command" in
     run training.finetune.grpo "$@"
     ;;
   *)
-    echo "usage: $0 setup|cpus|preflight|run RUN_NAME [ARGS...]|grpo RUN_NAME [ARGS...]" >&2
+    echo "usage: $0 setup|install|cpus|preflight|run RUN_NAME [ARGS...]|grpo RUN_NAME [ARGS...]" >&2
     exit 1
     ;;
 esac

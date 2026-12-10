@@ -1,0 +1,101 @@
+# The 3B's SFT on Modal and HF Jobs
+
+Read when touching `training/cloud/`, launching or watching a run on Modal or HF Jobs, or spending the Halo credits.
+Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layout) · [Bench](#bench) · [Runs](#runs) ·
+[State](#state)
+
+## Credits
+
+- The user (2026-12-09): "optimize ... training on h100, can use credits here if need
+  https://research-crafter.com/p/connect/credits. then start full training on new data on hugging face and modal
+  with best config"; spend approved for the speed loop (≤ $45), the manifest pass and the full run on the rest.
+- Research Crafter's `connect` project shares two compute accounts (`CRAFTER_PROJECT=connect crafter credits`):
+  Modal, $230 (`~/.modal.toml` profile `connect`, workspace bik-huynguyen; ~35 H100-h at list price) and HF Jobs,
+  $150 (huybik's token, `.env`'s `HF_TOKEN`; H200 $5/h, ~30 h). Launches outside Crafter's Lush spend the same
+  accounts but do not show on its board.
+- Both lines reach the Hub fast; unset the Mac's proxy variables before `modal` or `hf` (the CLI cannot reach
+  Modal through it).
+
+## Layout
+
+- `h100.sh install` builds the pinned .venv without a GPU (`setup` runs it after its GPU checks): the Modal image
+  runs it, HF Jobs runs `setup` in the job.
+- `training/cloud/box.py`, the container's side on either provider: `prepare` (upstream's files, the vi6k
+  tokenizer and init map from the recovery repo's `weights/`, the toggle's start built as `restart.sh` builds it,
+  `upstream_stable`'s 108,000 pair, `curation/*.parquet` and `eval/` from the cache repo, the noise bank), `bench`,
+  and `segment RUN --hours H` (restore the run from its recovery prefix as docs/finetune.md's replacement pod does,
+  `h100.sh run`, SIGTERM after H hours so the final sync uploads the newest pair; exit 3 then, 0 when the run ended).
+- `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
+  `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`
+  (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code)
+  and `segment` (`H100!`, a clone of the run's commit, its codes on an 800 GiB local disk). `train --hours H` sets a
+  deadline H hours on, the budget's: a segment runs to 22.5 h or the deadline and spawns the next while an hour is
+  left, and a preempted one (Modal restarts it on the same input) keeps the deadline. Its CPU and memory are
+  (request, limit), 8–16 cores and 64–192 GiB: Modal bills the larger of request and use, and 16 cores and 128 GiB
+  reserved would add ~40% to the H100's $4.29 an hour (2026-12-10).
+- `training/cloud/hf_job.sh`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W, 23-CPU quota, ~2 TB RAM
+  visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`, one `segment` to an
+  hour before the job's timeout (its third argument), so the timeout's kill never cuts the final sync.
+- One provider at a time on a run: h100.sh's lock holds one container, and two machines on one prefix would both
+  restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not), and a
+  prefix with `run.json` but no pair (a container lost before its first upload) continues from the start.
+
+## Bench
+
+`modal run training/cloud/modal_app.py::bench` (the autoresearch loop's `.auto/measure.sh`): `upstream_stable`'s
+command from its 108,000 pair and AdamW moments, constant 3e-6, 8,192-frame updates, 300 updates; real stream
+frames a second over updates 101–300, their loss and gradient norm (a seeded plan: the same batches every run), and
+`nvidia-smi` every 0.5 s (`--warm` ≥ 10, the first logged update). `--profile N` adds N updates under torch.profiler, their kernels by kind. A check
+(`.auto/checks.sh`) holds every variant to the same work and math: the measured updates' audio and text token counts
+equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi's peak within 1 GiB of it.
+
+- Baseline (2026-12-09, Modal H100 80GB HBM3, driver 620.70, 700 W, at `ec8f882`'s code): 18,909 frames/s,
+  0.400 s an update, loss 2.1995, gradient norm 6.095, peak 75.8 GiB, GPU 96.5% busy at 678 W; the Vast H100 SXM
+  read 19,062 on the tranche caches. A/A rerun: 18,834 (−0.4%), loss Δ3e-5, gradient norm Δ0.04%.
+- Profile of 10 updates (405 ms each under the profiler): kernels 391 ms; matmuls 239, the bf16 AdamW kernel 36.9
+  (475 launches; ~13 at HBM speed), compiled Triton 66.6 (the SiLU gating's backward ~19, near HBM speed), eager
+  elementwise and embedding backward 24.5, cuDNN flash attention 12.6, copies and memsets 10.6; the depformer's
+  16-step attention runs as bmm's on cuBLAS's 64x16 tiles (~15 of the matmuls).
+- The loop's levers (2026-12-09/10, each the same tokens, loss within 0.001), 18,909 → **20,962 frames/s (+10.9%)**,
+  0.36 s an update, peak 75.2 GiB, GPU 98.9% busy:
+  - bf16 AdamW's three roundings from one `tl.randint4x` draw an element (`bf16_adamw.py`): +3.6%, its kernel
+    36.9 → 19.6 ms (~70% of HBM speed for its 46 GB);
+  - the loss on the delayed timeline (`losses.scored_forward`: targets and masks shifted to the logits, not moshi's
+    per-codebook roll, NaN fill and stack of the [B, 16, T, 2,048] logits): 0.5 GiB less, its time hidden until the
+    next lever;
+  - no host sync in an update: +3.7%. moshi's conditioner copied the direction tokens from pageable memory (two
+    `.to(device)`; `direction.conditions` now pins them, non-blocking) and `audio_codebook_weights` built a tensor
+    from a list on the GPU: each stopped the CPU until the GPU caught up, so launches no longer ran ahead;
+  - the trunk's 33 embeddings summed in one compiled graph (`forward_trunk_hidden`, where moshi's `forward_text`
+    adds them one bf16 kernel at a time): +3.0%.
+- Tried and dropped: the depformer's 16-position attention as broadcast products (+20% time, +2.9 GiB: inductor
+  materializes them); inductor's `coordinate_descent_tuning` (−1.7%, 3.6 GiB less, compile 4 min longer); the
+  depformer's 16 inputs compiled (−0.5%); two elements a Philox draw (−1.2%).
+- Modal once placed the bench on an H100 at 1,385 MHz and 568 W (−11.8% for the same code): `sm_mhz` is a metric,
+  and a bench far under the usual ~1,630 MHz at ~690 W runs again before it counts.
+- Profile with the syncs gone (10 updates, 376 ms each under the profiler, before the compiled embeddings): kernels
+  369 ms; matmuls 247, compiled Triton 69, AdamW 19.8, cuDNN attention 12.9, the depformer's bmm's 16, embedding
+  backward and its `where` masks 9.7, copies 5.5. What is left outside the matmuls is ~1% a lever, about a bench's
+  cost each against a ~$200 run's 1%.
+- Startup (container to first update) 5–11 min, compile and the first 100 updates 2.5–8 min: a segment pays them
+  once a day.
+
+## Runs
+
+- `upstream_40k` (Connect E92): Modal app `ap-j6Wn9fDjNE5O7mxE4yvJlR`, started 2026-12-10 07:31 +07 at `1af6b2f`,
+  `train --hours 33` (deadline 2026-12-11 16:31 +07); pairs and logs on the Hub at each validation (every 9,000
+  updates, ~1 h). Check: `MODAL_PROFILE=connect modal app logs <app>`, the prefix's `val_log.jsonl`, and
+  `modal billing report --for today`. Then HF Jobs h200, `hf_job.sh upstream_40k <commit> 30` with `--timeout 30h`,
+  only once Modal's last segment has stopped.
+
+## State
+
+- 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN
+  teacher-forced loss 3.4007 → 3.4145, on main's training code as on this branch's. The cause: a run branched
+  from a pair (`--optimizer-state`) took the pair's peak rates, which `load_state_dict` restored, over its own.
+  Fixed in `checkpoints.load_optimizer_state`; after the fix both caches score the same at 10 and 20 (3.39774,
+  2.24228). No run was affected: `upstream_40k`, the bench and `restart.sh`'s student decays all branched at
+  their pair's own rates.
+
+- 2026-12-09: manifests built and pushed for every folder of `upstream_stable` and of the 40k caches (none had
+  one: the streaming refactor, #286, landed that day).

@@ -119,9 +119,9 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
   beside an older pair, then retrain S). A torn last log line, or one missing its newline, is
   rewritten on resume. The writer's thread is not a daemon, so a Python exception still finishes the
   pair being written; the launcher's TERM kills it, and the run resumes from the pair before. A
-  replacement pod has `val_log.jsonl` only if it restored the run's `artifacts/` (synced whenever
-  the training process exits); without it, the resumed step's validation runs again and may promote
-  it on sampling noise.
+  replacement pod has `val_log.jsonl` only if it restored the run's `artifacts/` (synced with each pair
+  and when the training process exits); a pair's upload starts before its step's validation ends, so a
+  run resumed from it validates that step again and may promote it on sampling noise.
 - `h100.sh run` refuses to continue unless the local `best.json` is at least as new as the
   recovery repo's newest `best/` marker: a resume without it would promote a worse checkpoint,
   and `hf_sync`, which keeps only the newest remote best, would replace the better one.
@@ -141,7 +141,9 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
     final sync, after the training process exits, uploads the newest pair whatever its step;
   - `best/`: the newest promoted model only;
   - `metadata/run_config.json` and `metadata/train_args.json`;
-  - logs, on the final sync only.
+  - logs (`artifacts/`), with each pair and on the final sync: a machine lost without its final
+    sync (a preempted cloud container keeps no disk) still has every validation before its last
+    pair on the Hub.
   It requires a public repo and a remote `run.json` byte-equal to the local `run_id.json`. It
   polls every 60 s and aborts after three failures.
 - **A rental about to end:** the final sync uploads a 3B run's newest pair and best (~50 GB), which

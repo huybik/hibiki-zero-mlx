@@ -274,13 +274,14 @@ def load_optimizer_state(optimizer: Any, trainer_path: Path, model_weight: Path,
     """Start a new run's optimizer from another run's pair (`trainer_path`, whose model file must
     be `model_weight`, under any name: a hard link counts) and return that pair's step. AdamW's
     moments continue, so a run branched from a pair needs no warmup (a decay from a constant
-    run's pair, train.py --schedule decay). The run's own betas and weight decay replace the
-    pair's; its learning rate is set at every step."""
+    run's pair, train.py --schedule decay). Every hyperparameter of its groups stays the run's own:
+    `load_state_dict` would bring back the pair's, its peak rates among them, which the loop's
+    schedule reads (a --lr 0 branch went on at the pair's 3e-6)."""
     checkpoint = torch.load(trainer_path, map_location="cpu", weights_only=False)
     model_path = trainer_path.parent / str(checkpoint["model"])
     if not model_path.is_file() or not os.path.samefile(model_path, model_weight):
         raise RuntimeError(f"{trainer_path.name} holds the moments of {checkpoint['model']}, not of {model_weight}")
-    kept = [{key: group[key] for key in ("betas", "weight_decay")} for group in optimizer.param_groups]
+    kept = [{key: value for key, value in group.items() if key != "params"} for group in optimizer.param_groups]
     optimizer.load_state_dict(checkpoint["optimizer"])
     for group, values in zip(optimizer.param_groups, kept, strict=True):
         group.update(values)

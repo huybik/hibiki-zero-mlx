@@ -16,7 +16,8 @@ too, as the user then allowed (`upstream_stable` runs `--bf16-adamw`, [upstream-
 ## Fast path
 
 `lm_training.install()` (run when `model` is imported) replaces six things in moshi 0.2.13
-with the same math on the same weights:
+with the same math on the same weights (the loss's own forward, `losses.scored_forward`, and the update's lack of
+host syncs: [cloud-sft](cloud-sft.md#bench)):
 
 - the causal attention mask becomes `is_causal=True` (flash);
 - grouped-query attention runs in SDPA (`enable_gqa`) instead of copying each key and value to 16

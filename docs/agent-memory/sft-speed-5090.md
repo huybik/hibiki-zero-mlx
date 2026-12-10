@@ -19,8 +19,10 @@ RTX 5090: 32 GB, sm_120, $0.511/h, ~515 W (2026-11-26, box 62513802). Full-model
   moments (`m`, `v`) in bf16 (8 bytes/param = **23.3 GiB** on 3B, **15.4 GiB** on student + 3B
   bf16 teacher), keeping 1D norms/scales/biases in fp32. A single fused Triton kernel runs each
   AdamW update in fp32 registers with fused gradient clipping (no separate grad-scaling pass or
-  host sync) and unbiased IEEE-754 stochastic rounding (`tl.randint`) back to bf16 for `p`, `m`,
-  and `v`, preserving fp32's full 8-bit exponent range so `v` never underflows to 0.
+  host sync) and unbiased IEEE-754 stochastic rounding back to bf16 for `p`, `m`, and `v`, preserving fp32's full
+  8-bit exponent range so `v` never underflows to 0. The three roundings take the words of one `tl.randint4x` draw an
+  element, where three `tl.randint` calls ran the whole Philox thrice (the 3B's update on the H100: 36.9 → 19.6 ms;
+  two elements a draw was slower, [cloud-sft](cloud-sft.md#bench)).
 - **50-step real-data parity** (PhoAudiobook `pho`, `lr=1e-5`, `batch_frames=4608`):
   - `fp32_adamw`: 17,790 fr/s, 24.48 GiB, `mean_last10=2.2132`;
   - `bf16_adamw`: 22,466 fr/s (+26%), 12.96 GiB, `mean_last10=2.2132` (`mean|diff|=0.00033`,
