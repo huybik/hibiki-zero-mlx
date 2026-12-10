@@ -283,7 +283,8 @@ python -m training.finetune.curate anneal --dir /Volumes/data/datasets/curation 
 - The audio pass on the Mac, from any checkout (it reads the main one's `.env`), its arguments `curate_audio`'s:
   `training/finetune/curate_mac.sh` (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the first data's
   whole pass, 2026-11-29; [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
-  `kern.memorystatus_vm_pressure_level` is above normal and resumes it after 5 min at normal, logging
+  `kern.memorystatus_vm_pressure_level` is critical and resumes it after 5 min below (not at warning, which the
+  stopped pass's own compressed memory held), logging
   both. A pass that fails after measuring a shard starts again 5 min later (a network outage on
   2026-11-30 outlasted the Hub retries' 31 min and stopped it); one that fails before any stops it. Its PID is in `audio-mac.pid`; `kill` it to stop the pass, never `pkill -f`:
 
