@@ -117,14 +117,19 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   |---|---|---|---|---|---|---|
   | 0 (45,000) | 39.64 | 40.62 / 41.97 | 43.03 / 65.68 | 3.380 / 2.227 | 4.0 / 3.1 s | 0.54 / 8.9 dB |
   | 9,000 | 40.24 | 41.14 / 42.42 | 59.83 / 67.00 | 3.369 / 2.212 | 5.3 / 2.1 s | 0.58 / 8.2 dB |
+  | 18,000 | 40.54 | 41.41 / 43.63 | 60.57 / 66.14 | 3.368 / 2.217 | 5.8 / 3.1 s | 0.57 / 7.8 dB |
+  | 27,000 | 40.34 | 40.96 / 43.18 | 57.80 / 66.93 | 3.411 / 2.206 | 4.0 / 2.1 s | 0.58 / 8.5 dB |
 
-  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates; the Vietnamese repeat output's HNR fell
-  0.7 dB (its new targets are YouTube's, under `clean` alone; Tier 2 gates them for the decay).
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and holds (57.8–60.6); the mean sits within
+  0.3 of 40.4 at the constant rate. The Vietnamese repeat output's HNR, 0.7 dB down at 9,000 (its new targets are
+  YouTube's, under `clean` alone; Tier 2 gates them for the decay), is 8.5 dB by 27,000.
   Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
   decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
   - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749
     constant updates since upstream's model), seed 55, on the plan's Tier 2 (`curation_anneal.parquet`,
-    [curation](curation.md)), pairs every 5,000, validations every 10,000, then averaged (above).
+    [curation](curation.md)), pairs every 5,000, validations every 10,000, then averaged (above). Its rows, loaded
+    from the manifests on the Mac as `train.py` loads them: 2,255,727, 5,083 source h (EN→VI 2,480 + 124 repeat, VI→EN
+    2,361 + 118), ~1.1 epochs at the 40k run's 57 rows an update, so its last ~8% replays the first streams.
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
     `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets), sized by a `grpo-profile` on the H200
     (`grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
