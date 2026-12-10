@@ -47,7 +47,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
   sync or an average. A run continues on its own commit (`run.json`; h100.sh refuses another), whose `hf_job.sh`
   may take the older `RUN COMMIT TIMEOUT` order (`upstream_40k_rep`'s, 514d355, does).
 - One provider at a time on a run: h100.sh's lock holds one container, and two machines on one prefix would both
-  restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not), and a
+  restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not; before
+  this commit `pair_steps` read a generator twice and the check never fired: 514d355's runs), and a
   prefix with `run.json` but no pair (a container lost before its first upload) continues from the start.
 
 ## Bench

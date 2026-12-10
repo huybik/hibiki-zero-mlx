@@ -100,8 +100,9 @@ def shards(corpus: str) -> list[str]:
 
 
 def spread(names: list[str], n: int) -> list[str]:
-    """`n` of `names` spread evenly over them, the first included."""
-    return [names[i * len(names) // n] for i in range(min(n, len(names)))]
+    """`n` of `names` (all of them if fewer) spread evenly over them, the first included, each once."""
+    n = min(n, len(names))
+    return [names[i * len(names) // n] for i in range(n)]
 
 
 def shard_ids(corpus: str, name: str) -> list[str]:

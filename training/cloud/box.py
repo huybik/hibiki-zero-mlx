@@ -149,7 +149,7 @@ def fetch_start(arguments: list[str]) -> None:
     for flag in ("--model-weight", "--optimizer-state", "--teacher-weight"):
         if flag not in arguments:
             continue
-        path = Path(arguments[arguments.index(flag) + 1])
+        path = Path(last_value(arguments, flag)[0])
         if not (REPO_ROOT / path).is_file():
             hf_hub_download(RUN_REPO, path.relative_to("weights").as_posix(), local_dir=REPO_ROOT / "weights")
 
@@ -324,6 +324,8 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
 
 def pair_steps(names: Iterable[str], prefix: str = "") -> set[int]:
     """The steps of the complete model and trainer pairs among file names (`prefix` the Hub's `checkpoints/`)."""
+    names = list(names)  # read twice: a generator would leave the second pass empty
+
     def steps(pattern: str) -> set[int]:
         return {int(match.group(1)) for name in names if (match := re.fullmatch(prefix + pattern, name))}
 
@@ -400,7 +402,7 @@ def average(run: str) -> None:
         hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *last_value(arguments, "--eval-pairs"),
              "--checkpoint", str(weight), "--config-path", *last_value(arguments, "--config-path"),
              "--batch-size", *last_value(arguments, "--eval-batch-size"), "--seed", *last_value(arguments, "--seed"),
-             "--out-dir", str(out / name)])
+             "--no-write-audio", "--out-dir", str(out / name)])
     HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"{run}/average",
                           allow_patterns=["*.safetensors", "*/metrics.json", "*/predictions.csv"],
                           commit_message=f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")

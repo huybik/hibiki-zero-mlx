@@ -557,6 +557,8 @@ def over_quota(table: pa.Table, seconds: np.ndarray, rows: np.ndarray, quotas: d
     out, grouped = np.zeros(len(rows), dtype=bool), np.zeros(len(rows), dtype=bool)
     for corpora, hours in quotas.items():
         members = np.nonzero(rows & np.isin(corpus, corpora))[0]
+        if np.isnan(seconds[members]).any():
+            raise RuntimeError(f"rows of {corpora} have no recording length: a quota could not count them")
         grouped[members] = True
         order = members[np.argsort([id_hash(row_id) for row_id in table["id"].take(pa.array(members)).to_pylist()],
                                    kind="stable")]
