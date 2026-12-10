@@ -162,12 +162,12 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
 | `fleurs-en/{dev,test}.jsonl` | 392, 641 | 1.04, 1.76 | English to Vietnamese: FLEURS `en_us` audio against the `vi_vn` text of its sentence (8 rows without one skipped); dev selects the English-to-Vietnamese side; not in `eval/` yet |
 | `en-vi-val-en/{cv27,libriheavy}.jsonl` | 360 | 1.04 | English to Vietnamese: `en-vi-val`'s rows with their English recordings; not in `eval/` yet |
 | `en-vi-val-en-noisy/{cv27,libriheavy}.jsonl` | 360 | 1.04 | `en-vi-val-en`'s clips under simulated recording conditions, for English to Vietnamese ([noisy-source](noisy-source.md#evaluation)); not in `eval/` yet |
+| `giga-heldout/short.jsonl`, `yodas-en/short.jsonl` | 400, 400 | | 1–5 s turns each way, at each validation after the 11 ([short-turns](short-turns.md#evaluation)) |
 
 - **Open: the user's own phone recordings** (conversational Vietnamese on a phone mic, 2–3 min
   monologues included, long enough to show whether the lag grows), the final gate before shipping.
-- FLEURS is quiet, `fleurs-en` most: its clips peak at a median −39.6 dBFS (191 of 392 under −40),
-  `fleurs-vi`'s at −14.5 (135 of 361 under −20), against −2 to −7 for `en-vi-val`, `en-vi-val-en`
-  and MultiMed-ST: [input level](#input-level).
+- FLEURS is quiet, `fleurs-en` most: its clips peak at a median −39.6 dBFS (191 of 392 under −40), `fleurs-vi`'s at
+  −14.5 (135 of 361 under −20), against −2 to −7 for `en-vi-val`, `en-vi-val-en` and MultiMed-ST: [input level](#input-level).
 - `giga-heldout` samples, with `random.Random(0)`, 1,000 rows of GigaSpeech 2 archives 86 and 98
   (`repo.SOURCES["giga"].heldout`; 572 and 428 rows from 366 recordings, clips 0.7–17.6 s, median
   3.38 s), from the rows `filters.vi_gate` keeps that share no run with the training text. Those

@@ -174,7 +174,7 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
 | unmeasured | a row with no audio measures | Tier 2 is measured rows only: the 40k sources are measured in a sample |
 | anneal transcript | the recording's transcript CER over 0.10 (English) or 0.15 (Vietnamese); a null CER (en_speech) meets none | the plan's |
 | anneal two speakers | a recording of 6 s or more whose halves score under 0.40 | Tier 1's at any length for viVoice and GigaSpeech 2; under 6 s one voice reads as two too often ([Audio](#audio)) |
-| anneal voice | `speaker_sim` under 0.45 (or under a second of speech) | the plan's |
+| anneal voice | `speaker_sim` under 0.45, 0.02 less a second under 8 s (or under a second of speech) | the plan's 0.45; short clips score lower, and 0.45 left out 69% of yodas_en's 2–3 s rows ([short-turns](short-turns.md)) |
 | anneal band | a real target under 10.5 kHz | Tier 1's rule, on the 40k sources' real clips as repeat targets (and VietSpeech's 16 kHz in `en-vi`) |
 | anneal clarity | the target clip's HNR under 4.0 dB (the TTS's or the recording's, as `curate` picks), or under a second of speech | the plan's |
 | quota | a real-in row (the recording its source) past its corpus group's hours (`QUOTA_H`), in its id's blake2b order | each direction ~2,500 h; no ranking by quality, which would favour some voices |
@@ -185,7 +185,7 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
   Common Voice's many speakers and accents at 300 h, not its ~10% of the read hours). The epoch before the decay trained
   mostly on yodas_en's spontaneous English (14,602 h): an all-read `en-vi` decay would regress it unseen, the
   validation sets being read speech, so Tier 2 needs the 40k sources' measured sample.
-- Not in it: `mt_qe` (not scored), 2–5 s turns (none built), a 40k speaker cap beyond the cleaning's 2 h a video (the
+- Not in it: `mt_qe` (not scored), English under 2 s (none cut: [short-turns](short-turns.md)), a 40k speaker cap beyond the cleaning's 2 h a video (the
   hash thins channels evenly), a yodas row out of `vi-en` (broken TTS) as `en-vi` repeat target (the pass skips it).
 - The sample (`--shards`: the i·L/N-th of a source's L shards) is sized by Tier 2's CER (it keeps 84% of yodas_en's
   Tier 1 hours, 86% yodas, 74% yodas2, 70% yodas_more, 97% VietSpeech) and a check (2026-12-10, MPS): YODAS2

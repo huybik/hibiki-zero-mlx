@@ -119,10 +119,17 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   | 9,000 | 40.24 | 41.14 / 42.42 | 59.83 / 67.00 | 3.369 / 2.212 | 5.3 / 2.1 s | 0.58 / 8.2 dB |
   | 18,000 | 40.54 | 41.41 / 43.63 | 60.57 / 66.14 | 3.368 / 2.217 | 5.8 / 3.1 s | 0.57 / 7.8 dB |
   | 27,000 | 40.34 | 40.96 / 43.18 | 57.80 / 66.93 | 3.411 / 2.206 | 4.0 / 2.1 s | 0.58 / 8.5 dB |
+  | 36,000 | 40.51 | 40.87 / 43.40 | 63.35 / 65.42 | 3.395 / 2.202 | 4.6 / 2.7 s | 0.58 / 8.0 dB |
+  | 45,000 | 40.06 | 40.44 / 42.43 | 64.26 / 65.67 | 3.387 / 2.195 | 4.0 / 3.4 s | 0.59 / 7.0 dB |
+  | 54,000 | 40.39 | 41.03 / 43.32 | 63.75 / 62.94 | 3.385 / 2.186 | 4.6 / 2.1 s | 0.57 / 7.2 dB |
+  | 63,000 | 40.77 | 41.00 / 43.85 | 60.66 / 66.34 | 3.392 / 2.192 | 4.9 / 2.7 s | 0.59 / 8.5 dB |
+  | 72,000 | 40.83 | 41.42 / 43.69 | 62.45 / 68.51 | 3.378 / 2.179 | 5.0 / 2.2 s | 0.59 / 8.0 dB |
+  | 81,000 | 41.09 | 41.80 / 44.60 | 70.32 / 68.04 | 3.388 / 2.184 | 4.3 / 2.8 s | 0.63 / 7.0 dB |
 
-  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and holds (57.8–60.6); the mean sits within
-  0.3 of 40.4 at the constant rate. The Vietnamese repeat output's HNR, 0.7 dB down at 9,000 (its new targets are
-  YouTube's, under `clean` alone; Tier 2 gates them for the decay), is 8.5 dB by 27,000.
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3); the mean, flat
+  near 40.4 to 54,000, rises from 63,000 (41.09 at 81,000, the FLEURS pair 43.20), the teacher-forced EN→VI loss
+  falling with it. The Vietnamese repeat output's HNR (its new targets are YouTube's, under `clean` alone; Tier 2 gates
+  them for the decay) moves between 7.0 and 8.5 dB.
   Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
   decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
   - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749

@@ -1,0 +1,76 @@
+# Short turns
+
+Read when touching how training and evaluation treat 1–5 s sentences: `--single-row-share` (`train.py`, `grpo.py`,
+`grpo_profile.py`, `box.SHORT_TURNS`), Tier 2's voice bar (`curate.anneal_voice_bar`), `curate_audio.py --under-s`,
+or the short sets (`eval_sets.py --sets giga-heldout-short yodas-en-short`).
+Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) · [Training](#training) · [Evaluation](#evaluation) ·
+[State](#state)
+
+## Why
+
+The user (2026-12-10): "how do we train so that it works with sort sentence 1-5s?", then "yep go ahead" on the plan
+below. An app's turn is one sentence, then the source ends: what the trainer calls a single-row stream, a tenth of its
+streams, while the rest run 30–120 s with another sentence 0.3–1.5 s after each one.
+
+- The 40k data's sources by length (rows, and share of hours; the curations' kept rows, 2026-12-10):
+
+  | | under 2 s | 2–5 s | hours under 5 s |
+  |---|---:|---:|---:|
+  | VI→EN, Tier 1 (12,861 h) | 4% | 39% | 22% |
+  | EN→VI, Tier 1 (22,104 h) | 0% | 17% | 7% |
+  | VI→EN, Tier 2 (2,500 h) | 2% | 38% | 20% |
+  | EN→VI, Tier 2 (2,500 h) | 0% | 8% | 3% |
+
+  Short English is YouTube's alone: Common Voice and Libriheavy enter at 5 s or more (the en_speech ingest's floor;
+  their validation splits too), and the YODAS cutter keeps turns from `yodas.SHORT_S`, 2 s.
+- The upstream run's FLEURS rows of 3–5 s (`upstream_stable` 108,000 → `grpo_upstream` 1,000; 5 VI→EN rows, 23
+  EN→VI): end offset 3.7 → 0.8 s and 3.1 → 1.6 s, chrF 40.9 → 40.3 and 36.2 → 36.8 (EN→VI 41 on 5–8 s), every row
+  ended, none empty. Short sentences wait on the end offset, which GRPO cuts; silence (the two-way run's empty short
+  rows, [sft-training](sft-training.md#streams)) is gone.
+- No validation set had short clips: FLEURS-vi dev 5 of 361 under 5 s, FLEURS-en dev 24 of 392, MultiMed 2 of 1,718,
+  `en-vi-val` none. `giga-heldout/test` holds 731 of its 1,000 (median 3.4 s) but no run validates on it.
+
+## Training
+
+- `--single-row-share S` (default `streams.SINGLE_ROW_STREAMS`, 0.1): the share of the training streams that hold
+  one row, lead to both EOS; validation's stay at 0.1, so its losses compare across runs. `box.SHORT_TURNS` sets 0.3
+  for `upstream_40k_decay` and GRPO's rollouts (`GRPO_DATA`, the profile's too). Planned on 20,000 synthetic rows of
+  1–16 s (half in docs): 29% of the streams and 4.9% of the rows single, against 10.3% and 1.5% at 0.1, whose plans
+  match main's before the option (three seeds).
+- Tier 2's voice gate (`curate.anneal_voice_bar`): `speaker_sim` must reach 0.45 from 8 s
+  (`ANNEAL_VOICE_FULL_S`), 0.02 less each second shorter (`ANNEAL_VOICE_SLOPE`). WeSpeaker scores short clips lower
+  (yodas_en's p50 0.39 at 2–3 s, 0.53 over 12 s), so 0.45 alone was a length filter; the falling bar leaves out
+  about the share 0.45 does at 8 s or more, at every length (the 40k sample's measured rows):
+
+  | Left out, 0.45 → the bar | 2–3 s | 3–4 s | 4–5 s | 5–6 s | 6–8 s | 8 s+ |
+  |---|---|---|---|---|---|---|
+  | yodas_en | 69 → 34% | 58 → 28% | 47 → 24% | 41 → 26% | 33 → 27% | 24–26% |
+  | yodas2 | 38 → 13% | 21 → 7% | 13 → 5% | 11 → 5% | 7 → 5% | 3–4% |
+  | vietspeech | 29 → 9% | 15 → 5% | 9 → 4% | 7 → 4% | 6 → 5% | 6% |
+
+- `curate_audio.py --under-s 5` measures only the rows whose recording is under 5 s: on the Mac, yodas_en's other
+  269 shards' short rows (1,188,380 wanted), so Tier 2's yodas_en quota (1,250 h, drawn by id hash) holds more short
+  turns. The pass now measures only the rows the curation keeps (`wanted`): rows of a shard the curation lacks made
+  every rerun download the shard again.
+- Not done: English under 2 s (a recut of YODAS with a lower `SHORT_S`).
+
+## Evaluation
+
+Both sets validate after the 11 (`box.EVALS`), so FLEURS dev still selects; a mean over sets that compares across
+runs is the 11's.
+
+- `giga-heldout/short.jsonl` (VI→EN): 400 clips of 1–5 s, at most 2 a recording, from GigaSpeech 2's held-out
+  archives 86 and 98, none of `giga-heldout/test`'s recordings, by its rules at `GIGA_SHORT_REVISION` (the tranche
+  repo with every 40k source's text), and none whose transcript a training row says word for word (`words`): those
+  rows' machine English (the reference) was trained. GigaSpeech 2's terms keep it in the private
+  `huybik/hibiki-zero-vi-real-restricted`, under `eval/giga-heldout/`; `box.py prepare` fetches it.
+- `yodas-en/short.jsonl` (EN→VI): 400 whole caption runs of 1–5 s (a turn between 1 s pauses or tags, cut as the
+  ingest cuts a run; the ingest's 2 s gave 65 turns in 79 videos), at most 2 a video, from YODAS3
+  `data/en/audio/1000.tar` and on into `1001.tar` (the ingest took 0000–0334), in their order; Qwen3-ASR (`mlx-community/Qwen3-ASR-1.7B-8bit`, the ingest's model in MLX) must hear English within
+  0.15 CER of the caption, its transcript is `text_en`, none shares a run with FLEURS en. `text_vi` is Opus 5.5's
+  translation through the Mac's local API: a reference no training row was made with. In the public `eval/`.
+
+## State
+
+- 2026-12-10 22:45 UTC+7: both sets building on the Mac at `a47f16ee` (logs, scripts:
+  `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`); the `--under-s 5` pass from 22:36 at `e71cd323`.

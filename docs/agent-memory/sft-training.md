@@ -53,9 +53,10 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   speaks (earlier models kept talking into the silence after a file ended). The last row keeps the
   source and text EOS, as upstream models termination, and the source after its EOS holds encoded
   silence, as upstream inference feeds there (`-1`, an empty input, never comes at inference). A
-  tenth of the streams (`streams.SINGLE_ROW_STREAMS`) hold one row, lead to both EOS, as a
-  single-sentence evaluation feeds it: the first run, on 30–120 s streams only, never saw the source
-  end after one sentence and never ended a third of the FLEURS rows.
+  tenth of the streams (`streams.SINGLE_ROW_STREAMS`; `--single-row-share` sets the training streams', validation's
+  stay at it: [short-turns](short-turns.md)) hold one row, lead to both EOS, as a single-sentence evaluation feeds it:
+  the first run, on 30–120 s streams only, never saw the source end after one sentence and never ended a third of the
+  FLEURS rows.
 - Late starts: 5% of rows, in any stream (`streams.LATE_START`), start their target at a frame drawn
   from [half the source, 1 s past its end] instead of their start ([Target timing](#target-timing))
   when that is later; one that would push its stream past the longest keeps its start. The cache
