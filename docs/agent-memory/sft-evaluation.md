@@ -43,7 +43,8 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
 - Training's chrF ranks the checkpoints of one run. Training (`generation.validate_free_running`,
   which SFT and GRPO share) and `eval.py` both translate through `generation.translate_rows`, rows
   sorted by `duration_s`, in bf16 batches of 64 by default, and `eval.py` passes every row of every
-  `--pairs` file in one call, so given the trainer's `--eval-pairs` in order and its `--seed`,
+  `--pairs` file in one call (a direction-toggle model's repeat sets after them, as its run adds them), so given
+  the trainer's `--eval-pairs` in order, its `--eval-batch-size` and its `--seed`,
   `eval.py` builds the trainer's batches; device numerics still differ. A set's score depends on the
   rows it shares batches with (batches are reseeded by index, and a row that never ends generates
   until its batch does), so FLEURS chrF from mixed batches does not compare with FLEURS scored
