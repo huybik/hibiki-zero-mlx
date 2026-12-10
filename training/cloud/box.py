@@ -135,6 +135,8 @@ def anchored(model: str) -> list[str]:
     return ["--model-weight", model, "--teacher-weight", model, "--teacher-config", TOGGLE_CONFIG, "--kl-coef", "0.02"]
 
 
+# The H200's sizes by its profile (grpo.md#running): 768 rollouts of 1,200 frames a generation batch, 4 a micro-batch.
+GRPO_SIZES = ["--gen-frames", "921600", "--micro-batch", "4"]
 # A GRPO run's arguments for its fresh start, by name: `segment` runs it with `h100.sh grpo`.
 GRPO_RUNS: dict[str, list[str]] = {}
 

@@ -219,10 +219,11 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   - A resumed window draws statistically equivalent rollouts, not identical ones (generation
     isn't bit-reproducible across processes), and evaluation moves ~±0.7 chrF between runs of the
     same weights, so judge a trend over several evaluations, not one.
-- **On the H200 box** (2026-11-10, alone on the GPU, round 4's final model, every rollout 1,202
-  steps and every forward 1,200 frames, before the cut): generation at 192 / 512 / 640 rows 25.1 /
-  44.4 / 52.3 ms a step (6.36 / 9.60 / 10.17 rollouts/s, peak 66 / 107 / 124 GiB); π_old's
-  logprobs 53,100–62,300 and the update 16,200–20,400 frames/s at micro-batch 2–6.
+- **On HF Jobs' H200** (2026-12-10, `box.py grpo-profile`, the toggle 3B's `upstream_40k` 27,000 anchored to itself,
+  `GRPO_DATA`'s caches): generation at 512 / 640 / 768 rows 37.0 / 42.8 / 49.2 ms a step, peak 72 / 89 / 105 GiB,
+  7.90 / 7.72 / 7.53 s an update; π_old's pass + update at micro-batch 2 / 4 / 6 1.49 + 6.65, 1.36 + 5.61, 1.50 +
+  6.06 s (6 pads more), peak 75 / 90 / 107 GiB; the start's KL 0.00012 text / 0.00065 audio, the first ratio exact.
+  So `box.py GRPO_SIZES` (768 rows, micro-batch 4), ~14.5 s an update. Raw: `/Volumes/data/hibiki-zero-evals/hf-grpo-profile-2026-12-10/`.
 - **The start policy** loads as SFT's does (`model.load_policy`): its text EOS input row is reset
   to PAD's ([sft-training](sft-training.md#trainer)); rollouts and scoring share it, ratio still 1.
 - **A failed evaluation promotes nothing**, though its pair still reaches the Hub (the non-empty
