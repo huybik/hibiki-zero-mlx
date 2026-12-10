@@ -78,7 +78,7 @@ Each has 400 turns of 1–5 s and at least 3 words (`SHORT_MIN_WORDS`: a backcha
   `data/en/audio/1000.tar` and on into `1001.tar` (the ingest took 0000–0334), in their order; Qwen3-ASR (`mlx-community/Qwen3-ASR-1.7B-8bit`, the ingest's model in MLX) must hear English within
   0.15 CER of the caption, its transcript is `text_en`, none shares a run with FLEURS en. `text_vi` is Opus 5.5's
   translation through the Mac's local API: a reference no training row was made with. In the public `eval/`. Built
-  2026-12-10 from 1000.tar alone: 400 of 707 turns heard in 604 videos, 266 videos, none in any 40k source's row ids;
+  2026-12-10, 378 from 1000.tar and 22 from 1001.tar: 400 of 707 turns heard in 604 videos, 266 videos, none in any 40k source's row ids;
   median 3.1 s (64 under 2 s, 119 of 2–3, 118 of 3–4, 99 of 4–5), 7 words at the median.
 
 `box.py prepare` fails when a set `EVALS` names is not there after its downloads.
