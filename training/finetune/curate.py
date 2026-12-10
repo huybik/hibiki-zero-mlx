@@ -6,6 +6,7 @@ of the 40k data-quality plan on their text, lengths and audio measures
     python -m training.finetune.curate read-40k [--dir data/curation]
     python -m training.finetune.curate patch-broken [--dir data/curation]
     python -m training.finetune.curate gate [--dir data/curation] [--measures <dir>]
+    python -m training.finetune.curate anneal [--dir data/curation] --measures <dir>
 
 `read` takes every row's text, clip lengths, broken-TTS flag and ASR CER from the Hub
 (`HF_TOKEN_AN` in the environment), no audio: the `en_speech` rows of the EN-VI dataset at
@@ -60,10 +61,24 @@ rows the gates before it kept:
                         proper-noun fallback: an English clip at normal pace (`voice.PACE`) whose
                         CER is at most FALLBACK_CER on the strings the check's WER compares
     Vietnamese letters  vi-en: its `en_asr` writes Vietnamese letters its `text_en` lacks
+
+`anneal` writes the plan's Tier 2, `<dir>/curation_anneal.parquet`, the WSD decay's: `curation-40k.parquet` (Tier 1)
+with every gate kept, then per direction on the rows it keeps, each on those the ones before it kept:
+
+    synthetic            a viVoice row its synth part flags (`synth.SYNTH_BELOW`), both ways
+    unmeasured           a row the audio pass has not measured: Tier 2 keeps measured rows alone
+    anneal transcript    its recording's transcript CER over ANNEAL_MAX_CER of the recording's language
+    anneal two speakers  a recording of ANNEAL_HALVES_FROM_S or more whose halves score under MIN_HALVES_SIM
+    anneal voice         a clone under ANNEAL_MIN_SPEAKER_SIM against its recording (or under a second of speech)
+    anneal band          a real-recording target under MIN_TARGET_BW_HZ
+    anneal clarity       the target clip's HNR under ANNEAL_MIN_TARGET_HNR_DB, or under a second of speech
+    quota                a real-in row (the recording its source) past its corpus group's hours in QUOTA_H, in the
+                         order of its id's hash: no ranking by quality, which would favour some voices
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import unicodedata
 from collections import defaultdict
@@ -107,8 +122,8 @@ OVERLAP_WORDS = 6
 SPEAKER_HOURS = 15.0
 NOT_TARGETS = {"giga": "noisy target", "pho": "narrow band"}
 # Corpora (an id's first part) whose recordings may hold a second speaker: YouTube's and podcasts'.
-# Audiobooks and Common Voice have one reader a recording.
-HALVES = {"vivoice", "giga"}
+# Audiobooks, Common Voice and VietSpeech's single sentences have one reader a recording.
+HALVES = {"vivoice", "giga", "yodas", "yodas_more", "yodas2", "yodas_en"}
 # Halves of one viVoice clip scored 0.49 at the 1st percentile; halves of two channels' clips 0.36,
 # 0.42 and 0.50 at the 90th, 95th and 99th: under 0.40 the halves sound like two people.
 MIN_HALVES_SIM = 0.40
@@ -127,6 +142,22 @@ TEXT_GATES = ["no clip", "clean", "broken", "Vietnamese letters", "ocr", "markup
 # Gates that need no audio measures (including directional ones: long, italics markup, NOT_TARGETS).
 # `curate_audio.py` skips any row dropped by a PRE_AUDIO_GATES reason in BOTH vi_en and en_vi.
 PRE_AUDIO_GATES = frozenset([*TEXT_GATES, *NOT_TARGETS.values(), "long"])
+# Tier 2 (`anneal`, the plan's 01 section 6): the decay's cleanest ~5k h, half each direction, on top of Tier 1.
+ANNEAL_GATES = ["synthetic", "unmeasured", "anneal transcript", "anneal two speakers", "anneal voice", "anneal band",
+                "anneal clarity", "quota"]
+ANNEAL_MAX_CER = {"en": 0.10, "vi": 0.15}  # the recording's transcript against its ASR, by the recording's language
+ANNEAL_MIN_SPEAKER_SIM = 0.45
+ANNEAL_MIN_TARGET_HNR_DB = 4.0
+# Under 6 s one voice's halves score under MIN_HALVES_SIM too often (13-20% at 4-6 s, curation.md#audio).
+ANNEAL_HALVES_FROM_S = 6.0
+# Each direction's real-in hours (its source the recording) by corpus group, ~2,500 h a direction (curation.md#tier-2):
+# EN->VI half spontaneous YouTube, half read; VI->EN ~65% spontaneous YouTube and podcasts, ~20% read, the rest
+# VietSpeech's single sentences.
+QUOTA_H = {
+    "vi-en": {("yodas", "yodas_more", "yodas2"): 1100, ("giga",): 525, ("pho",): 300, ("vivoice",): 200,
+              ("vietspeech",): 375},
+    "en-vi": {("yodas_en",): 1250, ("libriheavy",): 950, ("cv27",): 300},
+}
 GATES = [
     *TEXT_GATES,
     *NOT_TARGETS.values(),
@@ -137,6 +168,7 @@ GATES = [
     "target clarity",
     "duplicate",
     "speaker",
+    *ANNEAL_GATES,
 ]
 READERS = 16
 SCHEMA = pa.schema([("id", pa.string()), ("corpus", pa.string()), ("speaker", pa.string()), ("text", pa.string()),
@@ -479,6 +511,113 @@ def curate_40k(table: pa.Table) -> tuple[pa.Table, np.ndarray, np.ndarray]:
     return table, vi_en, en_vi
 
 
+def over_anneal_cer(corpus: np.ndarray, cer: np.ndarray) -> np.ndarray:
+    """Rows whose recording's transcript CER is over Tier 2's for the recording's language; a null (NaN) CER, read
+    speech's given transcript, is over none."""
+    limit = np.where(np.isin(corpus, VIETNAMESE), ANNEAL_MAX_CER["vi"], ANNEAL_MAX_CER["en"])
+    with np.errstate(invalid="ignore"):
+        return np.round(cer, 6) > limit  # float32: 0.1 is stored as 0.10000000149
+
+
+def vivoice_synthetic(table: pa.Table) -> np.ndarray:
+    """The viVoice rows its synth parts flag (`synth.SYNTH_BELOW`): the one source whose flagged rows are still in the
+    data, the 40k sources' having left before translation (data-40k.md#cleanup)."""
+    from training.tranche.synth import SYNTH_BELOW
+
+    names = sorted(f for f in hub_files(repo.REPO) if f.startswith("vivoice/synth/"))
+    with ThreadPoolExecutor(READERS) as pool:
+        scores = pa.concat_tables(pool.map(lambda f: read(repo.REPO, f, ["id", "synth_score"]), names))
+    vivoice = table["id"].filter(pc.equal(table["corpus"], "vivoice"))
+    unscored = pc.sum(pc.invert(pc.is_in(vivoice, value_set=scores["id"].combine_chunks()))).as_py()
+    if unscored:
+        raise RuntimeError(f"{unscored:,} viVoice rows have no synth score")
+    flagged = scores["id"].filter(pc.less(scores["synth_score"], SYNTH_BELOW["vi"])).combine_chunks()
+    print(f"vivoice: {len(names)} synth parts, {len(flagged):,} of {len(scores):,} rows synthetic", flush=True)
+    return pc.is_in(table["id"], value_set=flagged).to_numpy(zero_copy_only=False)
+
+
+def gate_codes(names: pa.ChunkedArray) -> np.ndarray:
+    """A curation's gate names as codes of GATES (1-based; 0 kept)."""
+    at = pc.index_in(names.cast(pa.string()), value_set=pa.array(GATES))
+    if pc.sum(pc.and_(pc.is_valid(names), pc.is_null(at))).as_py():
+        raise RuntimeError("the curation names a gate GATES lacks")
+    return (pc.fill_null(at, -1).to_numpy(zero_copy_only=False) + 1).astype(np.int8)
+
+
+def id_hash(row_id: str) -> int:
+    """A row's place in a quota's order, fixed across runs."""
+    return int.from_bytes(hashlib.blake2b(row_id.encode(), digest_size=8).digest(), "big")
+
+
+def over_quota(table: pa.Table, seconds: np.ndarray, rows: np.ndarray, quotas: dict[tuple[str, ...], float]
+               ) -> np.ndarray:
+    """Of `rows`, those past their corpus group's hours in `quotas`, each group's rows taken in the order of their ids'
+    hashes until its hours are reached. A row of no group raises."""
+    corpus = table["corpus"].to_numpy(zero_copy_only=False)
+    out, grouped = np.zeros(len(rows), dtype=bool), np.zeros(len(rows), dtype=bool)
+    for corpora, hours in quotas.items():
+        members = np.nonzero(rows & np.isin(corpus, corpora))[0]
+        if np.isnan(seconds[members]).any():
+            raise RuntimeError(f"rows of {corpora} have no recording length: a quota could not count them")
+        grouped[members] = True
+        order = members[np.argsort([id_hash(row_id) for row_id in table["id"].take(pa.array(members)).to_pylist()],
+                                   kind="stable")]
+        out[order] = np.cumsum(seconds[order]) - seconds[order] >= hours * 3600
+    if (rows & ~grouped).any():
+        raise RuntimeError(f"no quota for {sorted(set(corpus[rows & ~grouped]))}")
+    return out
+
+
+def anneal(table: pa.Table, measures: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Tier 2's gates (the module's docstring) on a Tier 1 curation `table` (`gate`'s): each row's first gate in GATES
+    for vi-en and for en-vi, Tier 1's kept as they are, and whether the audio pass measured the row. A direction's
+    quotas take the rows whose recording is its source; the others, real targets, are repeat rows' (`rows.repeat_rows`)
+    and meet every gate but the quota."""
+    corpus = table["corpus"].to_numpy(zero_copy_only=False)
+    vietnamese = np.isin(corpus, VIETNAMESE)
+    audio = audio_measures(measures, table["id"])
+    synthetic = vivoice_synthetic(table)
+    over_cer = over_anneal_cer(corpus, table["cer"].to_numpy(zero_copy_only=False))
+    seconds = recording_s(table)
+    directions = []
+    for direction in ("vi-en", "en-vi"):
+        gate = gate_codes(table[direction.replace("-", "_")])
+        real_target = vietnamese == (direction == "en-vi")
+        hnr = np.where(real_target, audio["real_hnr_db"], audio["tts_hnr_db"])
+        leave_out(gate, "synthetic", synthetic)
+        leave_out(gate, "unmeasured", ~audio["measured"])
+        leave_out(gate, "anneal transcript", over_cer)
+        with np.errstate(invalid="ignore"):  # NaN: under a second of speech, or a measure of no use (null)
+            leave_out(gate, "anneal two speakers",
+                      (seconds >= ANNEAL_HALVES_FROM_S) & (audio["halves_sim"] < MIN_HALVES_SIM))
+            leave_out(gate, "anneal voice", ~(audio["speaker_sim"] >= ANNEAL_MIN_SPEAKER_SIM))
+            leave_out(gate, "anneal band", real_target & (audio["real_bw_hz"] < MIN_TARGET_BW_HZ))
+            leave_out(gate, "anneal clarity", ~(hnr >= ANNEAL_MIN_TARGET_HNR_DB))
+        leave_out(gate, "quota", over_quota(table, seconds, ~real_target & (gate == 0), QUOTA_H[direction]))
+        directions.append(gate)
+    return *directions, audio["measured"]
+
+
+def report_quotas(table: pa.Table, vi_en: np.ndarray, en_vi: np.ndarray) -> None:
+    """Each direction's kept hours of its real-in rows against their quotas, and of its repeat rows' real targets."""
+    corpus = table["corpus"].to_numpy(zero_copy_only=False)
+    hours = recording_s(table) / 3600
+    vietnamese = np.isin(corpus, VIETNAMESE)
+    totals = []
+    for direction, gate in (("vi-en", vi_en), ("en-vi", en_vi)):
+        source = vietnamese == (direction == "vi-en")
+        print(f"\n{direction}: kept hours of real-in rows, by quota group")
+        for corpora, quota in QUOTA_H[direction].items():
+            kept = (gate == 0) & np.isin(corpus, corpora)
+            print(f"  {'+'.join(corpora):<28}{hours[kept].sum():>8,.0f} h of {quota:>6,} ({int(kept.sum()):,} rows)")
+        kept = (gate == 0) & source
+        totals.append(hours[kept].sum())
+        quota = sum(QUOTA_H[direction].values())
+        print(f"  {'all':<28}{totals[-1]:>8,.0f} h of {quota:>6,} ({int(kept.sum()):,} rows)")
+        print(f"  repeat rows' real targets kept: {hours[(gate == 0) & ~source].sum():,.0f} h")
+    print(f"\nboth directions: {sum(totals):,.0f} h (vi-en {totals[0] / sum(totals):.0%})")
+
+
 def report(table: pa.Table, vi_en: np.ndarray, en_vi: np.ndarray, measured: np.ndarray) -> None:
     """Hours and rows of each corpus's recordings each way: taken by each gate, kept, and of those
     kept the ones the audio pass has not measured."""
@@ -503,9 +642,10 @@ def reasons(gate: np.ndarray) -> pa.DictionaryArray:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["read", "read-40k", "patch-broken", "gate"])
+    parser.add_argument("stage", choices=["read", "read-40k", "patch-broken", "gate", "anneal"])
     parser.add_argument("--dir", type=Path, default=DIR)
-    parser.add_argument("--measures", type=Path, help="gate: the audio pass's measures (curate_audio.py --root)")
+    parser.add_argument("--measures", type=Path,
+                        help="gate, anneal (required): the audio pass's measures (curate_audio.py --root)")
     args = parser.parse_args()
     args.dir.mkdir(parents=True, exist_ok=True)
     if args.stage == "read":
@@ -522,6 +662,18 @@ def main() -> None:
         return
     if args.stage == "patch-broken":
         patch_broken(args.dir)
+        return
+    if args.stage == "anneal":
+        if args.measures is None:
+            parser.error("anneal needs --measures")
+        table = pq.read_table(args.dir / "curation-40k.parquet")
+        vi_en, en_vi, measured = anneal(table, args.measures)
+        out = table.drop_columns(["vi_en", "en_vi"]).append_column("vi_en", reasons(vi_en)).append_column(
+            "en_vi", reasons(en_vi))
+        pq.write_table(out, args.dir / "curation_anneal.parquet", compression="zstd")
+        print(f"wrote {out.num_rows:,} rows to {args.dir / 'curation_anneal.parquet'}")
+        report(out, vi_en, en_vi, measured)
+        report_quotas(out, vi_en, en_vi)
         return
     first, first_vi_en, first_en_vi, measured = curate(pq.read_table(args.dir / "rows.parquet"), args.measures)
     new, new_vi_en, new_en_vi = curate_40k(pq.read_table(args.dir / "rows-40k.parquet"))

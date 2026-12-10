@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """Generate free-running validation outputs with a base or full-SFT model.
 
-Rows run as training validates them: every --pairs file in one pass, in length-sorted batches
-(64 by default) reseeded per batch from --seed. Given the trainer's --eval-pairs in its order
-and its --seed, the batches are the trainer's; each set's score depends on the rows it shares
-batches with, so runs compare under the same --pairs list.
+Rows run as training validates them: every --pairs file in one pass, a direction-toggle model's
+repeat sets after them (`eval_rows.repeat_sets`), in length-sorted batches (64 by default) reseeded
+per batch from --seed. Given the trainer's --eval-pairs in its order, its --eval-batch-size and its
+--seed, the batches are the trainer's; each set's score depends on the rows it shares batches with,
+so runs compare under the same --pairs list.
 """
 from __future__ import annotations
 
@@ -13,10 +14,13 @@ import dataclasses
 import json
 from pathlib import Path
 
+from training.finetune import direction
 from training.finetune.eval_rows import (
     ids_from_args,
     read_eval_sets,
+    repeat_sets,
     select_eval_rows,
+    selecting_sets,
     validate_eval_rows,
 )
 from training.finetune.generation import GenerationConfig, translate_rows, write_predictions
@@ -148,6 +152,11 @@ def main() -> None:
         **{field.name: getattr(args, field.name) for field in fields}
     )
     checkpoint_info = load_checkpoint_info(args)
+    names = list(sets)
+    if direction.toggled(checkpoint_info.lm_config):  # its repeat sets too, as a toggle model's run validates it
+        every_row = [row for set_rows in sets.values() for row in set_rows]
+        repeat_names, repeats = repeat_sets(selecting_sets(names, every_row), rows)
+        names, rows = names + repeat_names, rows + repeats
 
     print(f"Loading Mimi on {device} from {repo_display_path(args.mimi_weight)}")
     mimi = checkpoint_info.get_mimi(device=device)
@@ -166,7 +175,7 @@ def main() -> None:
         out_dir,
         args.seed,
     )
-    metrics = score_sets(records, list(sets))
+    metrics = score_sets(records, names)
 
     predictions_path = out_dir / "predictions.csv"
     write_predictions(predictions_path, records)

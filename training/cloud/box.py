@@ -4,11 +4,12 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
   python -m training.cloud.box prepare                 # weights, the start pair, curation, eval sets, noise bank
   python -m training.cloud.box bench [--steps N] [--warm N] [--profile N] [-- TRAINER ARGS]
   python -m training.cloud.box segment RUN --hours H   # restore RUN from the Hub, run it for H hours, stop it
+  python -m training.cloud.box grpo-profile START [-- PROFILE ARGS]  # GRPO's stages from START, anchored to it
 
 `prepare` fetches what a run reads into weights/ and data/ (a step already done is skipped): upstream's files,
 the vi6k tokenizer and its init map from the recovery repo's weights/, the toggle's start built from them as
-`restart.sh` builds it, the 108,000 pair of `upstream_stable` (the start of the runs here), the curations and the
-evaluation sets from the cache repo, and the noise bank.
+`restart.sh` builds it, the 108,000 pair of `upstream_stable` (the bench's start), the curations and the evaluation
+sets from the cache repo, and the noise bank.
 
 `bench` trains `upstream_stable`'s command from that pair (its AdamW moments too) at its constant 3e-6 and
 8,192-frame updates, stops after `--steps` updates and prints one JSON line: real stream frames a second over the
@@ -17,10 +18,14 @@ updates after `--warm`, their loss and gradient norm (the same batches every tim
 their kernels.
 
 `segment` is one provider's share of a run: the run's pair, best and logs from its recovery prefix when the Hub has
-them and the run dir does not (docs/finetune.md's replacement pod), then `h100.sh run RUN` (a fresh run takes
-RUNS[RUN]'s arguments), SIGTERM after `--hours` (the launcher's final sync uploads the newest pair). Exit 0 when the
-run ended by itself, 3 when the hours ran out and the newest pair is on the Hub, 1 when it is not, else the
-launcher's status.
+them and the run dir does not (docs/finetune.md's replacement pod), then `h100.sh run RUN`, or `h100.sh grpo RUN` for
+a GRPO run (a fresh run takes RUNS[RUN]'s or GRPO_RUNS[RUN]'s arguments, and what they start it from is fetched
+first), SIGTERM after `--hours` (the launcher's final sync uploads the newest pair). A decay branch that ends there
+is averaged (`average`). Exit 0 when the run ended by itself, 3 when the hours ran out and the newest pair is on the
+Hub, 1 when it is not, else the launcher's status.
+
+`grpo-profile` runs `grpo_profile.py` on GRPO's data (`GRPO_DATA`'s caches) from an SFT checkpoint, anchored to it as
+the run will be, with `nvidia-smi` sampled beside it, and prints its profile.json on one `PROFILE` line.
 """
 from __future__ import annotations
 
@@ -45,50 +50,115 @@ UPSTREAM = "kyutai/hibiki-zero-3b-pytorch-bf16"
 UPSTREAM_FILES = ("config.json", "hibiki-pytorch-77f82164@110.safetensors", "mimi-pytorch-e351c8d8@125.safetensors",
                   "tokenizer_spm_48k_multi6_2.model")
 VI6K = ("tokenizer_spm_48k_multi6_2_vi6k.model", "tokenizer_spm_48k_multi6_2_vi6k_init.json")
-START = "upstream_stable/checkpoints/{}_step108000.{}"  # the pair the runs here start from, under weights/
 PYTHON = sys.executable
 STOPPED = 3  # segment's exit when its hours ran out
 
 T, H, E = "hf://datasets/anquachdev/mimi-en-vi-speech-20k", f"hf://datasets/{RUN_REPO}", "data/eval"
-COMMON = [
-    "--config-path", "weights/upstream_3b_vi6k_direction/config.json", "--room-share", "0.5",
-    "--val-cache-dir", f"{H}/en-vi-grounded-v2/validation", f"{H}/en-vi/en-vi-grounded-v2/validation",
+TOGGLE_CONFIG = "weights/upstream_3b_vi6k_direction/config.json"  # the direction toggle's start (box.py prepare)
+# What SFT and GRPO share: the toggle's model, rooms in half the streams, the 11 validation sets.
+SHARED = ["--config-path", TOGGLE_CONFIG, "--room-share", "0.5"]
+EVALS = [
     "--eval-pairs", *(f"{E}/{name}.jsonl" for name in (
         "fleurs-vi/dev", "fleurs-en/dev", "multimed-vi/select", "en-vi-val/cv27", "en-vi-val/libriheavy",
         "en-vi-val-noisy/cv27", "en-vi-val-noisy/libriheavy", "en-vi-val-en/cv27", "en-vi-val-en/libriheavy",
         "en-vi-val-en-noisy/cv27", "en-vi-val-en-noisy/libriheavy")),
     "--eval-batch-size", "256", "--keep-checkpoints", "1",
-    "--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant", "--seed", "53",
 ]
+COMMON = SHARED + [
+    "--val-cache-dir", f"{H}/en-vi-grounded-v2/validation", f"{H}/en-vi/en-vi-grounded-v2/validation",
+] + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
 # restart.sh upstream-stable's data, the bench's.
 UPSTREAM_STABLE = [
     "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
     "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
     f"{T}/en-vi/pho",
     "--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy",
-    "--curation", "data/curation/curation.parquet", *COMMON,
+    "--curation", "data/curation/curation.parquet", *COMMON, "--seed", "53",
 ]
 BENCH_LOG_EVERY = 10  # the bench's timing starts where the update logged at --warm ended
-FROM_START = ["--model-weight", "weights/" + START.format("model", "safetensors"),
-              "--optimizer-state", "weights/" + START.format("trainer", "pt")]
+AVERAGED = 5  # a decay branch's last pairs, averaged when it ends (02_sft_recipe.md step 3)
+
+
+def from_pair(run: str, step: int) -> list[str]:
+    """A fresh run's start from `run`'s pair at `step`, its model and AdamW moments, under weights/ at their path in
+    the recovery repo (`fetch_start` brings them)."""
+    return ["--model-weight", f"weights/{run}/checkpoints/model_step{step:06d}.safetensors",
+            "--optimizer-state", f"weights/{run}/checkpoints/trainer_step{step:06d}.pt"]
+
+
+FROM_START = from_pair("upstream_stable", 108000)  # the bench's start, and the 40k continuation's
 BENCH = UPSTREAM_STABLE + FROM_START + [
     "--warmup-fraction", "0", "--max-steps", "100000", "--val-every", "0", "--save-every", "0", "--log-every",
     str(BENCH_LOG_EVERY)]
+# The 40k caches beside the curated first data (upstream-sft.md#decision): real speech in, each row timed by its pair.
+CACHES_40K = [
+    "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
+    f"{T}/yodas", f"{T}/yodas_more", f"{T}/yodas2", f"{T}/vietspeech", f"{T}/en-vi/yodas_en",
+    "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
+    f"{T}/en-vi/pho", f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2", f"{T}/en-vi/vietspeech",
+    f"{T}/yodas_en",
+]
+DATA_40K = CACHES_40K + ["--curation", "data/curation/curation-40k.parquet"]  # the plan's Tier 1
+# The first data's repeat folders: English from Common Voice and Libriheavy, Vietnamese from vivoice (333 h).
+REPEAT_FIRST = ["--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy"]
+# With the 40k caches' real Vietnamese, which fill EN→VI's 5% (upstream_40k's 1.5% left the toggle under-taught).
+REPEAT_40K = REPEAT_FIRST + [f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2"]
+# On at the constant rate until 2 validations bring no +0.3 chrF, as upstream_stable was.
+UNTIL_STALE = ["--warmup-fraction", "0", "--epochs", "2", "--patience", "2", "--min-gain", "0.3"]
 # A run's arguments for its fresh start, by name.
 RUNS: dict[str, list[str]] = {
-    # The stable phase continued on the 40k caches beside the curated first data (upstream-sft.md#decision): from
-    # upstream_stable's 108,000 pair, its moments and rate, stopped by the same rule (2 validations without +0.3).
-    "upstream_40k": [
-        "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
-        f"{T}/yodas", f"{T}/yodas_more", f"{T}/yodas2", f"{T}/vietspeech", f"{T}/en-vi/yodas_en",
-        "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
-        f"{T}/en-vi/pho", f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2", f"{T}/en-vi/vietspeech",
-        f"{T}/yodas_en",
-        "--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy",
-        "--curation", "data/curation/curation-40k.parquet", *COMMON, *FROM_START,
-        "--warmup-fraction", "0", "--epochs", "2", "--patience", "2", "--min-gain", "0.3",
-    ],
+    # The stable phase continued on the 40k data from upstream_stable's 108,000 pair, its moments and rate.
+    "upstream_40k": DATA_40K + REPEAT_FIRST + COMMON + FROM_START + UNTIL_STALE + ["--seed", "53"],
+    # upstream_40k's Vietnamese repeat rows came to 1.5% of EN→VI's 21,742 h, all of vivoice's 333 h, and
+    # fleurs-vi/dev/repeat fell from 51.25 to 34-43: the 40k caches' real Vietnamese fill its 5% again. From
+    # upstream_40k's last pair at its rate, one whole epoch with no stop rule (user, 2026-12-10: "do one full epoch
+    # and no early stopping"), on new streams (another seed: the same one would replay its first blocks).
+    "upstream_40k_rep": DATA_40K + REPEAT_40K + COMMON + from_pair("upstream_40k", 45000)
+    + ["--warmup-fraction", "0", "--epochs", "1", "--seed", "54"],
+    # The WSD decay (02_sft_recipe.md step 3) from upstream_40k_rep's last pair: its rate to 0 as 1 - sqrt over
+    # ~10% of the 424,749 constant updates before it (upstream_stable's 108,000, upstream_40k's 45,000, the epoch's
+    # 271,749), on the plan's Tier 2 (curation.md), new streams; its last AVERAGED pairs averaged when it ends.
+    "upstream_40k_decay": CACHES_40K + ["--curation", "data/curation/curation_anneal.parquet"] + REPEAT_40K + COMMON
+    + from_pair("upstream_40k_rep", 271749) + [
+        "--warmup-fraction", "0", "--schedule", "decay", "--max-steps", "42500", "--save-every", "5000",
+        "--val-every", "10000", "--keep-checkpoints", str(AVERAGED), "--seed", "55"],
 }
+# GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
+# scored as the SFT validates.
+GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS
+
+
+def anchored(model: str) -> list[str]:
+    """GRPO from the SFT checkpoint `model` (under weights/ at its path in the recovery repo), anchored to it at the
+    plan's β 0.02 (03_grpo_and_eval.md section 2): the KL to the frozen start keeps EOS and the voice, which BLEU
+    rewards do not score."""
+    return ["--model-weight", model, "--teacher-weight", model, "--teacher-config", TOGGLE_CONFIG, "--kl-coef", "0.02"]
+
+
+# The H200's sizes by its profile (grpo.md#running): 768 rollouts of 1,200 frames a generation batch, 4 a micro-batch.
+GRPO_SIZES = ["--gen-frames", "921600", "--micro-batch", "4"]
+# A GRPO run's arguments for its fresh start, by name: `segment` runs it with `h100.sh grpo`.
+GRPO_RUNS: dict[str, list[str]] = {}
+
+
+def fetch_start(arguments: list[str]) -> None:
+    """What a run's arguments start it from (`from_pair`'s pair, `anchored`'s model), from the recovery repo, unless
+    weights/ has it."""
+    from huggingface_hub import hf_hub_download
+
+    for flag in ("--model-weight", "--optimizer-state", "--teacher-weight"):
+        if flag not in arguments:
+            continue
+        path = Path(last_value(arguments, flag)[0])
+        if not (REPO_ROOT / path).is_file():
+            hf_hub_download(RUN_REPO, path.relative_to("weights").as_posix(), local_dir=REPO_ROOT / "weights")
+
+
+def last_value(arguments: list[str], flag: str) -> list[str]:
+    """The values of `flag`'s last occurrence, as argparse keeps them."""
+    start = len(arguments) - arguments[::-1].index(flag)
+    end = next((i for i in range(start, len(arguments)) if arguments[i].startswith("--")), len(arguments))
+    return arguments[start:end]
 
 
 def hub(command: list[str]) -> None:
@@ -103,8 +173,7 @@ def prepare() -> None:
         hf_hub_download(UPSTREAM, name, local_dir=weights)
     for name in VI6K:
         hf_hub_download(RUN_REPO, f"weights/{name}", local_dir=REPO_ROOT)
-    for kind, suffix in (("model", "safetensors"), ("trainer", "pt")):
-        hf_hub_download(RUN_REPO, START.format(kind, suffix), local_dir=weights)
+    fetch_start(FROM_START)
     toggle = weights / "upstream_3b_vi6k_direction"
     if not (toggle / "config.json").is_file():  # restart.sh's start, built once
         vi6k = "weights/upstream_3b_vi6k.safetensors"
@@ -255,6 +324,8 @@ def bench(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
 
 def pair_steps(names: Iterable[str], prefix: str = "") -> set[int]:
     """The steps of the complete model and trainer pairs among file names (`prefix` the Hub's `checkpoints/`)."""
+    names = list(names)  # read twice: a generator would leave the second pass empty
+
     def steps(pattern: str) -> set[int]:
         return {int(match.group(1)) for name in names if (match := re.fullmatch(prefix + pattern, name))}
 
@@ -311,13 +382,44 @@ def restore(run: str) -> None:
     print(f"restored {run} at pair {pair}, best {best}, {len(wanted)} files")
 
 
+def average(run: str) -> None:
+    """A finished decay branch's last AVERAGED models averaged (`training.finetune.average`), it and the final model
+    scored by `eval.py` as the run validates (its sets, batch size and seed), and both scores and the average put on
+    the recovery repo under RUN/average/ (02_sft_recipe.md step 3): the better one goes on to GRPO."""
+    from huggingface_hub import HfApi
+
+    if any(path.startswith("average/") for path in hub_files(run)):
+        return
+    run_dir, arguments = REPO_ROOT / "runs" / run, RUNS[run]
+    steps = sorted(pair_steps(path.name for path in run_dir.iterdir()))[-AVERAGED:]
+    if len(steps) < AVERAGED:
+        raise RuntimeError(f"{run} keeps the pairs {steps}, not its last {AVERAGED}: this container did not end it")
+    models = [run_dir / f"model_step{step:06d}.safetensors" for step in steps]
+    out = run_dir / "average"
+    averaged = out / f"average_step{steps[0]:06d}-{steps[-1]:06d}.safetensors"
+    hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
+    for name, weight in (("final", models[-1]), ("average", averaged)):
+        hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *last_value(arguments, "--eval-pairs"),
+             "--checkpoint", str(weight), "--config-path", *last_value(arguments, "--config-path"),
+             "--batch-size", *last_value(arguments, "--eval-batch-size"), "--seed", *last_value(arguments, "--seed"),
+             "--no-write-audio", "--out-dir", str(out / name)])
+    HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"{run}/average",
+                          allow_patterns=["*.safetensors", "*/metrics.json", "*/predictions.csv"],
+                          commit_message=f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")
+    print(f"average: {averaged.name} and its scores on {RUN_REPO}/{run}/average", flush=True)
+
+
 def segment(run: str, hours: float) -> int:
     restore(run)
     fresh = not (REPO_ROOT / "runs" / run / "run_id.json").is_file()
-    if fresh and run not in RUNS:
-        raise SystemExit(f"{run} is on no recovery prefix and has no arguments in RUNS")
+    arguments = GRPO_RUNS.get(run) or RUNS.get(run)
+    if fresh:
+        if arguments is None:
+            raise SystemExit(f"{run} is on no recovery prefix and has no arguments in RUNS or GRPO_RUNS")
+        fetch_start(arguments)
     env = {**os.environ, "HIBIKI_HF_REPO": RUN_REPO}
-    launcher = subprocess.Popen(["bash", "training/h100.sh", "run", run, *(RUNS[run] if fresh else [])],
+    command = "grpo" if run in GRPO_RUNS else "run"
+    launcher = subprocess.Popen(["bash", "training/h100.sh", command, run, *(arguments if fresh else [])],
                                 cwd=REPO_ROOT, env=env, start_new_session=True)
     deadline = time.time() + hours * 3600
     while launcher.poll() is None and time.time() < deadline:
@@ -333,7 +435,28 @@ def segment(run: str, hours: float) -> int:
             print(f"segment: pair {local} is not on the Hub (its newest: {remote}); the final sync failed", flush=True)
             return 1
         return STOPPED
+    if launcher.returncode == 0 and run in RUNS and last_value(RUNS[run], "--schedule") == ["decay"]:
+        average(run)
     return launcher.returncode
+
+
+def grpo_profile(start: str, extra: list[str]) -> None:
+    """`grpo_profile.py` on GRPO's data from the SFT checkpoint `start`, anchored to it, with `nvidia-smi` sampled
+    beside it: its profile.json and the samples' peak memory and mean utilization, on one line."""
+    arguments = anchored(start)
+    fetch_start(arguments)
+    out = Path(tempfile.mkdtemp(prefix="grpo-profile-"))
+    sampler = Sampler()
+    sampler.start()
+    data = DATA_40K + REPEAT_40K + ["--config-path", TOGGLE_CONFIG]
+    status = subprocess.run([PYTHON, "-m", "training.finetune.grpo_profile", "--out-dir", str(out), *data, *arguments,
+                             *extra], cwd=REPO_ROOT).returncode
+    sampler.stopped.set()
+    profile = out / "profile.json"
+    print("PROFILE " + json.dumps({
+        "exit": status, "profile": json.loads(profile.read_text()) if profile.is_file() else None,
+        "peak_gib": max((row[1] for row in sampler.rows), default=0) / 1024,
+        "gpu_util": sum(row[2] for row in sampler.rows) / max(1, len(sampler.rows))}), flush=True)
 
 
 def main() -> None:
@@ -348,6 +471,9 @@ def main() -> None:
     part = commands.add_parser("segment")
     part.add_argument("run")
     part.add_argument("--hours", type=float, required=True)
+    profiled = commands.add_parser("grpo-profile")
+    profiled.add_argument("start")
+    profiled.add_argument("extra", nargs="*", help="grpo_profile.py arguments after --")
     args = parser.parse_args()
     if args.command == "bench" and not BENCH_LOG_EVERY <= args.warm < args.steps:
         parser.error(f"--warm must be at least {BENCH_LOG_EVERY} (the first logged update) and below --steps")
@@ -355,6 +481,8 @@ def main() -> None:
         prepare()
     elif args.command == "bench":
         print("BENCH " + json.dumps(bench(args.steps, args.warm, args.profile, args.extra)), flush=True)
+    elif args.command == "grpo-profile":
+        grpo_profile(args.start, args.extra)
     else:
         sys.exit(segment(args.run, args.hours))
 

@@ -1,5 +1,6 @@
 #!/bin/bash
-# The curation audio pass on the Mac (docs/agent-memory/curation.md), from the main checkout, paused
+# The curation audio pass on the Mac (docs/agent-memory/curation.md), its arguments curate_audio's (the corpora,
+# their --shards), from the checkout it lies in (the main one's .env), paused
 # while macOS reports memory pressure: SIGSTOP on the pass's process tree at a pressure level above
 # normal, SIGCONT after 5 min back at normal. A paused pass touches none of its memory, so the
 # system compresses or swaps it out for whatever else needs the memory instead of thrashing
@@ -16,7 +17,7 @@ export HF_HUB_DISABLE_XET=1
 # malloc returns freed memory instead of keeping it resident outside the footprints (~18 GB over
 # the pass's processes; docs/agent-memory/curation.md)
 export MallocMediumZone=0 MallocLargeCache=0
-set -a; . ./.env; set +a  # HF_TOKEN_AN; never print it
+set -a; . "$(git rev-parse --path-format=absolute --git-common-dir)/../.env"; set +a  # HF_TOKEN_AN; never print it
 echo $$ > "$DATA/audio-mac.pid"
 tree() { echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
 job=
@@ -30,8 +31,7 @@ while true; do
   from=$(wc -c < "$LOG")
   nice -n 10 caffeinate -i -s /opt/homebrew/Caskroom/miniconda/base/bin/python \
     -m training.finetune.curate_audio --device mps --ane --workers 10 \
-    --root "$DATA/measures" --curation "$DATA/curation-40k.parquet" \
-    --corpora pho en_speech vivoice giga >> "$LOG" 2>&1 &
+    --root "$DATA/measures" --curation "$DATA/curation-40k.parquet" "$@" >> "$LOG" 2>&1 &
   job=$!
   paused=0 calm=0
   while kill -0 $job 2>/dev/null; do

@@ -23,8 +23,16 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
 - `training/cloud/box.py`, the container's side on either provider: `prepare` (upstream's files, the vi6k
   tokenizer and init map from the recovery repo's `weights/`, the toggle's start built as `restart.sh` builds it,
   `upstream_stable`'s 108,000 pair, `curation/*.parquet` and `eval/` from the cache repo, the noise bank), `bench`,
-  and `segment RUN --hours H` (restore the run from its recovery prefix as docs/finetune.md's replacement pod does,
-  `h100.sh run`, SIGTERM after H hours so the final sync uploads the newest pair; exit 3 then, 0 when the run ended).
+  `segment RUN --hours H` (restore the run from its recovery prefix as docs/finetune.md's replacement pod does,
+  `h100.sh run`, or `h100.sh grpo` for a `GRPO_RUNS` name, SIGTERM after H hours so the final sync uploads the newest
+  pair; exit 3 then, 0 when the run ended) and `grpo-profile START` (`grpo_profile.py` on GRPO's data, anchored to
+  START, `nvidia-smi` beside it; one `PROFILE` line). A fresh run's start (`--model-weight`, `--optimizer-state`,
+  `--teacher-weight`) comes from the recovery repo at its path under `weights/`.
+- A decay branch (`--schedule decay`) that ends in a segment is averaged there (`average`): its last 5 kept models
+  (`--keep-checkpoints 5`, the plan's "last 3–5", 02_sft_recipe.md step 3), then `eval.py` scores the average and the
+  final model as the run validates (its sets with their repeat sets, batch 256, its seed), and the average, both
+  `metrics.json` and `predictions.csv` go up to `RUN/average/`. Only that container holds the kept pairs (the Hub
+  keeps 2), so give a decay's job hours for all of it.
 - `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
   `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`
   (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code)
@@ -33,11 +41,14 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
   left, and a preempted one (Modal restarts it on the same input) keeps the deadline. Its CPU and memory are
   (request, limit), 8–16 cores and 64–192 GiB: Modal bills the larger of request and use, and 16 cores and 128 GiB
   reserved would add ~40% to the H100's $4.29 an hour (2026-12-10).
-- `training/cloud/hf_job.sh`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W, 23-CPU quota, ~2 TB RAM
-  visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`, one `segment` to an
-  hour before the job's timeout (its third argument), so the timeout's kill never cuts the final sync.
+- `training/cloud/hf_job.sh COMMIT TIMEOUT COMMAND...`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W,
+  23-CPU quota, ~2 TB RAM visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`,
+  then one `box.py` command; `segment RUN` runs to an hour before the job's timeout, so its kill never cuts the final
+  sync or an average. A run continues on its own commit (`run.json`; h100.sh refuses another), whose `hf_job.sh`
+  may take the older `RUN COMMIT TIMEOUT` order (`upstream_40k_rep`'s, 514d355, does).
 - One provider at a time on a run: h100.sh's lock holds one container, and two machines on one prefix would both
-  restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not), and a
+  restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not; before
+  this commit `pair_steps` read a generator twice and the check never fired: 514d355's runs), and a
   prefix with `run.json` but no pair (a container lost before its first upload) continues from the start.
 
 ## Bench
@@ -82,12 +93,41 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
 
 ## Runs
 
-- `upstream_40k` (Connect E92): Modal app `ap-j6Wn9fDjNE5O7mxE4yvJlR`, started 2026-12-10 07:31 +07 at `1af6b2f`,
-  `train --hours 33` (deadline 2026-12-11 16:31 +07); pairs and logs on the Hub at each validation (every 9,000
-  updates, ~1 h). Check: `MODAL_PROFILE=connect modal app logs <app>`, the prefix's `val_log.jsonl`, and
-  `modal billing report --for today`. Then HF Jobs h200, `hf_job.sh upstream_40k <commit> 30` with `--timeout 30h`,
-  only once Modal's last segment has stopped.
+- `upstream_40k` (Connect E92): Modal app `ap-j6Wn9fDjNE5O7mxE4yvJlR`, 2026-12-10 07:31–12:55 +07 at `1af6b2f`,
+  0.37 s an update; 2,540,849 streams, 266,347 updates an epoch. Ended by its stop rule at 45,000 (stale at 18,000,
+  36,000 and 45,000; the best, 27,000, by FLEURS dev). Mean chrF of the 11 sets 37.78 at the 108,000 start →
+  39.58, 39.65, **39.95**, 39.91, 39.64 (FLEURS dev pair 38.97 → 41.25, 41.20, **41.77**, 41.59, 41.30). Teacher-forced
+  VI→EN 3.399 → 3.337–3.388, EN→VI 2.242 → 2.227–2.260. `fleurs-vi/dev/repeat` 51.25 → 34.95, 40.70, 34.17, 38.89,
+  43.03 (`upstream_stable`'s last six: 42–51); `fleurs-en/dev/repeat` 67.89 → 62.3–65.7. Its Vietnamese repeat rows
+  were 1.5% of EN→VI (vivoice's 333 h, all that qualify, against 21,742 h), its English ones 5.0% (600 h of 6,839).
+  FLEURS dev ends 0.3–0.5 s later at 9,000 and back to 4.0 s VI→EN by 45,000. Raw: `/Volumes/data/hibiki-zero-evals/
+  modal-upstream_40k-2026-12-10/`; the Hub's `artifacts/val_log.jsonl` trails a validation (hf_sync sends the logs
+  with the next pair).
+- `upstream_40k_rep`: `upstream_40k`'s data with the Vietnamese repeat rows back at 5%, one whole epoch at 3e-6 with
+  no stop rule (user, 2026-12-10: "continue do one full epoch and no early stopping with new repeated rows
+  include"), from its 45,000 pair, seed 54. Repeat folders add `en-vi/yodas`, `yodas_more`, `yodas2` (their real
+  Vietnamese clips meet the curation's `clean` gate only; `en-vi/vietspeech` is 16 kHz): EN→VI 451,136 repeat rows,
+  1,087 h, 5.0% of 21,742 h, from 3,090,684 qualifying clips of 7,447 h, picked by id CRC across the folders (so
+  ~49 h of them vivoice's); VI→EN unchanged, 15,574,926 rows (a manifest-only `rows.load_rows` of both sets
+  matched the trainer's counts). Connect E93: Modal app `ap-lshE8NvyEj9H3ABCCAO1kE` from 13:19 +07 at `514d355`
+  (`--hours 29`), 2,592,024 streams, 271,749 updates, 0.37 s an update; validations take ~7 min. Each validation
+  (raw lines: `/Volumes/data/hibiki-zero-evals/modal-upstream_40k_rep-2026-12-10/`), against the 45,000 start:
 
+  | Update | Mean (11) | FLEURS vi / en | vi-rep / en-rep | TF VI→EN / EN→VI | End offset | vi-rep sim / HNR |
+  |---|---|---|---|---|---|---|
+  | 0 (45,000) | 39.64 | 40.62 / 41.97 | 43.03 / 65.68 | 3.380 / 2.227 | 4.0 / 3.1 s | 0.54 / 8.9 dB |
+  | 9,000 | 40.24 | 41.14 / 42.42 | 59.83 / 67.00 | 3.369 / 2.212 | 5.3 / 2.1 s | 0.58 / 8.2 dB |
+
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates; the Vietnamese repeat output's HNR fell
+  0.7 dB (its new targets are YouTube's, under `clean` alone; Tier 2 gates them for the decay).
+  Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
+  decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
+  - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749
+    constant updates since upstream's model), seed 55, on the plan's Tier 2 (`curation_anneal.parquet`,
+    [curation](curation.md)), pairs every 5,000, validations every 10,000, then averaged (above).
+  - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
+    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets), sized by a `grpo-profile` on the H200
+    (`grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN
