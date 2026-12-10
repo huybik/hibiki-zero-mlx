@@ -136,10 +136,13 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
     constant updates since upstream's model), seed 55, on the plan's Tier 2 (`curation_anneal.parquet`,
     [curation](curation.md)), pairs every 5,000, validations every 10,000, then averaged (above). Its rows, loaded
     from the manifests on the Mac as `train.py` loads them: 2,255,727, 5,083 source h (EN→VI 2,480 + 124 repeat, VI→EN
-    2,361 + 118), ~1.1 epochs at the 40k run's 57 rows an update, so its last ~8% replays the first streams.
+    2,361 + 118), ~1.1 epochs at the 40k run's 57 rows an update, so its last ~8% replays the first streams. Those
+    are the flat voice bar's Tier 2 at a 0.1 single-row share; [short-turns](short-turns.md#state) lists what
+    changes them before the launch.
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
-    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets), sized by a `grpo-profile` on the H200
-    (`grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
+    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets and the short two, a 0.3 single-row share:
+    [short-turns](short-turns.md)), sized by a `grpo-profile` on the H200 with that data (`GRPO_SIZES`' profile
+    planned a 0.1 share; `grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN

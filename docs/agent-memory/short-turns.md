@@ -50,27 +50,40 @@ streams, while the rest run 30–120 s with another sentence 0.3–1.5 s after e
 
 - `curate_audio.py --under-s 5` measures only the rows whose recording is under 5 s: on the Mac, yodas_en's other
   269 shards' short rows (1,188,380 wanted), so Tier 2's yodas_en quota (1,250 h, drawn by id hash) holds more short
-  turns. The pass now measures only the rows the curation keeps (`wanted`): rows of a shard the curation lacks made
-  every rerun download the shard again.
+  turns. The pass now measures only the rows the curation keeps (`wanted`), and reads no shard without one: rows of a
+  shard the curation lacks made every rerun download the shard again.
 - Not done: English under 2 s (a recut of YODAS with a lower `SHORT_S`).
 
 ## Evaluation
 
 Both sets validate after the 11 (`box.EVALS`), so FLEURS dev still selects; a mean over sets that compares across
-runs is the 11's.
+runs is the 11's. Their health gates count as every set's do (`train.py`, `grpo.py`): a model that leaves more than a
+tenth of short turns empty, or writes twice their length, is promoted nowhere, on purpose. The decay keeps its last 5
+pairs whatever their health and averages them, so its validations show the gates' verdict before GRPO, where a
+blocked checkpoint is not kept; `--patience`'s mean holds them too (no run here sets it).
 
-- `giga-heldout/short.jsonl` (VI→EN): 400 clips of 1–5 s, at most 2 a recording, from GigaSpeech 2's held-out
+Each has 400 turns of 1–5 s and at least 3 words (`SHORT_MIN_WORDS`: a backchannel tests no translation), at most
+2 a recording.
+
+- `giga-heldout/short.jsonl` (VI→EN): from GigaSpeech 2's held-out
   archives 86 and 98, none of `giga-heldout/test`'s recordings, by its rules at `GIGA_SHORT_REVISION` (the tranche
   repo with every 40k source's text), and none whose transcript a training row says word for word (`words`): those
   rows' machine English (the reference) was trained. GigaSpeech 2's terms keep it in the private
   `huybik/hibiki-zero-vi-real-restricted`, under `eval/giga-heldout/`; `box.py prepare` fetches it.
-- `yodas-en/short.jsonl` (EN→VI): 400 whole caption runs of 1–5 s (a turn between 1 s pauses or tags, cut as the
-  ingest cuts a run; the ingest's 2 s gave 65 turns in 79 videos), at most 2 a video, from YODAS3
+- `yodas-en/short.jsonl` (EN→VI): whole caption runs (a turn: words starting at most 1 s apart, the words around
+  it more, with no tag between; the silence is shorter by the last word's length; cut as the ingest cuts a run; the
+  ingest's 2 s gave 65 turns in 79 videos), from YODAS3
   `data/en/audio/1000.tar` and on into `1001.tar` (the ingest took 0000–0334), in their order; Qwen3-ASR (`mlx-community/Qwen3-ASR-1.7B-8bit`, the ingest's model in MLX) must hear English within
   0.15 CER of the caption, its transcript is `text_en`, none shares a run with FLEURS en. `text_vi` is Opus 5.5's
   translation through the Mac's local API: a reference no training row was made with. In the public `eval/`.
 
+`box.py prepare` fails when a set `EVALS` names is not there after its downloads: upload both before a run at this
+commit, the decay's included.
+
 ## State
 
-- 2026-12-10 22:45 UTC+7: both sets building on the Mac at `a47f16ee` (logs, scripts:
-  `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`); the `--under-s 5` pass from 22:36 at `e71cd323`.
+- 2026-12-10 23:20 UTC+7: both sets building on the Mac (`run.sh`; logs, the script at build:
+  `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`); the `--under-s 5` pass on yodas_en since 22:36.
+- Before the decay launches: both sets on the Hub; then, after the pass, `curate.py anneal` again with the length's
+  voice bar and its `curation_anneal.parquet` and `measures.tar` on the Hub's `curation/` (the one there is the flat
+  bar's, [curation](curation.md#tier-2)), and the decay's rows loaded again from the manifests.

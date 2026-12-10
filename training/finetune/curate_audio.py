@@ -39,8 +39,9 @@ Speed (see the curation note's Audio section):
 - On a Mac run it at `nice -n 10`: from ~15 up macOS puts it on the efficiency cores (workers 108
   rows/s at 19 against 402 at 10).
 
-A rerun measures only the rows the root lacks, so it resumes, and after a gate's change measures
-the rows it newly keeps: a shard already written gets its missing rows in `<shard>.<n>.parquet`.
+A rerun measures only the wanted rows the root lacks (the curation's, of the corpora asked, its gates passed, under
+`--under-s`), so it resumes, and after a gate's change measures the rows it newly keeps: a shard already written gets
+its missing rows in `<shard>.<n>.parquet`; a shard with no such row is not read.
 `HF_TOKEN_AN` in the environment (the tranche repo is gated).
 """
 from __future__ import annotations
