@@ -1,8 +1,8 @@
 # Short turns
 
 Read when touching how training and evaluation treat 1–5 s sentences: `--single-row-share` (`train.py`, `grpo.py`,
-`grpo_profile.py`, `box.SHORT_TURNS`), Tier 2's voice bar (`curate.anneal_voice_bar`), `curate_audio.py --under-s`,
-or the short sets (`eval_sets.py --sets giga-heldout-short yodas-en-short`).
+`grpo_profile.py`, `box.SHORT_TURNS`), Tier 2's voice bar (`curate.anneal_voice_bar`) and short quota
+(`curate.SHORT_QUOTA_H`), `curate_audio.py --under-s`, or the short sets (`eval_sets.py --sets giga-heldout-short yodas-en-short`).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) · [Training](#training) · [Evaluation](#evaluation) ·
 [State](#state)
 
@@ -20,6 +20,8 @@ streams, while the rest run 30–120 s with another sentence 0.3–1.5 s after e
   | EN→VI, Tier 1 (22,104 h) | 0% | 17% | 7% |
   | VI→EN, Tier 2 (2,500 h) | 2% | 38% | 20% |
   | EN→VI, Tier 2 (2,500 h) | 0% | 8% | 3% |
+  | VI→EN, Tier 2 now | 2% | 39% | 21% |
+  | EN→VI, Tier 2 now | 0% | 23% | 10% |
 
   Short English is YouTube's alone: Common Voice and Libriheavy enter at 5 s or more (the en_speech ingest's floor;
   their validation splits too), and the YODAS cutter keeps turns from `yodas.SHORT_S`, 2 s.
@@ -49,9 +51,13 @@ streams, while the rest run 30–120 s with another sentence 0.3–1.5 s after e
   | vietspeech | 29 → 9% | 15 → 5% | 9 → 4% | 7 → 4% | 6 → 5% | 6% |
 
 - `curate_audio.py --under-s 5` measures only the rows whose recording is under 5 s: on the Mac, yodas_en's other
-  269 shards' short rows (1,188,380 wanted), so Tier 2's yodas_en quota (1,250 h, drawn by id hash) holds more short
-  turns. The pass now measures only the rows the curation keeps (`wanted`), and reads no shard without one: rows of a
-  shard the curation lacks made every rerun download the shard again.
+  269 shards' short rows (1,188,380 wanted; 2026-12-10 22:36 to 12-11 02:22, ~76 rows/s, downloads most of it), so
+  Tier 2's yodas_en quota (1,250 h, drawn by id hash) can hold more short turns. The pass now measures only the rows
+  the curation keeps (`wanted`), and reads no shard without one: rows of a shard the curation lacks made every rerun
+  download the shard again.
+- `SHORT_QUOTA_H` caps yodas_en's recordings under 5 s at 250 h of its 1,250 (10% of `en-vi`, the plan's ~10%):
+  with every shard's short rows measured and only 66 shards' long ones, the hash order alone filled the quota with
+  434 h of them (17% of `en-vi`, 3.4 times yodas_en's 10% of Tier 1 hours), set by which rows were measured.
 - Not done: English under 2 s (a recut of YODAS with a lower `SHORT_S`).
 
 ## Evaluation
@@ -86,7 +92,7 @@ Each has 400 turns of 1–5 s and at least 3 words (`SHORT_MIN_WORDS`: a backcha
 ## State
 
 - 2026-12-10: both sets built on the Mac at `e1a64056` and on the Hub (logs, `run.sh`, the code at build:
-  `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`); the `--under-s 5` pass on yodas_en since 22:36.
-- Before the decay launches: after the pass, `curate.py anneal` again with the length's
-  voice bar and its `curation_anneal.parquet` and `measures.tar` on the Hub's `curation/` (the one there is the flat
-  bar's, [curation](curation.md#tier-2)), and the decay's rows loaded again from the manifests.
+  `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`).
+- 2026-12-11: Tier 2 rebuilt with the voice bar and the short quota, on the Hub ([curation](curation.md#tier-2)); the
+  decay's rows loaded from the manifests as `train.py` loads them ([cloud-sft](cloud-sft.md)). The decay and GRPO
+  are the first runs with all of it; their short sets' scores go here.
