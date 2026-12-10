@@ -125,9 +125,11 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   | 63,000 | 40.77 | 41.00 / 43.85 | 60.66 / 66.34 | 3.392 / 2.192 | 4.9 / 2.7 s | 0.59 / 8.5 dB |
   | 72,000 | 40.83 | 41.42 / 43.69 | 62.45 / 68.51 | 3.378 / 2.179 | 5.0 / 2.2 s | 0.59 / 8.0 dB |
   | 81,000 | 41.09 | 41.80 / 44.60 | 70.32 / 68.04 | 3.388 / 2.184 | 4.3 / 2.8 s | 0.63 / 7.0 dB |
+  | 90,000 | 41.21 | 41.84 / 44.37 | 65.48 / 65.81 | 3.385 / 2.178 | 3.7 / 2.1 s | 0.60 / 8.1 dB |
+  | 99,000 | 41.03 | 41.55 / 45.16 | 66.84 / 66.93 | 3.373 / 2.174 | 4.2 / 2.5 s | 0.60 / 7.2 dB |
 
-  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3); the mean, flat
-  near 40.4 to 54,000, rises from 63,000 (41.09 at 81,000, the FLEURS pair 43.20), the teacher-forced EN→VI loss
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3 at 81,000, 65–67 after); the mean, flat
+  near 40.4 to 54,000, rises from 63,000 (41.21 at 90,000; the FLEURS pair 43.36 at 99,000), the teacher-forced EN→VI loss
   falling with it. The Vietnamese repeat output's HNR (its new targets are YouTube's, under `clean` alone; Tier 2 gates
   them for the decay) moves between 7.0 and 8.5 dB.
   Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
