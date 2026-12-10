@@ -99,11 +99,11 @@ def stream_dataset(
     """The run's streams, planned from `rows` with --seed: assembled at the cache's codebooks and
     cut to the model's first `codebooks`, as the SFT trainer's are, each as long as --frames at
     most; a --room-share of them hold a room in their source where nobody speaks, encoded by
-    `mimi` (the run's, on its GPU)."""
+    `mimi` (the run's, on its GPU); a --single-row-share hold one row."""
     silence = streams.silence_track(info.get_mimi(device="cpu"), args.frames, codes.layout.dep_q)
     return streams.StreamDataset(
         rows, codes, silence, streams.frame_range(args.stream_seconds), args.seed, codebooks,
-        run_rooms(args, mimi, silence, ROOMS), args.room_share,
+        run_rooms(args, mimi, silence, ROOMS), args.room_share, args.single_row_share,
     )
 
 

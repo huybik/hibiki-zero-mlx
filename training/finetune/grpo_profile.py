@@ -39,7 +39,7 @@ import torch
 
 from moshi.modules.streaming import StreamingModule
 
-from training.finetune import direction, grpo, grpo_objective, grpo_rollout, rewards
+from training.finetune import direction, grpo, grpo_objective, grpo_rollout, rewards, streams
 from training.finetune.generation import GenerationConfig
 from training.finetune.losses import token_ce
 from training.finetune.model import (
@@ -79,6 +79,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hf-repo", default="kyutai/hibiki-zero-3b-pytorch-bf16")
     parser.add_argument("--max-frames", type=int, default=280)
     parser.add_argument("--stream-seconds", type=float, nargs=2, default=[30.0, 75.0])
+    parser.add_argument("--single-row-share", type=float, default=streams.SINGLE_ROW_STREAMS, help="As a run's.")
     parser.add_argument("--seed", type=int, default=44)
     parser.add_argument("--group", type=int, default=4)
     parser.add_argument("--frames", type=int, default=1200)

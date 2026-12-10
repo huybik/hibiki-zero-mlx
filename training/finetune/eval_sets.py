@@ -28,6 +28,15 @@ Writes, under --out-dir (default data/eval):
                                    from the gated tranche repo, so it needs an HF_TOKEN granted
                                    access, and its audio never goes to a public repo (GigaSpeech
                                    2's terms).
+  giga-heldout/short.jsonl         the short turns an app hears: clips of 1-5 s from the same
+                                   archives' recordings test.jsonl does not hold, read against the
+                                   training text of every source (the 40k ones too), also without
+                                   a text a training row says word for word (its machine English
+                                   trained). Built after test.jsonl, kept off public repos alike.
+  yodas-en/short.jsonl             short English turns, the other way: whole caption runs of 1-5 s
+                                   from a YODAS3 tar the ingest never took, heard by Qwen3-ASR in
+                                   MLX, their Vietnamese a reference no training row was made with
+                                   (Claude, through the Mac's local API). On the Mac.
 
 Each row holds `id`, `vi_audio` (the clip's path; `en_audio` in the sets heard in English, which
 `eval.py` translates the other way), `text_vi`, `text_en` and `duration_s`. These sets
@@ -40,6 +49,7 @@ clean ones, and the first downloads the noise bank (1.3 GB) into --bank-dir:
   python -m training.finetune.eval_sets --sets en-vi-val-noisy
   python -m training.finetune.eval_sets --sets en-vi-val-en en-vi-val-en-noisy  # English to Vietnamese
   python -m training.finetune.eval_sets --sets giga-heldout  # gated: an HF_TOKEN granted access
+  python -m training.finetune.eval_sets --sets giga-heldout-short yodas-en-short  # on the Mac, the short turns
 """
 
 from __future__ import annotations
@@ -47,9 +57,14 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
+import io
 import json
+import math
 import random
+import re
 import tarfile
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +95,17 @@ NOISY_SEED = 0
 GIGA_HELDOUT_REVISION = "5111b38c705e7c0d630ff3c6f5bfaf4e5f51b0d1"  # repo.REPO, 2026-11-08
 GIGA_HELDOUT_ROWS = 1_000
 GIGA_HELDOUT_SEED = 0
+# The short sets: turns as an app hears them, a few a recording.
+SHORT_S = (1.0, 5.0)
+SHORT_ROWS = 400
+SHORT_PER_RECORDING = 2
+SHORT_SEED = 0
+GIGA_SHORT_REVISION = "7e3e499c51e76cfe06d64f766234fdfc4805370b"  # repo.REPO, 2026-12-08: every 40k source's text
+YODAS_EN_SHORT = ("espnet/yodas3.1", "0f84863482334602de47c4bfe2ff8f0b1dd25a46", "data/en/audio/1000.tar")  # the ingest took 0000-0334
+ASR_MLX = "mlx-community/Qwen3-ASR-1.7B-8bit"  # the ingest's Qwen3-ASR-1.7B, in MLX
+TRANSLATOR = "claude-opus-5-5"
+LOCAL_API = "http://127.0.0.1:8787"  # the Mac's Claude API (~/.local/share/claude-local-api)
+TRANSLATE_BATCH = 50
 
 
 def parse_args() -> argparse.Namespace:
@@ -90,7 +116,7 @@ def parse_args() -> argparse.Namespace:
         nargs="+",
         choices=(
             "fleurs", "fleurs-en", "multimed", "en-vi-val", "en-vi-val-en", "en-vi-val-noisy",
-            "en-vi-val-en-noisy", "giga-heldout",
+            "en-vi-val-en-noisy", "giga-heldout", "giga-heldout-short", "yodas-en-short",
         ),
         default=["fleurs", "multimed", "en-vi-val"],
     )
@@ -309,17 +335,22 @@ def build_en_vi_val_noisy(out_dir: Path, bank: augment.Bank, heard: str) -> None
         write_rows(out_dir / name / f"{source}.jsonl", rows)
 
 
-def build_giga_heldout(out_dir: Path) -> None:
-    """Rows of the held-out GigaSpeech 2 archives that the training's Vietnamese-side gate keeps
-    (`filters.vi_gate`) and that share no run (the cache build's overlap rule, `filters.runs`) with
-    any training doc's transcripts joined in order, as the trainer joins a doc's rows into a stream;
-    each one segment as a cache row is, decoded as the cache build decodes. Reads the tranche repo
-    at GIGA_HELDOUT_REVISION."""
+def words(text: str) -> str:
+    """A transcript's words, lower case and without punctuation: two segments that say the same match."""
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
+def giga_heldout_rows(revision: str) -> tuple[dict[str, tuple[Path, list[dict]]], list[tuple[str, int, str]],
+                                              set[tuple[str, ...]], set[str]]:
+    """The held-out GigaSpeech 2 archives at `revision`: each one's segments file and rows; the rows the training's
+    Vietnamese-side gate keeps (`filters.vi_gate`), as (archive, index, text); those texts' runs (the cache build's
+    overlap rule, `filters.runs`) that any training doc's transcripts hold, joined in order as the trainer joins a doc's
+    rows into a stream; and those texts a training row says word for word (`words`), which a sentence too short for a
+    run escapes."""
     from itertools import groupby
 
-    from training.audio.decode import decode
     from training.tranche import repo
-    from training.tranche.filters import grams_of, matches, runs, spoken, training_texts, vi_gate
+    from training.tranche.filters import grams_of, matches, training_texts, vi_gate
     from training.tranche.repo import read_parts
 
     columns = {
@@ -329,10 +360,7 @@ def build_giga_heldout(out_dir: Path) -> None:
     }
     shards, kept = {}, []
     for name in sorted(repo.SOURCES["giga"].heldout):
-        files = {
-            part: download(repo.REPO, GIGA_HELDOUT_REVISION, f"giga/{part}/{name}")
-            for part in columns
-        }
+        files = {part: download(repo.REPO, revision, f"giga/{part}/{name}") for part in columns}
         rows = read_parts("giga", name, files, columns)
         if any(row["text_en"] is None for row in rows):
             raise RuntimeError(f"giga/text_en/{name} has rows without a translation")
@@ -341,19 +369,28 @@ def build_giga_heldout(out_dir: Path) -> None:
     # GigaSpeech 2's recordings repeat stories, forecasts and outros across archives, and the same
     # Vietnamese got the same machine English, so holding out archives does not hold out the text.
     grams = grams_of(text for _, _, text in kept)
+    texts = {words(text) for _, _, text in kept}
     seen: set[tuple[str, ...]] = set()
-    for _, rows in training_texts(GIGA_HELDOUT_REVISION):
+    said: set[str] = set()
+    for _, rows in training_texts(revision):
+        said |= {said_text for _, _, text in rows if (said_text := words(text)) in texts}
         for _, doc in groupby(rows, key=lambda row: row[1]):
             seen |= matches(" ".join(text for _, _, text in doc), grams)
-    candidates = [(name, i) for name, i, text in kept if not runs(spoken(text)) & seen]
-    print(f"giga-heldout: {len(candidates)} of {len(kept)} gated rows share no run with training")
-    random.Random(GIGA_HELDOUT_SEED).shuffle(candidates)
-    picked = sorted(candidates[:GIGA_HELDOUT_ROWS])
+    return shards, kept, seen, said
+
+
+def write_giga(out_dir: Path, name: str, shards: dict[str, tuple[Path, list[dict]]],
+               picked: list[tuple[str, int]]) -> None:
+    """The `picked` (archive, index) rows of `shards` as giga-heldout/`name`.jsonl, each one segment as a cache row is,
+    decoded as the cache build decodes it; ids `giga-heldout/<row>` in test.jsonl, `giga-heldout/<name>/<row>` else."""
+    from training.audio.decode import decode
+
     audio_dir = out_dir / "giga-heldout" / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
+    prefix = "giga-heldout/" if name == "test" else f"giga-heldout/{name}/"
     out = []
-    for name, (segments, rows) in shards.items():
-        indexes = [i for shard, i in picked if shard == name]
+    for archive, (segments, rows) in shards.items():
+        indexes = [i for shard, i in picked if shard == archive]
         clips = pq.read_table(segments, columns=["audio"]).take(indexes).column("audio").to_pylist()
         for index, clip in zip(indexes, clips, strict=True):
             row = rows[index]
@@ -362,16 +399,198 @@ def build_giga_heldout(out_dir: Path) -> None:
             sphn.write_wav(wav, pcm[None], rate)
             out.append(
                 {
-                    "id": f"giga-heldout/{row['id'].removeprefix('giga/')}",
+                    "id": prefix + row["id"].removeprefix("giga/"),
                     "vi_audio": repo_display_path(wav),
                     "text_vi": row["text"],
                     "text_en": row["text_en"],
                     "duration_s": row["duration_s"],
                     "doc": row["doc"],
-                    "source_row": f"giga/segments/{name}#r{index}",
+                    "source_row": f"giga/segments/{archive}#r{index}",
                 }
             )
-    write_rows(out_dir / "giga-heldout" / "test.jsonl", out)
+    write_rows(out_dir / "giga-heldout" / f"{name}.jsonl", out)
+
+
+def build_giga_heldout(out_dir: Path) -> None:
+    """Rows of the held-out GigaSpeech 2 archives that the training's Vietnamese-side gate keeps and that share no run
+    with any training doc's transcripts (`giga_heldout_rows`), read at GIGA_HELDOUT_REVISION."""
+    from training.tranche.filters import runs, spoken
+
+    shards, kept, seen, _ = giga_heldout_rows(GIGA_HELDOUT_REVISION)
+    candidates = [(name, i) for name, i, text in kept if not runs(spoken(text)) & seen]
+    print(f"giga-heldout: {len(candidates)} of {len(kept)} gated rows share no run with training")
+    random.Random(GIGA_HELDOUT_SEED).shuffle(candidates)
+    write_giga(out_dir, "test", shards, sorted(candidates[:GIGA_HELDOUT_ROWS]))
+
+
+def pick_short(candidates: list[Any], recording: Any) -> list[Any]:
+    """SHORT_ROWS of `candidates` in a SHORT_SEED order, at most SHORT_PER_RECORDING of a `recording`."""
+    order = list(candidates)
+    random.Random(SHORT_SEED).shuffle(order)
+    taken: Counter = Counter()
+    picked = []
+    for item in order:
+        if taken[recording(item)] < SHORT_PER_RECORDING:
+            taken[recording(item)] += 1
+            picked.append(item)
+            if len(picked) == SHORT_ROWS:
+                break
+    return picked
+
+
+def build_giga_short(out_dir: Path) -> None:
+    """giga-heldout/short: clips of SHORT_S from the held-out archives' recordings test.jsonl does not hold, by
+    test's rules read at GIGA_SHORT_REVISION (every source's training text, the 40k ones too), and without a text a
+    training row says word for word, whose machine English the training then holds."""
+    from training.tranche.filters import runs, spoken
+
+    test = out_dir / "giga-heldout" / "test.jsonl"
+    if not test.is_file():
+        raise RuntimeError(f"{test} is missing: the short set leaves out its recordings, so build giga-heldout first")
+    tested = {json.loads(line)["doc"] for line in test.open(encoding="utf-8")}
+    shards, kept, seen, said = giga_heldout_rows(GIGA_SHORT_REVISION)
+    row = lambda item: shards[item[0]][1][item[1]]  # noqa: E731
+    candidates = [(name, i) for name, i, text in kept
+                  if SHORT_S[0] <= row((name, i))["duration_s"] <= SHORT_S[1] and row((name, i))["doc"] not in tested
+                  and not runs(spoken(text)) & seen and words(text) not in said]
+    picked = pick_short(candidates, lambda item: row(item)["doc"])
+    print(f"giga-heldout/short: {len(picked)} of {len(candidates)} rows of {SHORT_S[0]:.0f}-{SHORT_S[1]:.0f} s, "
+          f"{len({row(item)['doc'] for item in picked})} recordings; {len(said)} gated texts a training row says")
+    write_giga(out_dir, "short", shards, sorted(picked))
+
+
+def short_turns(meta: dict, webm: bytes) -> list[dict[str, Any]]:
+    """A YODAS3 video's whole caption runs of SHORT_S (a turn between pauses of `yodas.RUN_GAP_S` or tags), each cut as
+    the ingest cuts a run (`yodas.cut_run`), at most SHORT_PER_RECORDING, tried in an order drawn from the video's id."""
+    import av
+
+    from training.tranche import yodas
+
+    words_, tags, tag_share = yodas.caption(meta)
+    if not words_ or tag_share > yodas.MAX_TAG_SHARE:
+        return []
+    runs = yodas.runs_of(words_, tags)
+    order = [k for k, run in enumerate(runs) if run[-1][0] - run[0][0] + yodas.TAIL_S[0] <= SHORT_S[1]]
+    rng = random.Random(meta["id"])
+    rng.shuffle(order)
+    turns = []
+    with av.open(io.BytesIO(webm)) as container:
+        stream = container.streams.audio[0]
+        stream.codec_context.thread_count = 1
+        for k in order:
+            run = runs[k]
+            lo = runs[k - 1][-1][0] + yodas.WORD_S if k else 0.0
+            hi = runs[k + 1][0][0] if k + 1 < len(runs) else math.inf
+            pcm, off = yodas.decode(container, stream, max(lo, run[0][0] - yodas.LEAD_S[0]),
+                                    min(hi, run[-1][0] + yodas.TAIL_S[1]))
+            hi = min(hi, off + len(pcm) / yodas.RATE)
+            cut = yodas.cut_run(pcm, off, run, lo, hi, SHORT_S, rng)
+            if len(cut) != 1 or cut[0][2] != " ".join(word for _, word in run):
+                continue
+            a, b, caption = cut[0]
+            clip = pcm[int((a - off) * yodas.RATE):int((b - off) * yodas.RATE)]
+            if SHORT_S[0] <= len(clip) / yodas.RATE <= SHORT_S[1]:
+                turns.append({"doc": meta["id"], "start_s": round(a, 3), "end_s": round(b, 3), "caption": caption,
+                              "clip": clip})
+                if len(turns) == SHORT_PER_RECORDING:
+                    break
+    return turns
+
+
+def translate_claude(texts: list[str]) -> list[str]:
+    """`texts` in Vietnamese by TRANSLATOR, through the Mac's local Claude API, TRANSLATE_BATCH a call, the calls at
+    once."""
+    from anthropic import Anthropic
+
+    client = Anthropic(base_url=LOCAL_API, max_retries=0, timeout=1800,
+                       api_key=(Path.home() / ".local/share/claude-local-api/token").read_text().strip())
+
+    def batch(part: list[str]) -> list[str]:
+        prompt = ("Translate each English utterance below into natural spoken Vietnamese, as an interpreter would say "
+                  "it aloud: the meaning, not word for word; names as said. Reply with only a JSON array of the "
+                  f"{len(part)} translations, in order.\n\n" + json.dumps(part, ensure_ascii=False))
+        reply = client.messages.create(model=TRANSLATOR, max_tokens=16_000,
+                                       messages=[{"role": "user", "content": prompt}])
+        text = next(block.text for block in reply.content if block.type == "text")
+        out = json.loads(text[text.index("["):text.rindex("]") + 1])
+        if len(out) != len(part) or not all(isinstance(line, str) and line.strip() for line in out):
+            raise RuntimeError(f"{TRANSLATOR} gave {len(out)} translations for {len(part)} texts")
+        return [line.strip() for line in out]
+
+    parts = [texts[i:i + TRANSLATE_BATCH] for i in range(0, len(texts), TRANSLATE_BATCH)]
+    with ThreadPoolExecutor(len(parts) or 1) as pool:
+        return [line for part in pool.map(batch, parts) for line in part]
+
+
+def build_yodas_en_short(out_dir: Path) -> None:
+    """yodas-en/short: English turns (`short_turns`) from YODAS_EN_SHORT's tar, streamed in its order until
+    SHORT_ROWS are heard: Qwen3-ASR (ASR_MLX) hears each in English within yodas_en's max_cer of its caption, its
+    transcript is text_en, and one sharing a run with FLEURS en is left out; text_vi is `translate_claude`'s."""
+    import numpy as np
+    import soxr
+    from huggingface_hub import HfFileSystem
+    from mlx_audio.stt import load
+
+    from training.tranche import asr, repo, yodas
+    from training.tranche.filters import eval_grams, overlaps
+
+    model = load(ASR_MLX)
+    grams = eval_grams(out_dir, "en")
+    max_cer = repo.SOURCES["yodas_en"].max_cer
+    source, revision, path = YODAS_EN_SHORT
+    heard: list[dict[str, Any]] = []
+    tried = videos = 0
+
+    def hear(turns: list[dict[str, Any]]) -> None:
+        clips = [soxr.resample(turn["clip"], yodas.RATE, asr.RATE).astype(np.float32) for turn in turns]
+        for turn, result in zip(turns, model.generate(clips), strict=True):
+            language = result.language[0] if isinstance(result.language, list) else result.language
+            text = result.text.strip()
+            if (language == "English" and text and asr.cer(turn["caption"], text, "en") <= max_cer
+                    and not overlaps(text, grams, "en")):
+                heard.append(turn | {"text_en": text})
+
+    pending: list[dict[str, Any]] = []
+    with HfFileSystem().open(f"datasets/{source}@{revision}/{path}", "rb", block_size=2**24) as stream, \
+            tarfile.open(fileobj=stream, mode="r|") as tar:
+        meta = None
+        for member in tar:
+            data = tar.extractfile(member).read()
+            if member.name.endswith(".json"):
+                meta = json.loads(data)
+                continue
+            if meta is None or Path(member.name).stem != meta["id"]:
+                raise ValueError(f"{path}: {member.name} has no metadata before it")
+            pending += short_turns(meta, data)
+            meta, videos = None, videos + 1
+            if len(pending) >= 64:
+                tried += len(pending)
+                hear(pending)
+                pending = []
+                print(f"yodas-en/short: {videos} videos, {len(heard)} of {tried} turns heard", flush=True)
+            if len(heard) >= SHORT_ROWS:
+                break
+    if pending and len(heard) < SHORT_ROWS:
+        tried += len(pending)
+        hear(pending)
+    if len(heard) < SHORT_ROWS:
+        raise RuntimeError(f"{path} gave {len(heard)} short turns, under {SHORT_ROWS}")
+    rows = heard[:SHORT_ROWS]
+    references = translate_claude([row["text_en"] for row in rows])
+    audio_dir = out_dir / "yodas-en" / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    out = []
+    for row, text_vi in zip(rows, references, strict=True):
+        name = f"{row['doc']}_{row['start_s']:.2f}"
+        wav = audio_dir / f"{name}.wav"
+        sphn.write_wav(wav, row["clip"][None], yodas.RATE)
+        out.append({"id": f"yodas-en/short/{name}", "en_audio": repo_display_path(wav), "text_en": row["text_en"],
+                    "text_vi": text_vi, "duration_s": round(len(row["clip"]) / yodas.RATE, 3), "doc": row["doc"],
+                    "caption": row["caption"],
+                    "source_row": f"{source}@{revision[:8]}:{path}#{row['doc']}@{row['start_s']}-{row['end_s']}"})
+    print(f"yodas-en/short: {len(out)} rows from {len({row['doc'] for row in out})} of {videos} videos "
+          f"({tried} turns tried)")
+    write_rows(out_dir / "yodas-en" / "short.jsonl", out)
 
 
 def main() -> None:
@@ -396,6 +615,10 @@ def main() -> None:
             build_en_vi_val_noisy(out_dir, bank, heard)
     if "giga-heldout" in args.sets:
         build_giga_heldout(out_dir)
+    if "giga-heldout-short" in args.sets:
+        build_giga_short(out_dir)
+    if "yodas-en-short" in args.sets:
+        build_yodas_en_short(out_dir)
 
 
 if __name__ == "__main__":
