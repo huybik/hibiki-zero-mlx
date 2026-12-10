@@ -32,7 +32,8 @@ pre-roll would remove both.
     VI   lead [row 1]  gap  [row 2]  gap ... [row n] EOS  silence ...
     EN   silence  δ1 [row 1 en] [row 2 en]  ...   [row n en] EOS -1 ...
 
-A SINGLE_ROW_STREAMS share of streams hold one row: lead, the row, both EOS. A LATE_START share
+A share of streams (SINGLE_ROW_STREAMS unless a run sets it) hold one row: lead, the row, both EOS, as
+an app's turn ends. A LATE_START share
 of rows, in any stream, start their English late: anywhere from half their Vietnamese (the cached
 delays' cap) to 1 s past its end, so some start in the silence after it:
 
@@ -163,9 +164,10 @@ def plan_blocks(rows: list[Row], shards: list[Shard], seed: int) -> list[list[in
     return [sorted(block) for block in blocks]
 
 
-def plan_streams(rows: list[Row], indices: list[int], min_frames: int, max_frames: int, seed: int) -> list[Stream]:
+def plan_streams(rows: list[Row], indices: list[int], min_frames: int, max_frames: int, seed: int,
+                 single_share: float = SINGLE_ROW_STREAMS) -> list[Stream]:
     """Cut every row of `indices`, once, into streams of min_frames..max_frames frames (the last of
-    a direction may be shorter), but for a SINGLE_ROW_STREAMS share of streams that hold one row. A
+    a direction may be shorter), but for a `single_share` of streams that hold one row. A
     stream holds one direction's rows: the directions are planned one after the other, from one draw."""
     if not indices:
         return []
@@ -182,12 +184,13 @@ def plan_streams(rows: list[Row], indices: list[int], min_frames: int, max_frame
     rng = random.Random(seed)
     streams: list[Stream] = []
     for direction in sorted({rows[index].direction for index in indices}):
-        streams += _plan_direction(rows, indices, direction, min_frames, max_frames, rng)
+        streams += _plan_direction(rows, indices, direction, min_frames, max_frames, rng, single_share)
     return streams
 
 
 def _plan_direction(
-    rows: list[Row], indices: list[int], direction: str, min_frames: int, max_frames: int, rng: random.Random
+    rows: list[Row], indices: list[int], direction: str, min_frames: int, max_frames: int, rng: random.Random,
+    single_share: float,
 ) -> list[Stream]:
     docs: dict[str, list[tuple[int, int]]] = defaultdict(list)
     units: list[list[int]] = []
@@ -217,7 +220,7 @@ def _plan_direction(
                 source_start = max(source_end + _gap(rng), target_end - MAX_OVERHANG)
             else:
                 budget = rng.randint(min_frames, max_frames)
-                single = rng.random() < SINGLE_ROW_STREAMS
+                single = rng.random() < single_share
                 source_start = rng.randint(0, MAX_LEAD)
             target_start = max(source_start + row.start_frames, target_end)
             if rng.random() < LATE_START:
@@ -324,7 +327,7 @@ class StreamDataset(Dataset):
     """Streams planned once from `rows` with `seed`, block by block (`plan_blocks`); each item is
     assembled on demand from its rows' codes (`codes`), at the cache's layout, then cut to
     `codebooks` a stream (`model_rows`; None keeps them all). `layout` stays the cache's: a cut
-    item's rows are `model_rows`, not `layout`'s."""
+    item's rows are `model_rows`, not `layout`'s. A `single_share` of streams hold one row (`plan_streams`)."""
 
     def __init__(
         self,
@@ -336,6 +339,7 @@ class StreamDataset(Dataset):
         codebooks: int | None = None,
         rooms: torch.Tensor | None = None,
         room_share: float = 0.0,
+        single_share: float = SINGLE_ROW_STREAMS,
     ):
         layout = codes.layout
         if silence.shape[0] != layout.dep_q:
@@ -365,7 +369,7 @@ class StreamDataset(Dataset):
         self.block_streams: list[tuple[int, int]] = []  # each block's streams, first and past the last
         for number, indices in enumerate(members):
             first = len(self.streams)
-            self.streams += plan_streams(rows, indices, *stream_frames, block_seed(seed, number))
+            self.streams += plan_streams(rows, indices, *stream_frames, block_seed(seed, number), single_share)
             self.block_streams.append((first, len(self.streams)))
         self.stream_block = np.repeat(np.arange(len(self.blocks)), [end - first for first, end in self.block_streams])
 

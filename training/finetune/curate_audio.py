@@ -73,6 +73,7 @@ from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_par
 from training.tranche import repo
 
 CORPORA = ("en_speech", *TRANCHE, *SOURCES_40K)
+EN_SPEECH = ("cv27", "libriheavy")  # the corpora of en_speech's rows (`en_speech_shards`)
 # Corpora whose real recording is never a target (both GigaSpeech 2 and PhoAudiobook): skip real
 # bandwidth and real HNR completely.
 NEVER_TARGET = set(NOT_TARGETS)
@@ -130,9 +131,8 @@ def _columns(repo_id: str, path: str, columns: list[str], revision: str | None =
     return pq.read_table(pa.BufferReader(data), columns=columns)
 
 
-def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> list[tuple[str, bytes, bytes]]:
-    """(id, recording's bytes, TTS clip's bytes) of each row with both that is in neither `skip`
-    nor `done`."""
+def read_shard(corpus: str, name: str, wanted: set[str], done: frozenset[str]) -> list[tuple[str, bytes, bytes]]:
+    """(id, recording's bytes, TTS clip's bytes) of each row with both that is `wanted` and not `done`."""
     if corpus == "en_speech":
         t = _columns(EN_VI_REPO, name, ["id", "en_audio", "vi_audio"], EN_VI_REVISION)
         real, tts = t["en_audio"], t["vi_audio"]
@@ -147,7 +147,7 @@ def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> 
         t, real, tts = segments, segments["audio"], voiced[part]
     rows = zip(t["id"].to_pylist(), real.combine_chunks().field("bytes").to_pylist(),
                tts.combine_chunks().field("bytes").to_pylist(), strict=True)
-    return [row for row in rows if row[1] and row[2] and row[0] not in skip and row[0] not in done]
+    return [row for row in rows if row[1] and row[2] and row[0] in wanted and row[0] not in done]
 
 
 def measure(row: tuple[str, bytes, bytes]):
@@ -269,14 +269,14 @@ class Stream:
     on the workers across shards' ends, so they measure on while a chunk is embedded, and no more
     than two chunks' clips wait in memory. Shards download AHEAD at a time."""
 
-    def __init__(self, plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor,
+    def __init__(self, plan: list[tuple[str, str, frozenset[str]]], wanted: set[str], pool: ProcessPoolExecutor,
                  readers: ThreadPoolExecutor):
-        self.plan, self.skip, self.pool, self.readers = plan, skip, pool, readers
+        self.plan, self.wanted, self.pool, self.readers = plan, wanted, pool, readers
         self.hub_s = 0.0  # time spent waiting on a download
 
     def read(self, item: tuple[str, str, frozenset[str]]) -> Future:
         corpus, name, done = item
-        return self.readers.submit(read_shard, corpus, name, self.skip, done)
+        return self.readers.submit(read_shard, corpus, name, self.wanted, done)
 
     def __iter__(self) -> Iterator[tuple[tuple[str, str, frozenset[str]], bool, list[tuple]]]:
         """(the shard, whether this is its last chunk, the chunk's measured rows)."""
@@ -363,7 +363,11 @@ def main() -> None:
     tier2_out = np.isin(row_corpus, SOURCES_40K) & (
         trained_out | over_anneal_cer(row_corpus, gates["cer"].to_numpy(zero_copy_only=False)))
     too_long = recording_s(gates) >= args.under_s if args.under_s else np.zeros(len(row_corpus), dtype=bool)
-    skip = set(gates["id"].filter(pa.array(both_dropped | tier2_out | too_long)).to_pylist())
+    # Rows of the shards the curation lacks are never measured, so no rerun waits on them; en_speech's rows are
+    # its sources'.
+    named = [name for corpus in args.corpora for name in (EN_SPEECH if corpus == "en_speech" else (corpus,))]
+    wanted = set(gates["id"].filter(pa.array(np.isin(row_corpus, named) & ~(both_dropped | tier2_out | too_long)))
+                 .to_pylist())
     plan = []
     with ThreadPoolExecutor(64) as checks:  # id reads are latency-bound: 16 planned 1,330 shards in ~24 min
         for corpus in args.corpora:
@@ -375,11 +379,11 @@ def main() -> None:
                     for paths in (written(args.root, corpus, name) for name in names)]
             ids = checks.map(lambda item: shard_ids(corpus, item[0]) if item[1] is not None else [], zip(names, done))
             todo = [(corpus, name, shard_done or frozenset()) for name, shard_done, shard in zip(names, done, ids)
-                    if shard_done is None or any(row not in skip and row not in shard_done for row in shard)]
+                    if shard_done is None or any(row in wanted and row not in shard_done for row in shard)]
             plan += todo
     plan = interleave(plan)
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
-        f"{args.workers} workers, {len(skip):,} rows skipped, gpu_hnr={gpu_hnr}")
+        f"{args.workers} workers, {len(wanted):,} rows wanted, gpu_hnr={gpu_hnr}")
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"),
                              initializer=worker, initargs=(gpu_hnr,)) as pool:
         pool.submit(int).result()
@@ -389,7 +393,7 @@ def main() -> None:
 
             ane = SpeakerANE()
         with ThreadPoolExecutor(AHEAD) as readers:
-            run(plan, skip, pool, readers, args.root, args.device, gpu_hnr, ane)
+            run(plan, wanted, pool, readers, args.root, args.device, gpu_hnr, ane)
 
 
 def torch_device_type(device: str) -> str:
@@ -398,9 +402,9 @@ def torch_device_type(device: str) -> str:
     return torch.device(device).type
 
 
-def run(plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor, readers: ThreadPoolExecutor,
+def run(plan: list[tuple[str, str, frozenset[str]]], wanted: set[str], pool: ProcessPoolExecutor, readers: ThreadPoolExecutor,
         root: Path, device: str, gpu_hnr: bool, ane=None) -> None:
-    stream, parts = Stream(plan, skip, pool, readers), defaultdict(list)
+    stream, parts = Stream(plan, wanted, pool, readers), defaultdict(list)
     began, rows, embed_s = time.time(), 0, 0.0
     for (corpus, name, _), last, measured in stream:
         start = time.time()
