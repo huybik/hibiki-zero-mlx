@@ -7,8 +7,8 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
 
 `prepare` fetches what a run reads into weights/ and data/ (a step already done is skipped): upstream's files,
 the vi6k tokenizer and its init map from the recovery repo's weights/, the toggle's start built from them as
-`restart.sh` builds it, the 108,000 pair of `upstream_stable` (the start of the runs here), the curations and the
-evaluation sets from the cache repo, and the noise bank.
+`restart.sh` builds it, the 108,000 pair of `upstream_stable` (the bench's start), the curations and the evaluation
+sets from the cache repo, and the noise bank.
 
 `bench` trains `upstream_stable`'s command from that pair (its AdamW moments too) at its constant 3e-6 and
 8,192-frame updates, stops after `--steps` updates and prints one JSON line: real stream frames a second over the
@@ -18,7 +18,7 @@ their kernels.
 
 `segment` is one provider's share of a run: the run's pair, best and logs from its recovery prefix when the Hub has
 them and the run dir does not (docs/finetune.md's replacement pod), then `h100.sh run RUN` (a fresh run takes
-RUNS[RUN]'s arguments), SIGTERM after `--hours` (the launcher's final sync uploads the newest pair). Exit 0 when the
+RUNS[RUN]'s arguments, and the pair they start it from is fetched first), SIGTERM after `--hours` (the launcher's final sync uploads the newest pair). Exit 0 when the
 run ended by itself, 3 when the hours ran out and the newest pair is on the Hub, 1 when it is not, else the
 launcher's status.
 """
@@ -45,7 +45,6 @@ UPSTREAM = "kyutai/hibiki-zero-3b-pytorch-bf16"
 UPSTREAM_FILES = ("config.json", "hibiki-pytorch-77f82164@110.safetensors", "mimi-pytorch-e351c8d8@125.safetensors",
                   "tokenizer_spm_48k_multi6_2.model")
 VI6K = ("tokenizer_spm_48k_multi6_2_vi6k.model", "tokenizer_spm_48k_multi6_2_vi6k_init.json")
-START = "upstream_stable/checkpoints/{}_step108000.{}"  # the pair the runs here start from, under weights/
 PYTHON = sys.executable
 STOPPED = 3  # segment's exit when its hours ran out
 
@@ -58,7 +57,7 @@ COMMON = [
         "en-vi-val-noisy/cv27", "en-vi-val-noisy/libriheavy", "en-vi-val-en/cv27", "en-vi-val-en/libriheavy",
         "en-vi-val-en-noisy/cv27", "en-vi-val-en-noisy/libriheavy")),
     "--eval-batch-size", "256", "--keep-checkpoints", "1",
-    "--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant", "--seed", "53",
+    "--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant",
 ]
 # restart.sh upstream-stable's data, the bench's.
 UPSTREAM_STABLE = [
@@ -66,29 +65,56 @@ UPSTREAM_STABLE = [
     "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
     f"{T}/en-vi/pho",
     "--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy",
-    "--curation", "data/curation/curation.parquet", *COMMON,
+    "--curation", "data/curation/curation.parquet", *COMMON, "--seed", "53",
 ]
 BENCH_LOG_EVERY = 10  # the bench's timing starts where the update logged at --warm ended
-FROM_START = ["--model-weight", "weights/" + START.format("model", "safetensors"),
-              "--optimizer-state", "weights/" + START.format("trainer", "pt")]
+
+
+def from_pair(run: str, step: int) -> list[str]:
+    """A fresh run's start from `run`'s pair at `step`, its model and AdamW moments, under weights/ at their path in
+    the recovery repo (`fetch_start` brings them)."""
+    return ["--model-weight", f"weights/{run}/checkpoints/model_step{step:06d}.safetensors",
+            "--optimizer-state", f"weights/{run}/checkpoints/trainer_step{step:06d}.pt"]
+
+
+FROM_START = from_pair("upstream_stable", 108000)  # the bench's start, and the 40k continuation's
 BENCH = UPSTREAM_STABLE + FROM_START + [
     "--warmup-fraction", "0", "--max-steps", "100000", "--val-every", "0", "--save-every", "0", "--log-every",
     str(BENCH_LOG_EVERY)]
+# The 40k caches beside the curated first data (upstream-sft.md#decision).
+DATA_40K = [
+    "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
+    f"{T}/yodas", f"{T}/yodas_more", f"{T}/yodas2", f"{T}/vietspeech", f"{T}/en-vi/yodas_en",
+    "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
+    f"{T}/en-vi/pho", f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2", f"{T}/en-vi/vietspeech",
+    f"{T}/yodas_en",
+    "--curation", "data/curation/curation-40k.parquet",
+]
+# The first data's repeat folders: English from Common Voice and Libriheavy, Vietnamese from vivoice (333 h).
+REPEAT_FIRST = ["--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy"]
+# On at the constant rate until 2 validations bring no +0.3 chrF, as upstream_stable was.
+UNTIL_STALE = ["--warmup-fraction", "0", "--epochs", "2", "--patience", "2", "--min-gain", "0.3"]
 # A run's arguments for its fresh start, by name.
 RUNS: dict[str, list[str]] = {
-    # The stable phase continued on the 40k caches beside the curated first data (upstream-sft.md#decision): from
-    # upstream_stable's 108,000 pair, its moments and rate, stopped by the same rule (2 validations without +0.3).
-    "upstream_40k": [
-        "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
-        f"{T}/yodas", f"{T}/yodas_more", f"{T}/yodas2", f"{T}/vietspeech", f"{T}/en-vi/yodas_en",
-        "--pair-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy", f"{T}/en-vi/giga",
-        f"{T}/en-vi/pho", f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2", f"{T}/en-vi/vietspeech",
-        f"{T}/yodas_en",
-        "--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy",
-        "--curation", "data/curation/curation-40k.parquet", *COMMON, *FROM_START,
-        "--warmup-fraction", "0", "--epochs", "2", "--patience", "2", "--min-gain", "0.3",
-    ],
+    # The stable phase continued on the 40k data from upstream_stable's 108,000 pair, its moments and rate.
+    "upstream_40k": DATA_40K + REPEAT_FIRST + COMMON + FROM_START + UNTIL_STALE + ["--seed", "53"],
+    # upstream_40k's Vietnamese repeat rows came to 1.5% of EN→VI's 21,742 h, all of vivoice's 333 h, and
+    # fleurs-vi/dev/repeat fell from 51.25 to 34-43: the 40k caches' real Vietnamese fill its 5% again. From
+    # upstream_40k's last pair at its rate, one whole epoch with no stop rule (user, 2026-12-10: "do one full epoch
+    # and no early stopping"), on new streams (another seed: the same one would replay its first blocks).
+    "upstream_40k_rep": DATA_40K + REPEAT_FIRST + [f"{T}/en-vi/yodas", f"{T}/en-vi/yodas_more", f"{T}/en-vi/yodas2"]
+    + COMMON + from_pair("upstream_40k", 45000) + ["--warmup-fraction", "0", "--epochs", "1", "--seed", "54"],
 }
+
+
+def fetch_start(arguments: list[str]) -> None:
+    """The pair a run's arguments start it from (`from_pair`), from the recovery repo, unless weights/ has it."""
+    from huggingface_hub import hf_hub_download
+
+    for flag in ("--model-weight", "--optimizer-state"):
+        path = Path(arguments[arguments.index(flag) + 1])
+        if not (REPO_ROOT / path).is_file():
+            hf_hub_download(RUN_REPO, path.relative_to("weights").as_posix(), local_dir=REPO_ROOT / "weights")
 
 
 def hub(command: list[str]) -> None:
@@ -103,8 +129,7 @@ def prepare() -> None:
         hf_hub_download(UPSTREAM, name, local_dir=weights)
     for name in VI6K:
         hf_hub_download(RUN_REPO, f"weights/{name}", local_dir=REPO_ROOT)
-    for kind, suffix in (("model", "safetensors"), ("trainer", "pt")):
-        hf_hub_download(RUN_REPO, START.format(kind, suffix), local_dir=weights)
+    fetch_start(FROM_START)
     toggle = weights / "upstream_3b_vi6k_direction"
     if not (toggle / "config.json").is_file():  # restart.sh's start, built once
         vi6k = "weights/upstream_3b_vi6k.safetensors"
@@ -314,8 +339,10 @@ def restore(run: str) -> None:
 def segment(run: str, hours: float) -> int:
     restore(run)
     fresh = not (REPO_ROOT / "runs" / run / "run_id.json").is_file()
-    if fresh and run not in RUNS:
-        raise SystemExit(f"{run} is on no recovery prefix and has no arguments in RUNS")
+    if fresh:
+        if run not in RUNS:
+            raise SystemExit(f"{run} is on no recovery prefix and has no arguments in RUNS")
+        fetch_start(RUNS[run])
     env = {**os.environ, "HIBIKI_HF_REPO": RUN_REPO}
     launcher = subprocess.Popen(["bash", "training/h100.sh", "run", run, *(RUNS[run] if fresh else [])],
                                 cwd=REPO_ROOT, env=env, start_new_session=True)

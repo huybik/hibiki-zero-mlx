@@ -82,12 +82,24 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
 
 ## Runs
 
-- `upstream_40k` (Connect E92): Modal app `ap-j6Wn9fDjNE5O7mxE4yvJlR`, started 2026-12-10 07:31 +07 at `1af6b2f`,
-  `train --hours 33` (deadline 2026-12-11 16:31 +07); pairs and logs on the Hub at each validation (every 9,000
-  updates, ~1 h). Check: `MODAL_PROFILE=connect modal app logs <app>`, the prefix's `val_log.jsonl`, and
-  `modal billing report --for today`. Then HF Jobs h200, `hf_job.sh upstream_40k <commit> 30` with `--timeout 30h`,
-  only once Modal's last segment has stopped.
-
+- `upstream_40k` (Connect E92): Modal app `ap-j6Wn9fDjNE5O7mxE4yvJlR`, 2026-12-10 07:31–12:55 +07 at `1af6b2f`,
+  0.37 s an update; 2,540,849 streams, 266,347 updates an epoch. Ended by its stop rule at 45,000 (stale at 18,000,
+  36,000 and 45,000; the best, 27,000, by FLEURS dev). Mean chrF of the 11 sets 37.78 at the 108,000 start →
+  39.58, 39.65, **39.95**, 39.91, 39.64 (FLEURS dev pair 38.97 → 41.25, 41.20, **41.77**, 41.59, 41.30). Teacher-forced
+  VI→EN 3.399 → 3.337–3.388, EN→VI 2.242 → 2.227–2.260. `fleurs-vi/dev/repeat` 51.25 → 34.95, 40.70, 34.17, 38.89,
+  43.03 (`upstream_stable`'s last six: 42–51); `fleurs-en/dev/repeat` 67.89 → 62.3–65.7. Its Vietnamese repeat rows
+  were 1.5% of EN→VI (vivoice's 333 h, all that qualify, against 21,742 h), its English ones 5.0% (600 h of 6,839).
+  FLEURS dev ends 0.3–0.5 s later at 9,000 and back to 4.0 s VI→EN by 45,000. Raw: `/Volumes/data/hibiki-zero-evals/
+  modal-upstream_40k-2026-12-10/`; the Hub's `artifacts/val_log.jsonl` trails a validation (hf_sync sends the logs
+  with the next pair).
+- `upstream_40k_rep`: `upstream_40k`'s data with the Vietnamese repeat rows back at 5%, one whole epoch at 3e-6 with
+  no stop rule (user, 2026-12-10: "continue do one full epoch and no early stopping with new repeated rows
+  include"), from its 45,000 pair, seed 54. Repeat folders add `en-vi/yodas`, `yodas_more`, `yodas2` (their real
+  Vietnamese clips meet the curation's `clean` gate only; `en-vi/vietspeech` is 16 kHz): EN→VI 451,136 repeat rows,
+  1,087 h, 5.0% of 21,742 h, from 3,090,684 qualifying clips of 7,447 h, picked by id CRC across the folders (so
+  ~49 h of them vivoice's); VI→EN unchanged, 15,574,926 rows (a manifest-only `rows.load_rows` of both sets
+  matched the trainer's counts). A `--schedule decay` branch from its last pair, ~10% of the updates before it
+  (~42,000), is to follow on HF Jobs (`02_sft_recipe.md` step 3).
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN

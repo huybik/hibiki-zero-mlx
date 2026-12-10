@@ -78,7 +78,8 @@ go quiet on accented speech it misjudges.
   noisy cache's augmentation is on its source), kept by the curation in that direction: Vietnamese from
   `en-vi/vivoice-noisy` (vivoice: 333 h qualify; giga's are noisy targets, pho's narrow band), English from
   `en-vi-grounded-v2-noisy/train` (Common Voice and Libriheavy, 6,862 h). Each direction takes 5% of its trained
-  source hours, by the ids' CRC-32: EN→VI would take 375 h and gets vivoice's 333; VI→EN 262 h.
+  source hours, by the ids' CRC-32: EN→VI would take 375 h and gets vivoice's 333; VI→EN 262 h. On the 40k data
+  vivoice's 333 h are 1.5% of EN→VI, so its YODAS clips join ([cloud-sft](cloud-sft.md#runs)).
 - Validation adds `fleurs-vi/dev/repeat` and `fleurs-en/dev/repeat` (`eval_rows.repeat_sets`): the selecting
   sets' clips under the other entry, scored against their own language's text; they gate nothing.
 - GRPO keeps the toggle: every rollout, π_old pass, update and anchor forward runs under its stream's direction,
