@@ -91,9 +91,11 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN
-  teacher-forced loss 3.4007 → 3.4145, on main's training code as on this branch's: a run branched from a pair
-  (`--optimizer-state`) took the pair's peak rates, which `load_state_dict` restored, over its own. Fixed in
-  `checkpoints.load_optimizer_state`; `upstream_40k` is unchanged by it (its 3e-6 and 1e-4 are the 108,000 pair's).
+  teacher-forced loss 3.4007 → 3.4145, on main's training code as on this branch's. The cause: a run branched
+  from a pair (`--optimizer-state`) took the pair's peak rates, which `load_state_dict` restored, over its own.
+  Fixed in `checkpoints.load_optimizer_state`; after the fix both caches score the same at 10 and 20 (3.39774,
+  2.24228). No run was affected: `upstream_40k`, the bench and `restart.sh`'s student decays all branched at
+  their pair's own rates.
 
 - 2026-12-09: manifests built and pushed for every folder of `upstream_stable` and of the 40k caches (none had
   one: the streaming refactor, #286, landed that day).
