@@ -9,7 +9,8 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
 `prepare` fetches what a run reads into weights/ and data/ (a step already done is skipped): upstream's files,
 the vi6k tokenizer and its init map from the recovery repo's weights/, the toggle's start built from them as
 `restart.sh` builds it, the 108,000 pair of `upstream_stable` (the bench's start), the curations and the evaluation
-sets from the cache repo, and the noise bank.
+sets from the cache repo (`giga-heldout/short` from the restricted one), and the noise bank; it fails when a set
+EVALS names is missing after that.
 
 `bench` trains `upstream_stable`'s command from that pair (its AdamW moments too) at its constant 3e-6 and
 8,192-frame updates, stops after `--steps` updates and prints one JSON line: real stream frames a second over the
@@ -189,6 +190,10 @@ def prepare() -> None:
                       allow_patterns=["curation/*.parquet", "eval/**"])
     snapshot_download(RESTRICTED_REPO, repo_type="dataset", local_dir=REPO_ROOT / "data",
                       allow_patterns=["eval/giga-heldout/short.jsonl", "eval/giga-heldout/audio/**"])
+    missing = [path for path in EVALS if path.endswith(".jsonl") and not (REPO_ROOT / path).is_file()]
+    if missing:
+        raise RuntimeError(f"no {', '.join(missing)} on the Hub: upload them to eval/ of {RUN_REPO}, or of "
+                           f"{RESTRICTED_REPO} for GigaSpeech 2's (sft-evaluation.md, the sets)")
     from training.audio.augment import fetch_bank
 
     print(f"bank {fetch_bank(REPO_ROOT / 'data' / 'rirs_noises')}")

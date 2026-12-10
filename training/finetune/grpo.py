@@ -254,6 +254,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--frames must hold the longest stream and the tail after it")
     if args.tail_seconds < 0:
         raise ValueError("--tail-seconds must not be negative")
+    if not 0 <= args.single_row_share <= 1:
+        raise ValueError("--single-row-share must be in [0, 1]")
     require_torch_compile()
 
 

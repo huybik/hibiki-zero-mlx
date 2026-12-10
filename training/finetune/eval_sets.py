@@ -99,13 +99,14 @@ GIGA_HELDOUT_SEED = 0
 SHORT_S = (1.0, 5.0)
 SHORT_ROWS = 400
 SHORT_PER_RECORDING = 2
+SHORT_MIN_WORDS = 3  # a backchannel ("yeah, okay") tests no translation, and its chrF is noise
 SHORT_SEED = 0
 GIGA_SHORT_REVISION = "7e3e499c51e76cfe06d64f766234fdfc4805370b"  # repo.REPO, 2026-12-08: every 40k source's text
 # YODAS3's English tars the short turns come from, in order: the ingest took 0000-0334.
 YODAS_EN_SHORT = ("espnet/yodas3.1", "0f84863482334602de47c4bfe2ff8f0b1dd25a46",
                   ("data/en/audio/1000.tar", "data/en/audio/1001.tar"))
-# A turn: words with no pause this long between them, one before and after (the ingest's 2 s, `yodas.RUN_GAP_S`, gave
-# 65 turns in the 1000 tar's first 79 videos).
+# A turn: words starting no more than this apart, the words before and after it starting more than this from its own
+# (`yodas.runs_of`; the ingest's 2 s, `yodas.RUN_GAP_S`, gave 65 turns in the 1000 tar's first 79 videos).
 TURN_GAP_S = 1.0
 ASR_MLX = "mlx-community/Qwen3-ASR-1.7B-8bit"  # the ingest's Qwen3-ASR-1.7B, in MLX
 TRANSLATOR = "claude-opus-5-5"
@@ -428,25 +429,11 @@ def build_giga_heldout(out_dir: Path) -> None:
     write_giga(out_dir, "test", shards, sorted(candidates[:GIGA_HELDOUT_ROWS]))
 
 
-def pick_short(candidates: list[Any], recording: Any) -> list[Any]:
-    """SHORT_ROWS of `candidates` in a SHORT_SEED order, at most SHORT_PER_RECORDING of a `recording`."""
-    order = list(candidates)
-    random.Random(SHORT_SEED).shuffle(order)
-    taken: Counter = Counter()
-    picked = []
-    for item in order:
-        if taken[recording(item)] < SHORT_PER_RECORDING:
-            taken[recording(item)] += 1
-            picked.append(item)
-            if len(picked) == SHORT_ROWS:
-                break
-    return picked
-
-
 def build_giga_short(out_dir: Path) -> None:
-    """giga-heldout/short: clips of SHORT_S from the held-out archives' recordings test.jsonl does not hold, by
-    test's rules read at GIGA_SHORT_REVISION (every source's training text, the 40k ones too), and without a text a
-    training row says word for word, whose machine English the training then holds."""
+    """giga-heldout/short: SHORT_ROWS clips of SHORT_S and SHORT_MIN_WORDS, at most SHORT_PER_RECORDING a
+    recording, in a SHORT_SEED order, from the held-out archives' recordings test.jsonl does not hold, by test's rules
+    read at GIGA_SHORT_REVISION (every source's training text, the 40k ones too), and without a text a training row
+    says word for word, whose machine English the training then holds."""
     from training.tranche.filters import runs, spoken
 
     test = out_dir / "giga-heldout" / "test.jsonl"
@@ -457,15 +444,23 @@ def build_giga_short(out_dir: Path) -> None:
     row = lambda item: shards[item[0]][1][item[1]]  # noqa: E731
     candidates = [(name, i) for name, i, text in kept
                   if SHORT_S[0] <= row((name, i))["duration_s"] <= SHORT_S[1] and row((name, i))["doc"] not in tested
-                  and not runs(spoken(text)) & seen and words(text) not in said]
-    picked = pick_short(candidates, lambda item: row(item)["doc"])
+                  and len(text.split()) >= SHORT_MIN_WORDS and not runs(spoken(text)) & seen and words(text) not in said]
+    random.Random(SHORT_SEED).shuffle(candidates)
+    taken: Counter = Counter()
+    picked = []
+    for item in candidates:
+        if taken[row(item)["doc"]] < SHORT_PER_RECORDING:
+            taken[row(item)["doc"]] += 1
+            picked.append(item)
+            if len(picked) == SHORT_ROWS:
+                break
     print(f"giga-heldout/short: {len(picked)} of {len(candidates)} rows of {SHORT_S[0]:.0f}-{SHORT_S[1]:.0f} s, "
           f"{len({row(item)['doc'] for item in picked})} recordings; {len(said)} gated texts a training row says")
     write_giga(out_dir, "short", shards, sorted(picked))
 
 
 def short_turns(meta: dict, webm: bytes) -> list[dict[str, Any]]:
-    """A YODAS3 video's whole caption runs of SHORT_S (a turn between pauses of TURN_GAP_S or tags), each cut as the
+    """A YODAS3 video's whole caption runs of SHORT_S and SHORT_MIN_WORDS (a turn: TURN_GAP_S), each cut as the
     ingest cuts a run (`yodas.cut_run`), at most SHORT_PER_RECORDING, tried in an order drawn from the video's id."""
     import av
 
@@ -475,7 +470,8 @@ def short_turns(meta: dict, webm: bytes) -> list[dict[str, Any]]:
     if not words_ or tag_share > yodas.MAX_TAG_SHARE:
         return []
     runs = yodas.runs_of(words_, tags, TURN_GAP_S)
-    order = [k for k, run in enumerate(runs) if run[-1][0] - run[0][0] + yodas.TAIL_S[0] <= SHORT_S[1]]
+    order = [k for k, run in enumerate(runs)
+             if len(run) >= SHORT_MIN_WORDS and run[-1][0] - run[0][0] + yodas.TAIL_S[0] <= SHORT_S[1]]
     rng = random.Random(meta["id"])
     rng.shuffle(order)
     turns = []
@@ -507,7 +503,7 @@ def translate_claude(texts: list[str]) -> list[str]:
     once."""
     from anthropic import Anthropic
 
-    client = Anthropic(base_url=LOCAL_API, max_retries=0, timeout=1800,
+    client = Anthropic(base_url=LOCAL_API, max_retries=4, timeout=1800,
                        api_key=(Path.home() / ".local/share/claude-local-api/token").read_text().strip())
 
     def batch(part: list[str]) -> list[str]:

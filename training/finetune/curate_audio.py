@@ -377,9 +377,9 @@ def main() -> None:
             done = [frozenset(pc.unique(pa.concat_arrays([pq.read_table(path, columns=["id"])["id"].combine_chunks()
                                                           for path in paths.values()])).to_pylist()) if paths else None
                     for paths in (written(args.root, corpus, name) for name in names)]
-            ids = checks.map(lambda item: shard_ids(corpus, item[0]) if item[1] is not None else [], zip(names, done))
+            ids = checks.map(lambda name: shard_ids(corpus, name), names)
             todo = [(corpus, name, shard_done or frozenset()) for name, shard_done, shard in zip(names, done, ids)
-                    if shard_done is None or any(row in wanted and row not in shard_done for row in shard)]
+                    if any(row in wanted and row not in (shard_done or ()) for row in shard)]
             plan += todo
     plan = interleave(plan)
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
