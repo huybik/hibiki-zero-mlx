@@ -68,10 +68,12 @@ UPSTREAM_STABLE = [
     "--repeat-cache-dir", f"{H}/en-vi-grounded-v2-noisy/train", f"{T}/en-vi/vivoice-noisy",
     "--curation", "data/curation/curation.parquet", *COMMON,
 ]
+BENCH_LOG_EVERY = 10  # the bench's timing starts where the update logged at --warm ended
 FROM_START = ["--model-weight", "weights/" + START.format("model", "safetensors"),
               "--optimizer-state", "weights/" + START.format("trainer", "pt")]
 BENCH = UPSTREAM_STABLE + FROM_START + [
-    "--warmup-fraction", "0", "--max-steps", "100000", "--val-every", "0", "--save-every", "0", "--log-every", "10"]
+    "--warmup-fraction", "0", "--max-steps", "100000", "--val-every", "0", "--save-every", "0", "--log-every",
+    str(BENCH_LOG_EVERY)]
 # A run's arguments for its fresh start, by name.
 RUNS: dict[str, list[str]] = {
     # The stable phase continued on the 40k caches beside the curated first data (upstream-sft.md#decision): from
@@ -347,6 +349,8 @@ def main() -> None:
     part.add_argument("run")
     part.add_argument("--hours", type=float, required=True)
     args = parser.parse_args()
+    if args.command == "bench" and not BENCH_LOG_EVERY <= args.warm < args.steps:
+        parser.error(f"--warm must be at least {BENCH_LOG_EVERY} (the first logged update) and below --steps")
     if args.command == "prepare":
         prepare()
     elif args.command == "bench":

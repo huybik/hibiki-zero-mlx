@@ -233,7 +233,7 @@ at the same compute, Hägele et al. 2024, arXiv 2405.18392):
 - `--schedule decay`: a new run from one of the constant run's pairs, its model as `--model-weight`
   and its `trainer_stepNNNNNN.pt` as `--optimizer-state` (`checkpoints.load_optimizer_state`: the
   trainer file names its model, which must sit beside it under that name and be `--model-weight`, a
-  hard link counting; AdamW's moments continue, the run's own betas and weight decay apply). It
+  hard link counting; AdamW's moments continue, the run's own rates, betas and weight decay apply). It
   requires `--optimizer-state` and `--warmup-fraction 0`, since the moments need no warmup. The rate
   falls from the peak to 0 as 1 − sqrt of the progress over the run's `--max-steps`. The pair is
   read only at the start, but a running constant run prunes it (`--keep-checkpoints`): hard-link

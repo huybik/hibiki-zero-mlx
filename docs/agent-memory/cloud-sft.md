@@ -45,7 +45,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
 `modal run training/cloud/modal_app.py::bench` (the autoresearch loop's `.auto/measure.sh`): `upstream_stable`'s
 command from its 108,000 pair and AdamW moments, constant 3e-6, 8,192-frame updates, 300 updates; real stream
 frames a second over updates 101–300, their loss and gradient norm (a seeded plan: the same batches every run), and
-`nvidia-smi` every 0.5 s. `--profile N` adds N updates under torch.profiler, their kernels by kind. A check
+`nvidia-smi` every 0.5 s (`--warm` ≥ 10, the first logged update). `--profile N` adds N updates under torch.profiler, their kernels by kind. A check
 (`.auto/checks.sh`) holds every variant to the same work and math: the measured updates' audio and text token counts
 equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi's peak within 1 GiB of it.
 
@@ -85,6 +85,11 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
 (the 40k run: below once started)
 
 ## State
+
+- 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN
+  teacher-forced loss 3.4007 → 3.4145, on main's training code as on this branch's: a run branched from a pair
+  (`--optimizer-state`) took the pair's peak rates, which `load_state_dict` restored, over its own. Fixed in
+  `checkpoints.load_optimizer_state`; `upstream_40k` is unchanged by it (its 3e-6 and 1e-4 are the 108,000 pair's).
 
 - 2026-12-09: manifests built and pushed for every folder of `upstream_stable` and of the 40k caches (none had
   one: the streaming refactor, #286, landed that day).
