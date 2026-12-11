@@ -111,9 +111,10 @@ evaluation healthy, and against the baseline the same rollout lengths at every u
   attention 0.28, copies 0.16.
 - **Kept: packed micro-batches** (`grpo_objective.longest_first`, `micro_batches`): an update's 128 rollouts longest
   first, each micro-batch as many as 4 × 1,200 frames hold at its first rollout's forward length, rounded down to a
-  power of two (4, 8 or 16). Other sizes recompile the compiled layers mid-window (+40 s at their first update, in a
-  first try whose permutation also replaced the window's stream order, which the checks caught). Forward frames 539
-  → 517–520 a rollout, an update 5.63 → 4.97–5.19 s in every run with it.
+  power of two (4, 8 or 16 at the bench's lengths; 32 or 64 when an update's longest forward is at most 144 or 64
+  frames). Each size compiles once, at its first use (+40 s that update), so the sizes stay few: a first try at any
+  size that fit recompiled through window 2 (and its permutation replaced the window's stream order, which the checks
+  caught). Forward frames 539 → 517–520 a rollout, an update 5.63 → 4.97–5.19 s in every run with it.
 - **Dropped:** the depformer's decode attention (one query over ≤16 keys) as one compiled reduction: 49 against 157
   µs a call alone in CUDA graphs at 768 rows, but 14.8 against 11.6 ms a step in the run, generation 155 → 163 s; its
   run's gain was π_old's pass, which it doesn't touch. The window's codes, kept tokens, advantages and π_old's

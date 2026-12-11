@@ -87,12 +87,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--streams", type=int, default=32, help="Streams per update.")
     parser.add_argument("--tau", type=int, default=20, help="Updates per window.")
     parser.add_argument("--gen-batch", type=int, nargs="+", default=[192, 384, 512])
-    parser.add_argument("--micro-batch", type=int, nargs="+", default=[2, 3, 4])
+    parser.add_argument("--micro-batch", type=int, nargs="+", default=[2, 4, 8],
+                        help="As grpo.py's: a run packs a power of two of its rollouts (grpo_objective.micro_batches).")
     parser.add_argument("--park-states", action="store_true", help="As a run's --park-states.")
     parser.add_argument("--reward-workers", type=int, default=8)
     grpo_objective.add_objective_args(parser)
     add_room_args(parser, grpo_rollout.ROOM_SHARE)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if max(args.gen_batch) < args.streams * args.group:
+        parser.error("the largest --gen-batch must hold an update's --streams x --group rollouts: the window "
+                     "estimate packs them as a run does")
+    return args
 
 
 def timed(function, repeats: int = 1) -> float:
@@ -196,6 +201,7 @@ def window_estimate(args, dataset, rollouts, stream_ids, delays, extra, eos_id, 
         grpo_objective.kept_tokens(cut, lengths, delays, eos_id), delays)
     estimate["eos_rate"] = float((cut[:, 0] == eos_id).any(dim=1).float().mean())
     per_update = args.streams * args.group
+    spans = spans[: len(spans) // per_update * per_update]  # whole updates, packed as a run packs them
     spans = spans[grpo_objective.longest_first(spans, per_update)]
     for micro in args.micro_batch:
         measured = report.get(f"micro_batch_{micro}")

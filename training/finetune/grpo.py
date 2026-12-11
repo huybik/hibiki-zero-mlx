@@ -226,7 +226,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--micro-batch", type=int, default=2,
-        help="A forward's frames, in rollouts of --frames: shorter rollouts share one more at a time.",
+        help="A forward's frames, in rollouts of --frames: shorter rollouts share one more at a time, as many as a "
+        "power of two fits (other sizes would recompile).",
     )
     parser.add_argument("--reward-workers", type=int, default=8)
     parser.add_argument("--eval-pairs", type=Path, nargs="+", default=EVAL_PAIRS)
