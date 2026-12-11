@@ -137,8 +137,8 @@ Its findings, for tuning:
 On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Running](#running)):
 
 - **Reward math:** on a hand-built stream, an on-time correct rollout beats the same words late,
-  which beats one wrong word, which beats silence. Advantages are suffix sums of the normalized
-  rewards.
+  which beats one wrong word, which beats silence. Advantages are suffix means over remaining
+  boundaries (O(1) on both 1–5 s turns and 30–75 s streams, so `--kl-coef` balances evenly).
 - **Rollout alignment:** `LMGen`'s text logits against the training forward agree on argmax 100%
   at the same frame (max difference 0.20) and 55% at ±1 frame (29); 99.87% of sampled audio
   tokens sit inside the teacher-forced top 250, the rest bf16 near-ties.

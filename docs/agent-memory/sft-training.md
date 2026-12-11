@@ -13,14 +13,13 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
 `training/finetune/train.py`:
 
 - Full-model SFT from `kyutai/hibiki-zero-3b-pytorch-bf16`; every parameter is trainable.
-  `model.load_policy` builds the model for SFT and GRPO alike, through `model.build_lm` (moshi's
-  `get_moshi`, or for a parallel-heads student its own load, [student-heads](student-heads.md#design)),
-  which, loading a Hibiki weight, copies the text PAD's input embedding over the text EOS's (its
-  way to make a sampled early EOS read on as PAD). So every run starts with that row reset, and
-  it trains from there: cosine 0.945 to PAD's after round 3, 0.88 after round 4. `eval.py`, the
-  trainers' validation and a resumed pair keep a checkpoint's own row; a tool that loads a
-  checkpoint through `get_moshi` resets it. Only the frames after a sampled EOS can differ, and
-  evaluation cuts a row's text at its first EOS.
+  `model.load_policy` builds the model for SFT and GRPO alike (`load_weight=False`), casts 2D+
+  weights to bf16 and 1D norms/scales to fp32 first under `--bf16-adamw`, then loads tensors in
+  each parameter's own dtype (`load_model(..., dtype=None)`), so 1D fp32 norms/scales never
+  truncate through bf16 on branched starts. Only untrained Hibiki weights (without `target`
+  metadata) get the text PAD embedding copied over EOS (`text_emb.weight[2] = [3]`); trained
+  checkpoints (branched continuations, decays, GRPO starts, cut students) keep their trained EOS
+  row, matching `eval.py`, `load_teacher` and resumed pairs.
 - Inputs are one or more `--cache-dir` grounded caches plus one or more `--val-cache-dir`
   (each direction's, each the others' pair; each is planned and scored apart), and every row's
   pair in the other direction, from those or from `--pair-cache-dir` ([Target

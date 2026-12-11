@@ -137,8 +137,9 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
   fake states.
 - `hf_sync.py` uploads under `HIBIKI_HF_PREFIX` (the run name):
   - `checkpoints/`: on each poll, the newest complete pair at a validation step
-    (`run_config.json`'s `val_every`) if newer than the remote, keeping the newest two; the
-    final sync, after the training process exits, uploads the newest pair whatever its step;
+    (`run_config.json`'s `val_every`) if newer than the remote, keeping the newest two trainers
+    and `max(2, keep_checkpoints)` completed models (so a preempted decay branch keeps its last
+    models for averaging); the final sync, after exit, uploads the newest pair whatever its step;
   - `best/`: the newest promoted model only;
   - `metadata/run_config.json` and `metadata/train_args.json`;
   - logs (`artifacts/`), with each pair and on the final sync: a machine lost without its final

@@ -172,7 +172,7 @@ def audio_read(
         sr = to_sample_rate
     wav_tensor: torch.Tensor = torch.tensor(wav)
     if wav_tensor.ndim == 1:
-        wav_tensor.unsqueeze(0)
+        wav_tensor = wav_tensor.unsqueeze(0)
     elif wav_tensor.ndim == 2:
         if wav_tensor.shape[0] > 2:
             raise ValueError(

@@ -208,18 +208,26 @@ def upload_best(repo: str, stage: Path, step: int) -> None:
     print(f"Synced best checkpoint step {step}.", flush=True)
 
 
-def prune_remote_pairs(repo: str) -> bool:
+def prune_remote_pairs(repo: str, model_keep: int = REMOTE_KEEP) -> bool:
     files = remote_files(repo)
     complete = remote_pairs(files)
-    keep = set(complete[-REMOTE_KEEP:])
+    keep_trainers = set(complete[-REMOTE_KEEP:])
+    latest = complete[-1] if complete else -1
+    completed_models = sorted(
+        int(match.group(1))
+        for path in files
+        if (match := re.fullmatch(r"checkpoints/model_step(\d+)\.safetensors", path))
+        and int(match.group(1)) <= latest
+    )
+    keep_models_set = keep_trainers | set(completed_models[-max(REMOTE_KEEP, model_keep):])
     trainer_deletes: list[str] = []
     model_deletes: list[str] = []
     for path in files:
         trainer_match = re.fullmatch(r"checkpoints/trainer_step(\d+)\.pt", path)
         model_match = re.fullmatch(r"checkpoints/model_step(\d+)\.safetensors", path)
-        if trainer_match and int(trainer_match.group(1)) not in keep:
+        if trainer_match and int(trainer_match.group(1)) not in keep_trainers:
             trainer_deletes.append(path)
-        if model_match and int(model_match.group(1)) not in keep:
+        if model_match and int(model_match.group(1)) not in keep_models_set:
             model_deletes.append(path)
     # Remove trainer commit markers first so interruption leaves no usable-looking orphan.
     if trainer_deletes:
@@ -343,6 +351,17 @@ def upload_cadence(run_dir: Path) -> int:
     return int(values["val_every"] or values["save_every"])
 
 
+def keep_models(run_dir: Path) -> int:
+    """How many newest completed model weights to keep on the Hub: at least REMOTE_KEEP, or the
+    run's `keep_checkpoints` when larger (so a preempted decay branch still has its last models
+    for checkpoint averaging)."""
+    config = run_dir / "run_config.json"
+    if not config.is_file():
+        return REMOTE_KEEP
+    values = json.loads(config.read_text(encoding="utf-8"))
+    return max(REMOTE_KEEP, int(values.get("keep_checkpoints", 0)))
+
+
 def sync_once(run_dir: Path, repo: str, final: bool) -> None:
     clean_staging(run_dir)
     files = remote_files(repo)
@@ -381,7 +400,7 @@ def sync_once(run_dir: Path, repo: str, final: bool) -> None:
             _, model, trainer = next(pair for pair in wanted if pair[0] == newest_pair)
             stage = stage_files(run_dir, "checkpoint", newest_pair, (model, trainer))
         upload_pair(repo, stage, newest_pair)
-    pruned = prune_remote_pairs(repo)
+    pruned = prune_remote_pairs(repo, keep_models(run_dir))
 
     files = remote_files(repo)
     uploaded_best = set(remote_best_steps(files))

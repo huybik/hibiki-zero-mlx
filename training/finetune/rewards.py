@@ -9,8 +9,11 @@ A rollout's reward at a frame boundary b is (1 - α)·BLEU(ŷ_b, y_b) + α·BLEU
 - T is the rollout's length.
 
 Each boundary's rewards are z-scored over the rollouts of one stream (its group), as the paper
-does. A token at frame t gets the sum of the normalized rewards at the boundaries after t. The
-tokens a reward counts are therefore exactly the ones it credits.
+does. A token at frame t gets the mean of the normalized rewards at the boundaries after t (its
+remaining boundaries), keeping advantage scale O(1) across both short single-sentence turns (1-2
+boundaries) and long multi-sentence streams (~30 boundaries) and across early vs late sentences
+within a stream, so the KL anchor (--kl-coef) balances evenly everywhere. The tokens a reward
+counts are therefore exactly the ones it credits.
 
 The paper puts reward frames at the end of every 8 input words. The cache has no Vietnamese
 words, so the boundaries close every `REWARD_SPEECH_FRAMES` frames of Vietnamese speech, plus
@@ -98,13 +101,16 @@ def normalize(rewards: np.ndarray, eps: float = 1e-4) -> np.ndarray:
 
 
 def advantages(normalized: np.ndarray, boundaries: np.ndarray, length: int) -> np.ndarray:
-    """[G, length]: a token at frame t gets the sum of the normalized rewards at the boundaries
-    after t, the rewards whose text includes it."""
+    """[G, length]: a token at frame t gets the mean of the normalized rewards at the boundaries
+    after t, the rewards whose text includes it. Dividing by the remaining boundary count keeps
+    advantage scale O(1) across 1-5 s single turns and 30-75 s streams (and across early vs late
+    sentences within a stream), so --kl-coef balances evenly everywhere."""
     suffix = np.concatenate(
         [np.cumsum(normalized[:, ::-1], axis=1)[:, ::-1], np.zeros((len(normalized), 1))], axis=1
     )
     first_after = np.searchsorted(boundaries, np.arange(length), side="right")
-    return suffix[:, first_after]
+    remaining = np.maximum(len(boundaries) - first_after, 1)
+    return suffix[:, first_after] / remaining
 
 
 def group_advantages(

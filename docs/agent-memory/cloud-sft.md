@@ -31,8 +31,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
 - A decay branch (`--schedule decay`) that ends in a segment is averaged there (`average`): its last 5 kept models
   (`--keep-checkpoints 5`, the plan's "last 3–5", 02_sft_recipe.md step 3), then `eval.py` scores the average and the
   final model as the run validates (its sets with their repeat sets, batch 256, its seed), and the average, both
-  `metrics.json` and `predictions.csv` go up to `RUN/average/`. Only that container holds the kept pairs (the Hub
-  keeps 2), so give a decay's job hours for all of it.
+  `metrics.json` and `predictions.csv` go up to `RUN/average/`. `hf_sync` keeps `max(2, keep_checkpoints)` completed
+  models on the Hub (2 trainers), and `average` fetches any missing locally, so preemptions in the last saves still average.
 - `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
   `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`
   (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code)
