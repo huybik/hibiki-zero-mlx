@@ -152,9 +152,8 @@ and measures a sample of shards (`--shards CORPUS=N`, spread evenly; the voiced 
   still yields to the foreground. Parity with the measures taken before (13,000 PhoAudiobook,
   Libriheavy and viVoice rows): bandwidth and HNR identical, `speaker_sim` |diff| median
   0.002-0.007; 1 voice-gate flip in 11,458 Libriheavy rows, 2 two-speaker flips in 3,031 viVoice.
-- Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows
-  pre-audio, skips `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3-4x), offloads HNR to GPU,
-  and halves IPC traffic.
+- Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows pre-audio, skips
+  `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3-4x), offloads HNR to GPU, and halves IPC traffic.
 - Synthetic voices: every viVoice row and the new sources' are scored (`<source>/synth/<shard>.parquet`,
   `synth_score` under `synth.SYNTH_BELOW` is synthetic; [data-40k](data-40k.md#cleanup)). viVoice: 20.9% of its rows
   (56,277), [Tier 2](#tier-2)'s `synthetic` gate, no Tier 1 gate; the new sources' flagged rows are dropped before
@@ -166,7 +165,8 @@ and measures a sample of shards (`--shards CORPUS=N`, spread evenly; the voiced 
 section 6) for the WSD decay ([02](../upstream_3b_plan/02_sft_recipe.md) section 5), which runs on the 40k data and
 passes it instead of `curation-40k.parquet`: the same rows, columns and Tier 1 gates, then per direction on the rows
 Tier 1 keeps (names appended to `GATES`, so old codes keep their meaning). A direction's rows whose recording is its
-target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the quota.
+target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the quota. `curate.py decay` widens it for
+a decay that starts early ([decay-data](decay-data.md)).
 
 | Gate | Leaves out | Why |
 |---|---|---|

@@ -81,7 +81,7 @@ go quiet on accented speech it misjudges.
   source hours, by the ids' CRC-32: EN→VI would take 375 h and gets vivoice's 333; VI→EN 262 h. On the 40k data
   vivoice's 333 h are 1.5% of EN→VI, so its YODAS clips join ([cloud-sft](cloud-sft.md#runs)).
 - Validation adds `fleurs-vi/dev/repeat` and `fleurs-en/dev/repeat` (`eval_rows.repeat_sets`): the selecting
-  sets' clips under the other entry, scored against their own language's text; they gate nothing.
+  sets' clips (since 2026-12-11 their first `REPEAT_ROWS` by id) under the other entry, scored against their own language's text; they gate nothing.
 - GRPO keeps the toggle: every rollout, π_old pass, update and anchor forward runs under its stream's direction,
   and its rollouts include the repeat rows (their reference is the clip's own text) ([grpo](grpo.md#design)).
 - The runtimes: Core ML only ([lm-npu](lm-npu.md#export)); Swift's `Translator.direction` and `hibiki --direction`,

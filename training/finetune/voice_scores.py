@@ -404,17 +404,22 @@ def hnr_db_batch(clips: list[np.ndarray], device: str, max_frames: int = 131_072
     return out
 
 
-def score(source: str | Path, output: np.ndarray, sample_rate: int, device: str | torch.device) -> dict:
-    """`speaker_sim` and `hnr_db` of a translation's mono float audio at `sample_rate` against its
-    source file."""
-    output = _finite(np.asarray(output, np.float32), f"the translation of {source}")
-    out = soxr.resample(output, sample_rate, RATE)
-    cut = speech(out, TRANSLATION_FLOOR_DB)
-    if len(cut) < MIN_SPEECH_S * RATE:
-        return {"speaker_sim": "", "hnr_db": ""}
-    source_embedding = _source_embedding(str(source), sample_rate, str(device))
-    return {
-        "speaker_sim": "" if source_embedding is None
-        else round(float(source_embedding @ _embedding(cut, str(device))), 4),
-        "hnr_db": round(hnr.hnr_db(out), 2),
-    }
+def score(sources: list[str | Path], outputs: list[np.ndarray], sample_rate: int,
+          device: str | torch.device) -> list[dict]:
+    """`speaker_sim` and `hnr_db` of translations' mono float audio at `sample_rate` against their source files, a
+    batch at once: the translations' HNR on `device` (`hnr_db_batch`, within 1e-5 dB of `hnr.hnr_db`) and their
+    embeddings batched (`embeddings`: one clip at a time cost a validation ~5 s a batch of 256), each against its
+    source's cached `_source_embedding`."""
+    device = str(torch.device(device))
+    outs = [soxr.resample(_finite(np.asarray(output, np.float32), f"the translation of {source}"), sample_rate, RATE)
+            for source, output in zip(sources, outputs, strict=True)]
+    cuts = [speech(out, TRANSLATION_FLOOR_DB) for out in outs]
+    voiced = [i for i, cut in enumerate(cuts) if len(cut) >= MIN_SPEECH_S * RATE]
+    hnrs = hnr_db_batch([outs[i] for i in voiced], device)
+    vectors = embeddings([cuts[i] for i in voiced], device)
+    scores = [{"speaker_sim": "", "hnr_db": ""} for _ in outs]
+    for i, hnr_db, vector in zip(voiced, hnrs, vectors, strict=True):
+        source = _source_embedding(str(sources[i]), sample_rate, device)
+        scores[i] = {"speaker_sim": "" if source is None else round(float(source.cpu().numpy() @ vector), 4),
+                     "hnr_db": round(float(hnr_db), 2)}
+    return scores

@@ -24,6 +24,10 @@ HEARD_DIRECTIONS = {"vi_audio": "vi-en", "en_audio": "en-vi"}
 # A repeat set (`repeat_sets`): a set's clips under the other direction, which says them back
 # (rows.repeat_rows), scored against their own language's text.
 REPEAT, SAME_TEXT = "/repeat", {"vi_audio": "text_vi", "en_audio": "text_en"}
+# A repeat set's rows: the toggle's check tells a collapse (fleurs-vi/dev/repeat fell from 51 to 34-43 when its training
+# rows ran short, upstream-sft.md) from a working toggle, which a fixed sample does as well as every row. 119 each:
+# box.EVALS's 1,553 rows and both repeat sets fill 7 validation batches of 256, not 8 (the last for 17 rows).
+REPEAT_ROWS = 119
 
 
 def read_eval_rows(path: Path) -> list[dict[str, str]]:
@@ -74,11 +78,13 @@ def read_eval_sets(paths: list[Path]) -> dict[str, list[dict[str, str]]]:
 
 
 def repeat_sets(names: list[str], rows: list[dict[str, str]]) -> tuple[list[str], list[dict[str, str]]]:
-    """The toggle's check: each set of `names` again as `<name>/repeat`, its clips under the other
-    direction, so a model that follows the toggle says them back in their own language, scored
-    against that language's text; each row's id gets the suffix too."""
+    """The toggle's check: each set of `names` again as `<name>/repeat`, its first REPEAT_ROWS clips by id (FLEURS's
+    ids are hashes: a fixed random sample) under the other direction, so a model that follows the toggle says them
+    back in their own language, scored against that language's text; each row's id gets the suffix too."""
     repeats: list[dict[str, str]] = []
-    for row in (row for row in rows if row[EVAL_SET] in names):
+    chosen = (row for name in names
+              for row in sorted((row for row in rows if row[EVAL_SET] == name), key=lambda row: row["id"])[:REPEAT_ROWS])
+    for row in chosen:
         audio = next(column for column in EVAL_DIRECTIONS if column in row)
         if SAME_TEXT[audio] not in row:
             raise ValueError(f"{row[EVAL_SET]} row {row['id']} has no {SAME_TEXT[audio]} for its repeat set")

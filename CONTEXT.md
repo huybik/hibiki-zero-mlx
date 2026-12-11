@@ -1,6 +1,6 @@
 # Hibiki MLX — project context
 
-Last verified: 2026-12-09
+Last verified: 2026-12-11
 
 ## Purpose
 
@@ -160,6 +160,7 @@ inference/ (Apple Silicon)
 | Box bring-up, job order, the launchers | [tranche-box](docs/agent-memory/tranche-box.md) | `training/tranche/box/` |
 | Vietnamese speech corpora | [vi-corpora](docs/agent-memory/vi-corpora.md) | `tranche/repo.py` (`SOURCES`) |
 | Curation: the rows each direction leaves out, the audio measures | [curation](docs/agent-memory/curation.md) | `finetune/curate{,_audio}.py`, `audio/bandwidth.py` |
+| A decay's data when it starts before its epoch ends: the unseen rows, the scan on Modal | [decay-data](docs/agent-memory/decay-data.md) | `curate.py decay`, `modal_app.py::measure` |
 | **Other** | | |
 | Python, secrets, storage, pushing | [environment](docs/agent-memory/environment.md) | `.env`, `/Volumes/data` |
 | The pod guide, the technical report, the vision | [docs-and-plans](docs/agent-memory/docs-and-plans.md) | `docs/` |

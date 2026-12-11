@@ -8,9 +8,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Checkpoint selection](#checkpoint-sel
 [Side tools](#side-tools) · [Recording results](#recording-results) ·
 [Evaluation sets](#evaluation-sets) · [Input level](#input-level)
 
-Every decoded translation's voice is scored as [voice-scores](voice-scores.md) says. The trainer is
-in [sft-training](sft-training.md); checkpoint files, resume and sync in
-[sft-recovery](sft-recovery.md#checkpoints-and-recovery).
+Every decoded translation's voice is scored as [voice-scores](voice-scores.md) says. The trainer is in
+[sft-training](sft-training.md); checkpoint files, resume and sync in [sft-recovery](sft-recovery.md#checkpoints-and-recovery).
 
 ## Checkpoint selection
 
@@ -49,12 +48,14 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
   rows it shares batches with (batches are reseeded by index, and a row that never ends generates
   until its batch does), so FLEURS chrF from mixed batches does not compare with FLEURS scored
   alone: compare checkpoints under one `--pairs` list, seed and batch size.
-- A batch's voice scores and writing run between batches, row by row, on the CPU and in small kernels: ~4 s of
-  every ~11.5 s batch of 256 on the H100 (~15% busy; `upstream_stable`, 2026-12-05). They cannot overlap the next
-  batch's generation: moshi captures its CUDA graphs in global mode (`moshi/utils/compile.py`) as a batch's
-  generation starts, and another thread's CUDA calls, even on their own stream, invalidate the capture (0f0033ce,
-  reverted: "operation failed due to a previous error during capture" in `upstream_stable`'s 72,000 validation,
-  where plain matmuls had passed). Such a lever must leave the GPU to the generation's thread while it captures.
+- What a validation holds (`box.EVALS`; user, 2026-12-11: "only keep the essentials so that validation runs 4x
+  faster"): FLEURS dev each way, which selects, the two short sets, FLEURS dev's repeat sets cut to their first
+  `eval_rows.REPEAT_ROWS` (119) rows by id, and the teacher-forced loss on `--val-batches 64` of each cache's ~170.
+  The epoch's 11 sets and their repeat sets (4,664 rows) took 307 s at `upstream_40k_rep` 162,000: ~49 s before
+  generating (that loss, the bf16 copy, the pair's save), 19 batches of 256 generating 151 s, each its longest clip plus `tail_s` 20 s, and ~5 s after
+  each scoring its voices row by row, which `voice_scores.score` now does a batch at once. Nothing may run beside a
+  batch's generation: moshi captures its CUDA graphs in global mode (`moshi/utils/compile.py`), and another thread's
+  CUDA calls, even on their own stream, invalidate the capture (0f0033ce, reverted, `upstream_stable` 72,000).
 - How far a score can be trusted (round 4's final model, 2026-11-10):
   - The same checkpoint, pairs, seed and batch size in two processes gave `en-vi-val/cv27`
     chrF 43.84 and 43.13 (79 and 80 rows ended): which graphs a process has compiled moves bf16
@@ -131,8 +132,7 @@ in [sft-training](sft-training.md); checkpoint files, resume and sync in
   date and output directory. A rounded "~2.3 s" or one set's number is not a record.
 - The owning note holds a full per-set table for each model that matters (the selected and the
   shipped ones), and points to the raw outputs for the rest.
-- Raw outputs must outlive the box. The Hub gets a run's logs only on its final sync, and
-  `/workspace/evals/` never.
+- Raw outputs must outlive the box. The Hub gets a run's logs only on its final sync, and `/workspace/evals/` never.
   - Before a box ends, copy every run directory to the Mac, leaving out weights, optimizer
     states and WAVs. That covers `val_log.jsonl`, `best.json`, `train_args.json` and `eval/`.
     Copy `/workspace/evals/` too: every test's `metrics.json` and `predictions.csv`.
@@ -153,16 +153,16 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
 |---|---:|---:|---|
 | `fleurs-vi/dev.jsonl` | 361 | 1.19 | checkpoint selection (Vietnamese to English) |
 | `fleurs-vi/test.jsonl` | 857 | 3.00 | final report |
-| `multimed-vi/select.jsonl` | 1,718 | 3.01 | non-regression gate |
+| `multimed-vi/select.jsonl` | 1,718 | 3.01 | non-regression gate; validated until 2026-12-11 |
 | `multimed-vi/final.jsonl` | 1,719 | 3.02 | final report |
-| `en-vi-val/cv27.jsonl` | 180 | 0.25 | in-domain check at each validation |
-| `en-vi-val/libriheavy.jsonl` | 180 | 0.66 | in-domain check at each validation |
+| `en-vi-val/cv27.jsonl` | 180 | 0.25 | in-domain check; validated until 2026-12-11, its `-noisy` and `-en` kin too |
+| `en-vi-val/libriheavy.jsonl` | 180 | 0.66 | in-domain check, as `cv27` |
 | `en-vi-val-noisy/{cv27,libriheavy}.jsonl` | 360 | 0.91 | the same rows under simulated recording conditions ([noisy-source](noisy-source.md#evaluation)) |
 | `giga-heldout/test.jsonl` | 1,000 | 1.07 | the real-Vietnamese tranche's own distribution, held out; not in `eval/` (below) |
 | `fleurs-en/{dev,test}.jsonl` | 392, 641 | 1.04, 1.76 | English to Vietnamese: FLEURS `en_us` audio against the `vi_vn` text of its sentence (8 rows without one skipped); dev selects the English-to-Vietnamese side; not in `eval/` yet |
 | `en-vi-val-en/{cv27,libriheavy}.jsonl` | 360 | 1.04 | English to Vietnamese: `en-vi-val`'s rows with their English recordings; not in `eval/` yet |
 | `en-vi-val-en-noisy/{cv27,libriheavy}.jsonl` | 360 | 1.04 | `en-vi-val-en`'s clips under simulated recording conditions, for English to Vietnamese ([noisy-source](noisy-source.md#evaluation)); not in `eval/` yet |
-| `giga-heldout/short.jsonl`, `yodas-en/short.jsonl` | 400, 400 | | 1–5 s turns each way, at each validation after the 11 ([short-turns](short-turns.md#evaluation)) |
+| `giga-heldout/short.jsonl`, `yodas-en/short.jsonl` | 400, 400 | | 1–5 s turns each way, at each validation after FLEURS dev ([short-turns](short-turns.md#evaluation)) |
 
 - **Open: the user's own phone recordings** (conversational Vietnamese on a phone mic, 2–3 min
   monologues included, long enough to show whether the lag grows), the final gate before shipping.

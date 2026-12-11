@@ -62,8 +62,8 @@ streams, while the rest run 30–120 s with another sentence 0.3–1.5 s after e
 
 ## Evaluation
 
-Both sets validate after the 11 (`box.EVALS`), so FLEURS dev still selects; a mean over sets that compares across
-runs is the 11's. Their health gates count as every set's do (`train.py`, `grpo.py`): a model that leaves more than a
+Both sets validate after FLEURS dev (`box.EVALS`, the only others since 2026-12-11), so FLEURS dev still selects. Their
+health gates count as every set's do (`train.py`, `grpo.py`): a model that leaves more than a
 tenth of short turns empty, or writes twice their length, is promoted nowhere, on purpose. The decay keeps its last 5
 pairs whatever their health and averages them, so its validations show the gates' verdict before GRPO, where a
 blocked checkpoint is not kept; `--patience`'s mean holds them too (no run here sets it).
@@ -93,6 +93,15 @@ Each has 400 turns of 1–5 s and at least 3 words (`SHORT_MIN_WORDS`: a backcha
 
 - 2026-12-10: both sets built on the Mac at `e1a64056` and on the Hub (logs, `run.sh`, the code at build:
   `/Volumes/data/hibiki-zero-evals/mac/short-sets-2026-12-10/`).
-- 2026-12-11: Tier 2 rebuilt with the voice bar and the short quota, on the Hub ([curation](curation.md#tier-2)); the
-  decay's rows loaded from the manifests as `train.py` loads them ([cloud-sft](cloud-sft.md)). The decay and GRPO
-  are the first runs with all of it; their short sets' scores go here.
+- 2026-12-11: Tier 2 rebuilt with the voice bar and the short quota, on the Hub ([curation](curation.md#tier-2)). The
+  decay then started early on Tier 2, the rows the epoch had not reached and every short turn ([decay-data](decay-data.md)).
+- Before the decay (2026-12-11, `modal_app.py::score`'s first form, the 11 sets and the short two, seed 55, raw:
+  `/Volumes/data/hibiki-zero-evals/modal-short-check-2026-12-11/`): chrF, empty of 400, median end offset.
+
+  | Model | `giga-heldout/short` (VI→EN) | `yodas-en/short` (EN→VI) | FLEURS dev vi / en |
+  |---|---|---|---|
+  | `upstream_40k_rep` 162,000 | 65.69, 1, 2.7 s | 41.02, 2, 3.5 s | 41.86 / 43.96, 3.7 / 1.9 s |
+  | `grpo_upstream` 1,000 (GRPO of `upstream_stable` 108,000) | 66.67, 0, 2.1 s | 30.71, 5, 2.0 s | 40.47 / 39.50, 1.6 / 0.9 s |
+
+  Short turns end and translate: VI→EN's GigaSpeech 2 is in-domain (other recordings trained), so its chrF tops
+  FLEURS'; EN→VI's YouTube English gained 10 chrF with the 40k data. What GRPO cut is the end offset, as on FLEURS.

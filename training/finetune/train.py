@@ -47,7 +47,7 @@ A model with the direction toggle (`direction.py`, its config's `direction` tabl
 stream's direction and needs --repeat-cache-dir, caches whose targets are real speech: their clips
 add repeat rows (`rows.repeat_rows`), heard in the target language and said back, so only the
 toggle tells the model whether to translate. The table trains at --condition-lr. Validation adds a
-`<set>/repeat` set for each selecting set (`eval_rows.repeat_sets`): its clips under the other
+`<set>/repeat` set for each selecting set (`eval_rows.repeat_sets`): a fixed sample of its clips under the other
 direction, scored against their own language's text; the repeat sets gate nothing.
 
 With --patience N the run ends early, after N validations in a row without a clear gain: no healthy

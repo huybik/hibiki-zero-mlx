@@ -39,7 +39,7 @@ own choice; grpo_profile.py bounds that.
 A direction-toggle model (`direction.py`) is told each stream's direction wherever it runs: its
 rollouts, π_old's pass, the update and a teacher's forward. Its rows add repeat rows
 (--repeat-cache-dir, as its SFT's: `rows.repeat_rows`), whose reference is the clip's own text, so
-the rewards keep the toggle trained; its evaluation adds the repeat sets (`eval_rows.repeat_sets`),
+the rewards keep the toggle trained; its evaluation adds the repeat sets (`eval_rows.repeat_sets`, a fixed sample of each),
 which gate nothing.
 
 A --room-share of streams hold a room's noise in their source wherever nobody speaks, instead of
