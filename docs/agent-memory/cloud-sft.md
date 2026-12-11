@@ -60,16 +60,19 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
 - `training/cloud/colab_job.sh G4,A100 COMMIT HOURS segment RUN` (or `grpo-profile`, `validate`) from the Mac, the .env
   loaded in the shell as for `hf jobs`: the Colab CLI (`colab`, `uv tool install google-colab-cli`, signed in with the
   Colab scope alone) starts a VM, copies the HF tokens to it, runs hf_job.sh in its kernel (output here and in the
-  VM's `/root/job.log`) and stops the VM when the job ends; HOURS 2 to 23. Run it in the background and watch its
+  VM's `/root/job.log`), ends the job at HOURS and stops the VM when it ends; HOURS 2 to 23. Run it in the background and watch its
   output as an HF job's. The VM lives as long as the launcher (stopped when the job ends, or the launcher does, a
-  plain `kill PID` included; SIGKILL leaves it to `colab stop`); a lost connection leaves it polling the VM's log
-  until the job's end, a failed `colab sessions` read as no answer. A segment that runs out of hours exits 3:
+  plain `kill PID` or a closed terminal included; SIGKILL leaves it to `colab stop`; a failed stop is logged in
+  `~/.config/colab-cli/colab_job.log`); a lost connection leaves it polling the VM's log until the job's end, a failed
+  `colab sessions` read as no answer. A segment that runs out of hours exits 3:
   launch the next, which restores the run and fetches its start's files again (a VM keeps no disk).
 - GPUs: G4 (the RTX PRO 6000, 96 GB, sm_120, as HF's `rtx-pro-6000`) or A100 (sm_80: in `h100.sh`'s checks for
   Colab, bf16 only, its first run its check). A T4 VM read driver 580.82.07 (CUDA 13.4 needs 580), Ubuntu 24.04,
   root, 236 GB of disk. Capacity comes and goes: from ~15:25 to 15:52 +07 on 2026-12-11 both answered HTTP 503
   (`colab new`; a T4 came at once), and the web UI fell back to a T4, so the launcher asks again 2 minutes after each round (the CLI retries each GPU ~70 s first).
-  G4 has no high-RAM shape (`--high-mem`: HTTP 400). The units an hour of each are unmeasured (`colab usage`).
+  G4 has no high-RAM shape (`--high-mem`: HTTP 400). An A100 (40 GB, 83 GB of RAM, 12 CPUs) costs 9.59 units an
+  hour (`colab usage`, 2026-12-11): ~38 A100-hours in the 369 left; G4's rate is unmeasured. A VM's setup takes ~1 h
+  before its command: hf_job.sh's ~25 min, then `box.py prepare`'s ~30 min, eval/'s 7,551 files at ~7 a second.
 - A phone student's start is cut on the Mac (cut.py, then slices.py: [04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13))
   and put under the recovery repo's `NAME/` (`weights/NAME/` on a box), where `fetch_start` gets its model and its
   `--config-path`; a decay's average is scored with the run's own config. `box.py validate` and `score` take the
