@@ -288,9 +288,9 @@ def main() -> None:
     revisions = run_revisions(out_dir, resuming, args.cache_dir + args.pair_cache_dir + args.repeat_cache_dir)
     rows, layout, shards = load_rows(args.cache_dir, args.max_frames, args.tokenizer, args.pair_cache_dir, curation,
                                      args.repeat_cache_dir, revisions)
-    codes = Codes(shards, layout)
+    reader = Codes(shards, layout)  # a row's codes; `codes` is each window's rollouts and sources
     mimi = info.get_mimi(device=device)
-    dataset = grpo_rollout.stream_dataset(args, info, rows, codes, codebooks, mimi)
+    dataset = grpo_rollout.stream_dataset(args, info, rows, reader, codebooks, mimi)
     if len(dataset) < args.updates * args.streams:
         raise ValueError(f"{len(dataset)} streams, fewer than {args.updates} updates need")
     print(f"Planned {len(dataset)} streams from {len(rows)} rows; {args.updates} updates use "
@@ -401,7 +401,7 @@ def main() -> None:
                                for index in stream_ids])
         # Extract references right beside sources while the window's blocks are hot on disk, rather
         # than re-opening shard files from the main thread during GPU generation.
-        window_sentences = [grpo_rollout.stream_sentences(dataset.streams[index], rows, codes, tokenizer)
+        window_sentences = [grpo_rollout.stream_sentences(dataset.streams[index], rows, reader, tokenizer)
                             for index in stream_ids]
         sources = sources.repeat_interleave(args.group, dim=0)
         directions = [dataset.streams[index].direction for index in stream_ids for _ in range(args.group)]

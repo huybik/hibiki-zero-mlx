@@ -7,6 +7,8 @@ from the repo root with the `.env`'s HF tokens in the environment and the credit
   modal run training/cloud/modal_app.py::prep                    # box.py prepare onto the volume
   modal run training/cloud/modal_app.py::manifests --folders "hf://... hf://...; hf://..."  # build, push manifests
   modal run training/cloud/modal_app.py::bench [--out F] [--profile N] [--extra "ARGS"]  # box.py bench, this code
+  modal run training/cloud/modal_app.py::grpo_bench [--run NAME] [--out F] [--profile] [--extra "ARGS"]  # grpo-bench on
+                                                                  # an H200, this code
   modal run training/cloud/modal_app.py::score --models "RUN/checkpoints/F ..." --out DIR [--seed N]  # eval.py, as a
                                                                   # run validates, on the recovery repo's checkpoints
   modal run training/cloud/modal_app.py::measure --curation PATH --jobs "CORPUS ...[@REGEX]; ..."  # the audio pass
@@ -157,6 +159,21 @@ def bench_run(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
     return json.loads(line[6:])
 
 
+# The GRPO run's GPU, the H200 it runs on (HF Jobs' h200), its 23 CPUs at most, and the host memory a GRPO run pins
+# (h100.sh sizes: ~100 GiB for the 3B anchored to itself), Modal's least disk for its two pairs. The volume keeps the
+# start model and the fetched codes.
+@app.function(image=code_image, gpu="H200", cpu=(12, 23), memory=(110592, 196608), ephemeral_disk=512 * 1024,
+              timeout=3600, volumes={VOL: volume}, secrets=secrets)
+def grpo_bench_run(run: str, extra: list[str], profile: bool) -> dict:
+    workdir(None, VOL / "data" / "hub")
+    out = box("grpo-bench", run, *(["--profile"] if profile else []), "--", *extra, capture_output=True, text=True)
+    volume.commit()
+    line = next((line for line in out.stdout.splitlines() if line.startswith("GRPO_BENCH ")), None)
+    if line is None:
+        return {"ok": False, "tail": (out.stdout + out.stderr).splitlines()[-40:]}
+    return json.loads(line[11:])
+
+
 # CPU and memory as (request, limit): Modal bills the larger of the request and what the container uses, and at 16
 # cores and 128 GiB reserved they would add ~40% to the H100's $4.29 an hour (pricing, 2026-12-10).
 @app.function(image=image, gpu="H100!", cpu=(8, 16), memory=(65536, 196608), ephemeral_disk=800 * 1024,
@@ -222,6 +239,23 @@ def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", pro
     if result["ok"]:
         for key in ("frames_per_s", "s_per_step", "loss", "grad_norm", "peak_gib", "power_w", "gpu_util", "sm_mhz",
                     "batch_fill", "startup_s", "warm_s", "data_s_per_step"):
+            print(f"METRIC {key}={result[key]:.6g}")
+
+
+@app.local_entrypoint()
+def grpo_bench(run: str = "grpo_40k", extra: str = "", out: str = "", profile: bool = False) -> None:
+    result = grpo_bench_run.remote(run, extra.split(), profile)
+    if out:
+        Path(out).write_text(json.dumps(result, indent=1) + "\n")
+    print("\n".join(result.pop("tail")))
+    print(result.pop("profile", ""))
+    result.pop("updates", None)
+    for evaluation in result.pop("evaluations", []):
+        print("evaluation", json.dumps(evaluation))
+    print("grpo_bench", json.dumps(result))
+    if result["ok"]:
+        for key in ("s_per_update", "window_s", "first_window_s", "eval_s", "startup_s", "generate_s", "move_s",
+                    "reward_wait_s", "old_logprob_s", "update_s", "peak_gib", "gpu_util", "power_w", "sm_mhz"):
             print(f"METRIC {key}={result[key]:.6g}")
 
 
