@@ -33,6 +33,10 @@ cache: a run started before a validation cache changed is read on the new one th
 
 `grpo-profile` runs `grpo_profile.py` on GRPO's data (`GRPO_DATA`'s caches) from an SFT checkpoint, anchored to it as
 the run will be, with `nvidia-smi` sampled beside it, and prints its profile.json on one `PROFILE` line.
+
+`test` scores recovery-repo models for the ship gates (03_grpo_and_eval.md section 3): `eval.py` at seed 43 on TESTS,
+then with `--laal` on FLEURS test, each model under its run's own config; their metrics and predictions go on the
+recovery repo under tests/NAME/, a `TEST` JSON line each, for the paired bootstrap that compares them.
 """
 from __future__ import annotations
 
@@ -81,6 +85,14 @@ VALIDATION = [
     "--pair-cache-dir", f"{T}/en-vi/giga-heldout", f"{H}/en-vi-grounded-v2/validation",
     "--val-batches", "64",  # a fixed sample of each cache's batches: its loss moves in the third decimal
 ]
+# The ship gates' sets (03_grpo_and_eval.md section 3): FLEURS dev each way first (their repeat sets are the toggle's
+# gate), the 11 two-way test sets (7,015 rows), GigaSpeech 2's held-out test rows and the short turns.
+TESTS = [f"{E}/{name}.jsonl" for name in (
+    "fleurs-vi/dev", "fleurs-en/dev", "fleurs-vi/test", "fleurs-en/test", "multimed-vi/final",
+    *(f"{kind}/{corpus}" for kind in ("en-vi-val", "en-vi-val-noisy", "en-vi-val-en", "en-vi-val-en-noisy")
+      for corpus in ("cv27", "libriheavy")),
+    "giga-heldout/test", "giga-heldout/short", "yodas-en/short")]
+TEST_SEED = "43"  # the test sets' seed since grpo1400's (grpo.md#running)
 COMMON = SHARED + VALIDATION + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
 # restart.sh upstream-stable's data, the bench's.
 UPSTREAM_STABLE = [
@@ -204,7 +216,8 @@ def prepare() -> None:
     snapshot_download(RUN_REPO, repo_type="dataset", local_dir=REPO_ROOT / "data",
                       allow_patterns=["curation/*.parquet", "eval/**"])
     snapshot_download(RESTRICTED_REPO, repo_type="dataset", local_dir=REPO_ROOT / "data",
-                      allow_patterns=["eval/giga-heldout/short.jsonl", "eval/giga-heldout/audio/**"])
+                      allow_patterns=["eval/giga-heldout/test.jsonl", "eval/giga-heldout/short.jsonl",
+                                      "eval/giga-heldout/audio/**"])
     missing = [path for path in EVALS if path.endswith(".jsonl") and not (REPO_ROOT / path).is_file()]
     if missing:
         raise RuntimeError(f"no {', '.join(missing)} on the Hub: upload them to eval/ of {RUN_REPO}, or of "
@@ -434,6 +447,45 @@ def validate(models: list[str]) -> None:
             print("VALIDATE " + json.dumps({"model": model, **json.loads(result.read_text())}), flush=True)
 
 
+def run_config(model: str) -> str:
+    """The config a recovery-repo model's run trained with: its arguments' last `--config-path`, else the trainer's
+    default (upstream's config.json), under this repo's weights/."""
+    from huggingface_hub import hf_hub_download
+
+    run = model.split("/")[0]
+    arguments = json.loads(Path(hf_hub_download(RUN_REPO, f"{run}/metadata/train_args.json",
+                                                local_dir=REPO_ROOT / "runs" / "scored")).read_text())
+    config = last_value(arguments, "--config-path")[0] if "--config-path" in arguments else "weights/config.json"
+    return config[config.index("weights/"):]  # an old box's absolute path, read here
+
+
+def test(models: list[str], name: str) -> None:
+    """Each model's ship-gate scores: `eval.py` at TEST_SEED on TESTS (a toggle model's FLEURS dev repeat sets too) at
+    the validation's batch of 64, then with `--laal` on FLEURS test at 16, as grpo1400's were measured; their
+    metrics.json and predictions.csv on the recovery repo under tests/NAME/<model>/{sets,laal}/."""
+    from huggingface_hub import HfApi, hf_hub_download
+
+    missing = [path for path in TESTS if not (REPO_ROOT / path).is_file()]
+    if missing:
+        raise RuntimeError(f"no {', '.join(missing)}: box.py prepare fetches them")
+    out = REPO_ROOT / "runs" / "tests" / name
+    for model in models:
+        weight = hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored")
+        config = run_config(model)
+        tag = re.sub(r"\W+", "_", model).strip("_")
+        for part, pairs, extra in (("sets", TESTS, ["--batch-size", "64"]),
+                                   ("laal", TESTS[2:4], ["--batch-size", "16", "--laal"])):
+            result = out / tag / part
+            hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *pairs, "--checkpoint", weight,
+                 "--config-path", config, "--seed", TEST_SEED, "--no-write-audio", "--out-dir", str(result), *extra])
+            print("TEST " + json.dumps({"model": model, "config": config, "part": part,
+                                        "metrics": json.loads((result / "metrics.json").read_text())}), flush=True)
+    HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"tests/{name}",
+                          allow_patterns=["*/metrics.json", "*/predictions.csv"],
+                          commit_message=f"tests/{name}: the ship gates' scores of {len(models)} models")
+    print(f"test: {len(models)} models' scores on {RUN_REPO}/tests/{name}", flush=True)
+
+
 def average(run: str) -> None:
     """A finished decay branch's last AVERAGED models averaged (`training.finetune.average`), it and the final model
     scored by `eval.py` as the run validates (its sets, batch size and seed), and both scores and the average put on
@@ -544,6 +596,9 @@ def main() -> None:
     scored.add_argument("--seed", required=True)
     validated = commands.add_parser("validate")
     validated.add_argument("models", nargs="+", help="models' paths in the recovery repo")
+    tested = commands.add_parser("test")
+    tested.add_argument("models", nargs="+", help="models' paths in the recovery repo")
+    tested.add_argument("--name", required=True, help="the recovery repo's tests/NAME/ for their scores")
     profiled = commands.add_parser("grpo-profile")
     profiled.add_argument("start")
     profiled.add_argument("extra", nargs="*", help="grpo_profile.py arguments after --")
@@ -564,6 +619,8 @@ def main() -> None:
                   args.out / model.replace("/", "__"), args.seed)
     elif args.command == "validate":
         validate(args.models)
+    elif args.command == "test":
+        test(args.models, args.name)
     else:
         sys.exit(segment(args.run, args.hours))
 

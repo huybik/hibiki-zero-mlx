@@ -116,9 +116,10 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
     - With `--checkpoint`, `eval.py` and `validate.py` never read `--model-weight`
       (`model.load_lm`): 3.4 s against 11.0 s on MPS. `load_model` converts an fp32 checkpoint
       tensor by tensor, so its fp32 and bf16 copies are never whole at once (that held 18 GiB).
-- `inference/tools/gate.py` scores an MLX model directory (quantized or BF16) on pairs files
-  with this scoring (`metrics.score_sets`) and `translate_rows`' sampling and input, one row at a
-  time, on the Mac ([mlx-inference](mlx-inference.md#gates)).
+- `inference/tools/gate.py` scores an MLX model directory (quantized or BF16) on pairs files with this scoring
+  (`metrics.score_sets`) and `translate_rows`' sampling and input, one row at a time, on the Mac ([mlx-inference](mlx-inference.md#gates)).
+- `bootstrap.py A B` pairs two `eval.py` predictions.csv (`box.py test`'s): 1,000 shared resamples (seed 43) of each
+  set's chrF, the 95% interval of B − A per set, the 11 test sets' mean, each direction and the gates' real speech.
 - `validate.py` reports teacher-forced losses with BF16 weights on the validation streams of one
   cache, planned as `train.py` plans them, so it takes the other direction's cache as
   `--pair-cache-dir` ([sft-training](sft-training.md#target-timing)).
@@ -160,7 +161,7 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
 | `en-vi-val/cv27.jsonl` | 180 | 0.25 | in-domain check; validated until 2026-12-11, its `-noisy` and `-en` kin too |
 | `en-vi-val/libriheavy.jsonl` | 180 | 0.66 | in-domain check, as `cv27` |
 | `en-vi-val-noisy/{cv27,libriheavy}.jsonl` | 360 | 0.91 | the same rows under simulated recording conditions ([noisy-source](noisy-source.md#evaluation)) |
-| `giga-heldout/test.jsonl` | 1,000 | 1.07 | the real-Vietnamese tranche's own distribution, held out; not in `eval/` (below) |
+| `giga-heldout/test.jsonl` | 1,000 | 1.07 | the real-Vietnamese tranche's own distribution, held out; on the restricted repo (below) |
 | `fleurs-en/{dev,test}.jsonl` | 392, 641 | 1.04, 1.76 | English to Vietnamese: FLEURS `en_us` audio against the `vi_vn` text of its sentence (8 rows without one skipped); dev selects the English-to-Vietnamese side; not in `eval/` yet |
 | `en-vi-val-en/{cv27,libriheavy}.jsonl` | 360 | 1.04 | English to Vietnamese: `en-vi-val`'s rows with their English recordings; not in `eval/` yet |
 | `en-vi-val-en-noisy/{cv27,libriheavy}.jsonl` | 360 | 1.04 | `en-vi-val-en`'s clips under simulated recording conditions, for English to Vietnamese ([noisy-source](noisy-source.md#evaluation)); not in `eval/` yet |
@@ -191,12 +192,10 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
   `text_vi` is the corpus transcript (upper case) and `text_en` the tranche's machine English, so
   its scores sit apart from FLEURS's human references. The build reads the tranche repo at a pinned
   commit (`GIGA_HELDOUT_REVISION`), so every pod writes the same rows.
-- GigaSpeech 2's terms keep its audio off the public dataset repo (an upload of `data/eval` to its
-  `eval/` passes `--exclude "giga-heldout/*"`): build it where it runs, from the
-  gated tranche repo with an `HF_TOKEN` granted access (`training.finetune.eval_sets --sets
-  giga-heldout`: ~5 min on the Mac, most of it reading the text columns of every training shard;
-  ~0.9 GB of parquet into the HF cache, 354 MB of 48 kHz WAV). It is not in the cache build's
-  overlap check (`filters.EVAL_SETS`): the build drops overlapping rows from the set instead.
+- GigaSpeech 2's terms keep its audio off the public dataset repo (an upload of `data/eval` to its `eval/` passes
+  `--exclude "giga-heldout/*"`): its sets and audio are on the private restricted repo's `eval/giga-heldout/`, which
+  `box.py prepare` fetches; `eval_sets --sets giga-heldout` builds test.jsonl from the gated tranche (~5 min on the
+  Mac). It is not in the cache build's overlap check (`filters.EVAL_SETS`): the build drops overlapping rows instead.
 - FLEURS `google/fleurs` at `70bb2e8`: `vi_vn` 16 kHz WAV read speech; `text_en` is the `en_us` raw text of the same
   sentence id (every Vietnamese row has one). Several speakers read each sentence, so ids are the WAV stems.
 - MultiMed-ST `leduckhai/MultiMed-ST` at `d8c3b30`, Vietnamese `corrected.test` (3,437 rows), split
