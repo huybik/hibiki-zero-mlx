@@ -1,312 +1,146 @@
 # Part 1: Unified Data Plan, Curation, and 40k-Hour Pipeline
 
-Date: 2026-12-05 · Back to [README.md](README.md) · Next: [02_sft_recipe.md](02_sft_recipe.md)
+Date: 2026-12-11 (updated from 2026-12-05) · Back to [README.md](README.md) · Next: [02_sft_recipe.md](02_sft_recipe.md)
 
-This is the single data plan for training the two-way Vietnamese ↔ English 3B teacher cleanly from
-upstream `kyutai/hibiki-zero-3b-pytorch-bf16`. It unifies the 40k-hour quality rules, the finished
-curation cut of the existing caches ([curation](../agent-memory/curation.md)), the 40k-hour
-generation pipeline ([data-40k](../agent-memory/data-40k.md)), and the 2026-12-05 real-speech-in
-and explicit direction-toggle decisions.
+This document records the complete data architecture, finished 40k-hour caches, curation tiers
+(`curation-40k.parquet`, `curation_anneal.parquet`, and `curation_decay.parquet`), short-turn
+additions, and remaining data levers for future iterations. For exact scripts, logs, and SHAs see
+[data-40k](../agent-memory/data-40k.md), [curation](../agent-memory/curation.md),
+[short-turns](../agent-memory/short-turns.md), and [decay-data](../agent-memory/decay-data.md).
 
 ---
 
-## 1. Motivation and core routing rules
+## 1. Core routing rules (real speech in → voiced speech out + ~5% repeats)
 
-### Why scaling the legacy recipe failed
-Empirical results on the first ~17.5k unique hours (~10.5k real EN in `en_speech`, ~6k real VI in
-PhoAudiobook + viVoice + GigaSpeech 2, ~1k real VI in the YODAS3 pilot) showed that blindly adding
-hours hits diminishing returns or regresses:
-
-- Adding more GigaSpeech 2 did not move FLEURS in round 4
-  ([tranche-yodas](../agent-memory/tranche-yodas.md)).
-- The 1k-hour YODAS3 pilot added **+0.05 chrF** (`[-0.30, +0.41]`) on real Vietnamese while
-  **hurting EN→VI** (`−1.48` FLEURS-en test, `−1.78` dev).
-- In the shipped two-way model, **~80% of EN→VI heard voice-cloned English** and **91% of real EN
-  was Libriheavy audiobooks** with no noisy English in training—driving 18/100 OneVoice EN→VI clips
-  and the user's own Vietnamese mic clips into the wrong language
-  ([two-way](../agent-memory/two-way.md#wrong-language)).
-
-### Core rule: real human speech in → voiced speech out (plus ~5% repeat rows)
-Stop symmetric flipping. Every SFT translation row hears **real human speech** and predicts
-**clean, voice-matched TTS speech**:
+Symmetric flipping failed in the legacy chain (~80% of EN→VI heard voice-cloned English, driving
+18–22/100 OneVoice wrong-language outputs; TTS Vietnamese sources regressed real VI in round 4e).
+Every training stage now obeys three invariants:
 
 ```text
 Direction    Trained translation rows          --pair-cache-dir          --repeat-cache-dir (~5%)
 ─────────    ────────────────────────          ────────────────          ────────────────────────
 VI → EN      Real VI  ──►  TTS EN              TTS VI ──► Real EN        Clean Real EN ──► Real EN
-             (giga, pho, vivoice,              (text only: supplies      (en_speech, later clean
-              yodas*, vietspeech)               source start_floor)       yodas_en; says EN back)
+             (giga, pho, vivoice,              (manifest text only:      (en_speech; says EN back
+              yodas*, vietspeech)               supplies start_floor)     under VI→EN toggle)
 
 EN → VI      Real EN  ──►  TTS VI              TTS EN ──► Real VI        Clean Real VI ──► Real VI
-             (en_speech, yodas_en)             (text only: supplies      (vivoice, later clean
-                                                source start_floor)       yodas/yodas2; says VI back)
+             (en_speech, yodas_en)             (manifest text only:      (vivoice + yodas, yodas_more,
+                                                supplies start_floor)     yodas2; says VI back)
 ```
 
-1. **Zero TTS sources in translation rows:** Real speech in matches live microphones; voiced speech
-   out keeps targets clean and full-band. (Round 4e regressed real Vietnamese once TTS Vietnamese
-   sources grew.)
-2. **Opposite-direction caches still get built (`--direction both`)**, for two jobs:
-   - **`--pair-cache-dir`:** supplies aligned source word timestamps for causal `start_floor` (a row
-     without its pair is dropped). A run reads a pair-only folder (never trained, no repeat rows)
-     from its manifest alone and never fetches its codes (`cache-streaming.md`).
-   - **`--repeat-cache-dir`:** supplies clean **real-recording targets** for the explicit direction
-     toggle's **~5% repeat rows** (speech already in the toggled target language said back after the
-     shortest `start_floor` lag), so the toggle—not the input voice alone—decides the output
-     language ([03_grpo_and_eval.md](03_grpo_and_eval.md), §4).
+1. **Zero TTS sources in translation rows:** Real human speech in matches live microphones; voiced
+   speech out keeps targets clean and full-band.
+2. **Opposite-direction caches (`--direction both`) serve two roles:**
+   - **`--pair-cache-dir`:** supplies aligned source word timestamps for causal `start_floor` from
+     update 0. Pair-only folders are read from their manifests alone; their codes are never fetched
+     ([cache-streaming](../agent-memory/cache-streaming.md)).
+   - **`--repeat-cache-dir` (~5% of each direction's trained source hours):** supplies clean
+     **real-recording targets** that say speech in the toggled target language back after the
+     shortest `start_floor` lag, teaching the explicit `direction` toggle
+     ([upstream-sft](../agent-memory/upstream-sft.md#direction)).
+   - **Verified scaling lesson (`upstream_40k` → `upstream_40k_rep`):** when 40k EN→VI hours grew to
+     21.7k h while VI repeats stayed on `vivoice` alone (333 h = 1.5%), `fleurs-vi/dev/repeat` fell
+     from `51.25 → 34–43`. Adding `yodas`, `yodas_more`, and `yodas2` real Vietnamese targets
+     (`REPEAT_40K`, restoring 5.0% VI repeats) recovered `fleurs-vi/dev/repeat` to `59.8` within
+     9,000 steps and `67–70` by 81k–171k steps. Always keep both repeat shares near **5%**.
 3. **Asymmetric source vs. target quality gates:**
-   - **Source side (what the model hears):** allow noisy, reverberant, 16 kHz, phone-band, and
-     short 2–5 s real recordings (GigaSpeech 2, PhoAudiobook, VietSpeech, YouTube EN/VI).
-   - **Target side (what the model generates — TTS targets or real targets for repeat rows):**
-     require clean, full-band speech (`HNR ≥ 2.0 dB`, `≥ 1 s` speech, `speaker_sim ≥ 0.25`, no
-     buzz/clipping). Apply the **`10.5 kHz` bandwidth cutoff only to real recordings**, never to
-     48 kHz VieNeu/VoxCPM2 TTS outputs (where natural roll-off above 10 kHz purged clean deep/male
-     voices; see §3).
+   - **Sources:** allow noisy, reverberant, 16 kHz (`pho`, `vietspeech`), and short 2–5 s real clips.
+   - **Targets (TTS targets and real repeat targets):** require clean, full-band speech
+     (`HNR ≥ 2.0 dB` Tier 1 / `≥ 4.0 dB` Tier 2, `≥ 1 s` speech, `speaker_sim ≥ 0.25` Tier 1 /
+     length-aware bar Tier 2). Apply the **`10.5 kHz` bandwidth cutoff only to real recordings**,
+     never to 48 kHz VieNeu/VoxCPM2 TTS outputs (turning it on purged deep/male voices).
 
 ---
 
-## 2. Corpus inventory, pipeline status, and two-phase rollout
+## 2. Corpus inventory & completed pipeline status (2026-12-11)
 
-Target budget: **~35–40k total real-speech hours**, balanced as closely as clean open corpora allow
-(~22–23k h real EN + ~14k h real VI; do not pad Vietnamese to 20k with synthetic channels,
-high-CER livestreams, or mid-phrase fragments like Bud500).
+All Phase 1 and Phase 2 caches are **built, verified, and manifest-pushed on Hugging Face Hub**
+(40k build completed 2026-12-09: **1,936 shards both ways**, 9.76M rows `vi-en`, 9.78M rows `en-vi`;
+fresh-state Mimi encoding matching Phase 1).
 
-Training rolls out in **two WSD phases** so the 3B starts immediately on the finished Phase 1
-curation while Phase 2 finishes voicing and caching:
-
-| Phase & pool | Raw real | Kept real | Status (2026-12-05) | Role in SFT |
+| Phase & pool | Raw real | Post-clean / Tier 1 kept | Status (2026-12-11) | Role in SFT / GRPO |
 |---|---:|---:|---|---|
-| **Phase 1 — Existing curated caches (`curation.parquet`)** | | | | **Training now (`upstream-stable`)** |
-| Real VI (`giga` 3,863 + `pho` 912 + `vivoice` 459) | 7,248 h | **5,234 h** | Done (`curation.parquet` on Hub) | `vi-en` trained |
-| Real EN (`Libriheavy` 6,597 + `Common Voice` 906) | 10,485 h | **7,503 h** | Done (`curation.parquet` on Hub) | `en-vi` trained |
-| Repeat rows (`en_speech` 256 h for `vi-en`; `vivoice` 333 h for `en-vi`) | — | **589 h** | Active (~5.0% VI→EN / ~4.5% EN→VI) | Explicit direction toggle |
-| **Phase 1 subtotal** | **17,734 h** | **12,737 h real-in** | **13,134 h** (6.26M rows) after pair/repeat | 41% VI→EN / 59% EN→VI |
-| **Phase 2 — New 40k-hour pool (spontaneous EN + diverse VI)** | | | | **Extends WSD stable once cached** |
-| `yodas` (0023–0079, VI, 60 min cap) | 3,568 h | **2,296 h** | Ingest + cleanup + MT done (955,668 rows) | `vi-en` trained; clean subset → VI repeat |
-| `yodas` pilot (0000–0022, VI) | ~1,012 h | **623 h** | Already voiced/cached; re-cleaned by `clean.py` | `vi-en` trained; clean subset → VI repeat |
-| `yodas_more` (VI, past cap → 2 h cap in cleanup) | 3,197 h | **932 h** | Ingest + cleanup + MT done (395,704 rows) | `vi-en` trained |
-| `yodas2` (VI: vi100 / vi101 / vi000, pause-cut) | 4,689 h | **4,132 h** | Ingest + cleanup + MT done (1,692,851 rows) | `vi-en` trained; clean subset → VI repeat |
-| `vietspeech` (VI, 16 kHz, 2–8 s single sentences) | 1,121 h | **915 h** | Ingest + cleanup + MT done (808,457 rows) | `vi-en` trained only (16 kHz) |
-| `yodas_en` (0000–0334, EN, 20 min cap) | 15,713 h | **15,118 h** | Ingest + cleanup + MT done (6,215,125 rows) | `en-vi` trained; clean subset → EN repeat |
-| **Phase 2 subtotal (pre-voicing / audio curation)** | **~29.3k h** | **24,016 h** | **10,067,805 rows translated; awaits voicing** | 8,898 h VI + 15,118 h EN |
-| **Combined Phase 1 + Phase 2 (est. before post-voicing cut)** | **~47k h** | **~36.7k h real-in** | **~14.1k h real VI + ~22.6k h real EN** | **~38.5k h** with ~5% repeat rows |
+| **Phase 1 — Existing curated caches (`curation.parquet`)** | | | **Done & on Hub** | |
+| Real VI (`giga` 3,863 + `pho` 912 + `vivoice` 459) | 7,248 h | **5,234 h** | Audio-measured (7.23M rows), manifest pushed | `vi-en` trained; `vivoice` → VI repeat (filtered in Tier 2) |
+| Real EN (`Libriheavy` 6,597 + `Common Voice` 906) | 10,485 h | **7,503 h** | Audio-measured, manifest pushed | `en-vi` trained; `en_speech` → EN repeat |
+| **Phase 2 — New 40k-hour caches (`curation-40k.parquet`)** | | | **Done & on Hub (2026-12-09)** | |
+| `yodas` (0000–0079, VI) | ~4,580 h | **~2,919 h** pre-voice | Voiced, cached both ways, manifest pushed | `vi-en` trained; clean real → VI repeat |
+| `yodas_more` (VI, past cap → 2 h cap) | 3,197 h | **932 h** pre-voice | Voiced, cached both ways, manifest pushed | `vi-en` trained; clean real → VI repeat |
+| `yodas2` (VI: vi100 / vi101 / vi000, pause-cut) | 4,689 h | **4,132 h** pre-voice | Voiced, cached both ways, manifest pushed | `vi-en` trained; clean real → VI repeat |
+| `vietspeech` (VI, 16 kHz, 2–8 s single sentences) | 1,121 h | **915 h** pre-voice | Voiced, cached both ways, manifest pushed | `vi-en` trained only (16 kHz, no repeat) |
+| `yodas_en` (0000–0334, EN, 20 min cap) | 15,713 h | **15,118 h** pre-voice | Voiced, cached both ways, manifest pushed | `en-vi` trained (primary spontaneous & short EN) |
+| **Combined Tier 1 (`curation-40k.parquet`)** | **~47k h** | **34,965 h real-in** | **12,861 h VI→EN + 22,104 h EN→VI** (+5% repeats) | WSD stable (`upstream_40k_rep`) & GRPO (`GRPO_DATA`) |
 
-*Notes on Phase 2 balance & repeat rows:*
-- Emilia-YODAS EN is gated (no Hub access); Bud500 is rejected (1.6–3.7 s fragments cut mid-phrase).
-- Combined real-in hours sit at ~38% VI→EN / ~62% EN→VI; keep directional exposure near **45–55%**
-  during Phase 2 stable and Tier 2 decay via VI upsampling or stream weighting.
-- Phase 2's clean human `yodas`/`yodas2` real targets (`bw ≥ 10.5 kHz`, `HNR ≥ 2.0 dB`,
-  `halves_sim ≥ 0.40`, non-synthetic, punctuated) also lift the EN→VI repeat-row ceiling past
-  Phase 1's 333 h `vivoice` limit.
+*Key voicing & cleanup details baked into Phase 2:*
+- **Pre-translation cleanup (`clean.py` + `synth.py`):** Spectra-AASIST3 synthetic-voice filter
+  (`VI < 3.0`, `EN < −0.53`), eval-overlap check (0 found), zlib loop filter (`> 2.4`), cross-corpus
+  duplicate removal, and 2 h/video cap.
+- **Translation (`translate.py`):** 10,067,805 rows translated with `Qwen3.8-27B-NVFP4` (echo-free
+  numbered prompts); future runs default to `Qwen4-35B-A3B-NVFP4` (PR #262/#265).
+- **Voicing (`voice.py`):** Clearest-8 s HNR reference (clearest-6 s from `yodas_en` 0078 on:
+  +17.8% faster, −0.009 sim), Qwen3-ASR verification, proper-noun fallback (`CER ≤ 0.10` at normal
+  pace recovered **74,372 rows / 143.3 h** of 1,519 h English `en_broken`; Vietnamese uses CER ≤ 0.15
+  directly).
+- **Streaming manifests:** Every folder has a Hub manifest (`manifest.py build --push`); training
+  containers stream shard blocks on demand via `fetch.py` without downloading the whole dataset up
+  front.
 
 ---
 
-## 3. Existing-data curation (`curation.parquet` — done)
+## 3. Three curation tables on the Hub (`curation/*.parquet`)
 
-`training/finetune/curate.py` writes per-row, per-direction keep/drop decisions read by `train.py`
-and `grpo.py` via `--curation`. No cache is rewritten, noisy copies inherit clean cache ids,
-validation rows are never curated, and any threshold changes in ~1–2 minutes via `curate.py gate`.
+All row selection happens at training time via `--curation` (`rows.curated_out`); caches are never
+rewritten, noisy copies inherit clean row IDs, and validation sets are never curated.
 
-### Ordered gate stack and audio thresholds
-Gates run in this order, each on the rows earlier gates kept:
+| Table (on `huybik/hibiki-zero-vi-full-sft`) | Used in | Size (real-in / source h) | Gate profile |
+|---|---|---:|---|
+| **Tier 1 (`curation-40k.parquet`)** | WSD stable (`upstream_40k_rep`) & Anchored GRPO (`GRPO_DATA`) | **34,965 h** (12,861 VI→EN, 22,104 EN→VI; 19.11M rows) | Phase 1: full pre-audio + audio stack (`HNR ≥ 2.0 dB`, `sim ≥ 0.25`, `halves ≥ 0.40`, `real_target bw ≥ 10.5 kHz`, 15 h speaker cap, `target_s ≤ 19.5 s`). Phase 2: `clean`, `broken` (with `CER ≤ 0.10` EN proper-noun fallback), `Vietnamese letters` in `vi-en`. |
+| **Tier 2 (`curation_anneal.parquet`)** | Standard WSD decay & **student Stage 1 decay / Stage 3 refit / Stage 4 QAT** | **~5,000 h** (2,500 VI→EN, 2,500 EN→VI) + clean repeats | Adds on top of Tier 1: `synthetic` (drops 56,277 flagged `viVoice` rows — zero synthetic anywhere), `unmeasured`, `anneal transcript` (`CER ≤ 0.10` EN / `≤ 0.15` VI), `anneal two speakers` (`halves ≥ 0.40` on `≥ 6 s` only), **length-aware `anneal voice`** (`sim ≥ 0.45 − 0.02/s` below 8 s), `anneal band` (`10.5 kHz` real targets), `anneal clarity` (`HNR ≥ 4.0 dB`), balanced domain `quota` (`QUOTA_H` + `yodas_en < 5 s` cap `SHORT_QUOTA_H = 250 h`). |
+| **Early-Decay (`curation_decay.parquet`)** | `upstream_40k_decay` (starts from step 171,000 plateau) | **12,534 rec h** / **13,057 source h** with repeats (6.68M rows; 5,691 VI→EN + 6,843 EN→VI) | Union of: (1) Tier 2, (2) all rows unseen after batch 171,000 of `upstream_40k_rep` (verified against `plan_digest = 5c25b14d`), and (3) every `< 5 s` recording — **all filtered through Tier 2's quality gates** after the Modal 4×L40S audio scan measured 1,980,217 previously unmeasured rows (`decay-data.md`). |
 
-| Gate | Leaves out | Why |
+### Tier 2 domain quotas (`curate.QUOTA_H`)
+- **VI→EN (2,500 h):** 1,100 h YODAS (`yodas` + `yodas_more` + `yodas2`) + 525 h GigaSpeech 2
+  (65% spontaneous), 300 h PhoAudiobook + 200 h non-synthetic viVoice (20% read/narrated), 375 h
+  VietSpeech (15% short single sentences).
+- **EN→VI (2,500 h):** 1,250 h `yodas_en` (50% spontaneous, with `< 5 s` capped at 250 h = 10% of
+  `en-vi`), 950 h Libriheavy + 300 h Common Voice (50% read/accent-diverse).
+- **Important for student QAT & refit:** `curation_anneal.parquet` (5,000 h, balanced 50/50) is the
+  default high-precision set for short student decays, frozen-trunk slice refits, and 4-bit QAT
+  finishes, while `curation_decay.parquet` (13,057 h) is purpose-built for `upstream_40k_decay` to
+  consume the epoch's unseen clean rows during LR decay.
+
+---
+
+## 4. Short-turn (1–5 s) coverage & evaluation ([short-turns](../agent-memory/short-turns.md))
+
+App usage consists largely of 1–5 s single turns followed by silence, whereas default training packs
+90% of streams to 30–120 s. Three changes landed in PRs #291–#292:
+
+1. **Length-aware Tier 2 voice bar (`curate.anneal_voice_bar`):** WeSpeaker scores short clips lower
+   (`yodas_en` p50 `0.39` at 2–3 s vs. `0.53` over 12 s), so a flat `0.45` dropped 69% of 2–3 s
+   English turns. Lowering the bar by `0.02/s` below `8 s` equalizes the keep rate across lengths
+   (lifting `< 5 s` share of Tier 2 EN→VI from `3% → 10%`; VI→EN holds `21%`; `curation_decay` holds
+   783 h of `< 5 s` `yodas_en`).
+2. **`--single-row-share 0.3` (`box.SHORT_TURNS`):** Active in `upstream_40k_decay`, 40k GRPO
+   (`GRPO_DATA`), and recommended for student decay / on-policy / QAT stages. Raises single-sentence
+   streams (ending in both source and target EOS) from 10% → 30% of streams (~4.9% of rows).
+   Validation streams stay at `0.1` so teacher-forced losses remain comparable across runs.
+3. **Two dedicated 400-row 1–5 s evaluation sets (`box.EVALS`):**
+   - `giga-heldout/short.jsonl` (VI→EN, restricted repo, 400 turns, median 3.8 s, zero text overlap
+     with training).
+   - `yodas-en/short.jsonl` (EN→VI, public repo, 400 turns from held-out tars `1000–1001`, Qwen3-ASR
+     verified, Opus 5.5 references, median 3.1 s).
+   - Both run in every validation with standard health gates (max 10% empty, max 2× length ratio).
+
+---
+
+## 5. Deferred data upgrades (for the next teacher generation, not blocking current runs)
+
+| Item | Current state | Recommendation for next generation |
 |---|---|---|
-| `no clip` | Tranche rows whose English was never voiced (256 h) | Not in any cache |
-| `broken` | Tranche rows failing English TTS ASR check (`en_broken`, 830 h: 816 h GigaSpeech 2) | Not in any cache; must leave before duplicate/speaker |
-| `ocr` | Libriheavy rows matching `manifest.OCR_MARK` (172 h) | Dropped by loader; must leave before overlap/speaker |
-| `markup` | Libriheavy `[193]` page numbers & OCR `*` glitches (both ways, 105 h) + `_italic_` marks (`vi-en` only, +219 h) | Reader speaks `_italic_` words cleanly into `text_vi`; raw `_` only pollutes `vi-en` target text |
-| `transcript` | GigaSpeech 2 rows with ASR CER `> 0.10` (208 h) | `0.10–0.15` band held wrong numbers in 5/20 sampled |
-| `long (both)` | Rows where *both* clips exceed `19.5 s` (before overlap) | Leaves both ways without blocking shorter overlapping rows |
-| `overlap` | Libriheavy rows sharing a 6-word run with an earlier kept row of the same recording (1,081 h) | Adjacent segments overlap (~24.5% of raw Libriheavy) |
-| `noisy target` | `en-vi` only: GigaSpeech 2 (4,456 h) | Noisy YouTube/podcast audio + unpunctuated ALL-CAPS text |
-| `narrow band` | `en-vi` only: PhoAudiobook (933 h) | 16 kHz native (~7.7 kHz cutoff) |
-| `long` | Per direction: `target_s > 19.5 s` | Keeps ≥2.82 s delay room under `max_frames = 280` (22.32 s) |
-| `two speakers` | `vivoice` / `giga` rows whose recording halves score `< 0.40` (WeSpeaker ResNet34-LM) | TTS clones only one speaker for a two-speaker clip |
-| `voice` | Clone vs. source recording WeSpeaker cosine `< 0.25` | Catastrophic cloning collapse (strangers p95 0.17) |
-| `target band` | Real-recording targets (`real_target`) `< 10.5 kHz` (`bandwidth.py`, Welch −50 dB at 24 kHz) | Catches 8/16 kHz narrow-band real recordings; **never** applied to 48 kHz TTS |
-| `target clarity` | Target `HNR < 2.0 dB` (`audio/hnr.py`) or `< 1.0 s` of speech | Noise, roughness, buzz, or clicks over silence |
-| `duplicate` | Transcript already spoken by same speaker (GigaSpeech 2: any recording) in an earlier kept row | Repeats and TV boilerplate re-uploads (392 h in GigaSpeech 2) |
-| `speaker` | A reader's or channel's rows past its first `15 h` | Prevents single-voice dominance |
-
-### Audit fixes baked into `curation.parquet` (2026-11-29)
-1. **Removed `10.5 kHz` cutoff on 48 kHz TTS outputs (+~2,300 h `en-vi`, +~290 h Pho `vi-en`):** on
-   1.54M measured `en_speech` rows, VieNeu clips `< 10.5 kHz` actually had *higher* HNR (`6.30` vs.
-   `5.89 dB`), 3× fewer `< 2 dB` clips (`0.40%` vs. `1.23%`), and identical `speaker_sim` (`0.551`
-   vs. `0.549`), while purging up to >70% of 103 deep/male Libriheavy speakers.
-2. **Directional `target_s ≤ 19.5 s` on existing caches** (instead of symmetric `max(en_s, vi_s) > 17 s`),
-   recovering >1,000 h of already-voiced rows with ample delay room.
-3. **Excluded `en_broken` and `OCR_MARK` before `overlap`/`duplicate`/`speaker`** so dead rows
-   never steal duplicate ties or burn audio-pass compute.
-4. **Split Libriheavy `markup`** so `_italic_` drops only from `vi-en`, keeping ~219 h in `en-vi`.
-
-### Final measured hours (2026-11-30, all 7.23M audio-eligible rows measured)
-Published at `huybik/hibiki-zero-vi-full-sft`, `curation/curation.parquet` (8,778,364 rows; full
-gate-by-gate drop counts in [curation](../agent-memory/curation.md#results)):
-
-| Corpus | Raw | Kept `vi-en` | Kept `en-vi` | Major drops (`vi-en` / `en-vi`) | Phase 1 role |
-|---|---:|---:|---:|---|---|
-| Common Voice | 943 h | 836 h | **906 h** | clarity 75 / speaker 13, clarity 16 | `en-vi` trained; `vi-en` pair & repeat |
-| Libriheavy | 9,542 h | 6,026 h | **6,597 h** | overlap 1,081, speaker 795, long 491, band 346, markup 324 / speaker 1,190, overlap 1,081, long 344 | `en-vi` trained; `vi-en` pair & repeat |
-| GigaSpeech 2 | 5,738 h | **3,863 h** | 0 h | broken 816, dup 392, no clip 256, transcript 208, 2-spk 104 / noisy target 4,456 | `vi-en` trained; `en-vi` pair (manifest only) |
-| PhoAudiobook | 939 h | **912 h** | 0 h | long 15, broken 6 / narrow band 933 | `vi-en` trained; `en-vi` pair |
-| viVoice | 571 h | **459 h** | 341 h | speaker 97 / band 140, speaker 78 | `vi-en` trained; `en-vi` pair & repeat (333 h) |
-| **Total** | **17,734 h** | **12,096 h** | **7,843 h** | | **12,737 h real-in + 589 h repeat** |
-
----
-
-## 4. New 40k-hour pipeline: design and completed stages
-
-### 4.1 Ingest and segmentation (done — 2026-11-30)
-All new real-speech shards (`yodas`, `yodas_more`, `yodas2`, `vietspeech`, `yodas_en`) are on the
-Hub (`anquachdev/en-vi-speech-20k`). Pipeline rules implemented in `training/tranche/{yodas,yodas2,vietspeech}.py`:
-
-- **Shorter source rows (`5–16 s`, `ROW_S`):** lowered from `22.4 s` because English runs ~1.2×
-  longer than Vietnamese and VieNeu speaks ~12% slower, which cost 18.8% of the YODAS pilot to the
-  `280`-frame (`22.32 s`) cap.
-- **Short conversational turns (`2–5 s`, `SHORT_S`):** whole 2–5 s caption runs are kept and 35% of
-  cuts in longer runs end a 2–5 s turn → **~11% of new hours are under 5 s** (vs. ~1% before), plus
-  669 h under 5 s from `vietspeech`.
-- **Two-ASR agreement:** every clip is transcribed by Qwen3-ASR (punctuated transcript kept as row
-  text) and gated against YouTube captions at `CER ≤ 0.15` (EN) / `≤ 0.25` (VI), plus FLEURS test
-  overlap rejection (`filters.overlaps`).
-- **YODAS2 acoustic pause cutter (`yodas2.py`):** because YODAS2 cue edges rarely land on pauses
-  (22%), clips are cut on real audio pauses and matched against the interior caption span
-  (`asr.cer_within`), with row-level `bandwidth_hz` measured via `training/audio/bandwidth.py`.
-- **Per-video caps & quality metadata:** `yodas_en` 20 min/video, `yodas` 60 min/video (`yodas_more`
-  capped to 2 h in cleanup); each shard stores `bandwidth_hz`, `spread_db`, and `asr_cer`.
-
-### 4.2 Synthetic-voice and pre-translation cleanup (done — 2026-12-01)
-Calibrated synthetic-speech detection (`lab260/Spectra-AASIST3`, Apache-2.0, cross-checked against
-`Speech-Arena-2025/DF_Arena_1B_V_1`; AUC 1.000 VI / 0.974 EN) revealed heavy YouTube TTS channel
-contamination—especially in long videos (`yodas_more` 55%, `yodas` 31%, `vivoice` 18–34%,
-`yodas2` 11%, `vietspeech` 7%, `yodas_en` 3.5%, `giga` 0.5%).
-
-`training/tranche/synth.py` + `clean.py` scored and tagged every row of the new pools before
-translation (`<source>/clean/<shard>.parquet` with first drop reason; raw rows stay on the Hub so
-thresholds remain reversible):
-1. **Synthetic (`Spectra-AASIST3`, first 4.04 s):** VI `< 3.0`, EN `< −0.53` (5/3 probe rows per
-   video, all rows on disagreement; row-by-row on VietSpeech and viVoice).
-2. **Eval overlap:** none found.
-3. **Loops:** zlib compression ratio `> 2.4` on spoken words (chants, choruses).
-4. **Cross-corpus duplicates:** `≥ 8` spoken words already seen in existing corpora or an earlier
-   new shard.
-5. **Video cap:** `> 2 h` per video across `yodas` + `yodas_more` (kept in 8-row context blocks).
-
-| Source | Kept | Synthetic | Duplicate | Loop | Video cap |
-|---|---:|---:|---:|---:|---:|
-| `yodas` (0023–0079) | **2,296 h** | 1,218 h | 46 h | 8 h | — |
-| `yodas` pilot (0000–0022) | **623 h** | 382 h | 6 h | 1 h | — |
-| `yodas_more` | **932 h** | 1,801 h | 237 h | 8 h | 220 h |
-| `yodas2` | **4,132 h** | 340 h | 221 h | 1 h | — |
-| `vietspeech` | **915 h** | 113 h | 93 h | — | — |
-| `yodas_en` | **15,118 h** | 537 h | 54 h | 5 h | — |
-
-`vivoice` was also scored (`vivoice/synth/`, **20.9%** flagged); gating it out of real targets /
-EN→VI repeat rows is tracked in §7.
-
-### 4.3 Translation (done for 40k; upgraded to `Qwen4-35B-A3B` for future runs)
-- **Completed (2026-12-01 to 12-02):** **10,067,805 rows** translated with `Qwen3.8-27B-NVFP4`
-  using packed document-order context (`w8_terse`) and spoken TTS normalization in both directions
-  (543 failed-every-try name lists skipped). A mid-run `n|` prompt-echo leak (1.84% of `yodas_en`,
-  5,101 VI rows) was fixed and all 70,597 affected rows were re-translated; the numbered prompt
-  (`1|...`, `2|...`, PR #254) eliminated echoes completely (0 in 27k test rows). Length ratios read
-  clean (`en/vi` p1 `0.65–0.71`, `vi/en` p1 `0.75`).
-- **Upgraded model for any future / re-translated rows (PR #262/#265):** `translate.py` now runs
-  **`Qwen4-35B-A3B-NVFP4`** (`RadixArk/Qwen4-35B-A3B-NVFP4`) both ways in 30.9 GiB (fits a 5090
-  solo or shares a larger GPU under MPS; [tranche-translate](../agent-memory/tranche-translate.md)).
-- **Remaining MT quality work:**
-  - Add a **minimum length-ratio check** in `translate.py:bad()` for future runs to catch silent
-    clause drops automatically.
-  - Optionally run batched reference-free **MT-QE** (COMETKiwi / MetricX-QE) over translated rows
-    and persist `mt_qe` so Tier 2 curation (§6) can drop the bottom 5–10%.
-
----
-
-## 5. Remaining data work before Phase 2 training
-
-### 5.1 Voicing (`voice.py` — next, awaiting GPU box)
-Run `voice.py run` on `yodas`, `yodas_more`, `yodas2`, `vietspeech`, `yodas_en`, plus
-`voice.py run en_speech` to ASR-check and re-voice broken Mac-voiced Vietnamese clips on existing
-`en_speech` (measured on 2 shards: cuts broken rate from `7.05% → 2.74%` on Common Voice and
-`2.06% → 0.69%` on Libriheavy).
-
-- **Already landed in `voice.py` before launch:**
-  - **Clearest-8 s HNR reference (PR #250):** trims silence at 30 dB and clones from the highest-HNR
-    8 s window (`audio/hnr.py:clearest`) instead of blindly taking the first 8 s. On 393 `yodas_en`
-    clips (10–16 s), this raised output HNR by **`+0.25 ± 0.05 dB`**, cut `< 2 dB` HNR clips from
-    **`1.1% → 0%`**, and cut catastrophic voice collapse (`speaker_sim < 0.25`) from
-    **`3.9% → 1.8%`** ([tranche-tts](../agent-memory/tranche-tts.md#the-reference)).
-  - **Unblocked shards & bounded disk (PR #253):** failed-translation rows remain unvoiced without
-    holding back their shard; downloaded inputs and pushed outputs are deleted as shards finish
-    (~800 GB total turnover).
-- **Quality gates & improvements to apply during / after voicing:**
-  - **Proper-noun CER fallback in ASR check:** 5 of 12 sampled GigaSpeech "broken" rows were valid
-    English with Vietnamese proper names misspelled by Qwen3-ASR (*Binh Dinh → Benin*). Accept rows
-    with `CER ≤ 0.10` at normal pace so entity-rich turns are not discarded: on the 40k English sources it keeps
-    143 h of 1,519 h broken; a `WER ≤ 0.25` cap besides would keep 104 h, leaving out short lines as sound
-    ([curation](../agent-memory/curation.md#the-40k-caches)). The rest are mostly real defects (repeats,
-    omissions, wrong words; median CER 0.19), which only a second try recovers.
-  - **Post-voicing audio curation (`curate_audio.py`):** measure and gate every voiced clip on
-    **`speaker_sim ≥ 0.25`** (higher for Tier 2) and **`HNR ≥ 2.0 dB`** (plus `bandwidth_hz` on
-    real-recording repeat targets).
-  - **Multi-speaker check (`halves_sim`) with a clip-length rule:** run WeSpeaker first-half vs.
-    second-half cosine on multi-speaker-prone corpora (`yodas*`, `yodas_en`), **only on clips
-    `≥ 6 s`** (or with a duration-adjusted threshold): raw `halves_sim < 0.40` falsely flags 31–42%
-    of `< 4 s` single-speaker clips, which would destroy the 2–5 s short-turn slice
-    ([curation](../agent-memory/curation.md#audio)).
-  - **TTS engine diversity:** Phase 1 keeps VoxCPM2's VI→EN slices (`pho`, `vivoice`, `giga`,
-    `yodas` 0000–0003). Avoid letting 100% of Phase 2 overfit to VieNeu-TTS v3 Turbo's (130M)
-    timbre and ~12% slower cadence if budget permits—either reserve a clean slice for VoxCPM2 / a
-    second Apache engine or monitor `speaker_sim` and cadence on non-VieNeu eval sets.
-  - **Persist all per-row quality columns** (`asr_cer`, `mt_qe`, `tts_wer`, `tts_cer`,
-    `speaker_sim`, `halves_sim`, `hnr_db`, `bandwidth_hz`, `synth_score`, `duration_s`) so curation
-    tiers can be re-cut in ~1–2 minutes without re-running MT, TTS, or Mimi encoding.
-
-### 5.2 Cache build (`cache.py build --direction both`)
-- Build every new source in both directions so opposite-direction caches supply source word
-  timestamps (`start_floor`) and clean real-target rows supply Phase 2 repeat rows.
-- The build ends by pushing each folder's manifest, so runs stream it at once; the 40k folders,
-  built before manifests, need `python -m training.finetune.manifest build --push` once.
-- **Mimi silence pre-roll decision (decide before encoding ~24k h of new caches):** fresh-state
-  Mimi encoding creates frame-0 start-up codes (~58% residual mismatch at stream joins;
-  [sft-training](../agent-memory/sft-training.md#trainer)). Either keep fresh-state encoding
-  (compatible with Phase 1 caches immediately) or add a short silence pre-roll and re-encode Phase 1
-  Mimi codes too (~half a cache build). **Never** mix pre-rolled and non-pre-rolled caches.
-
-### 5.3 Noise bank expansion and quiet-clip level alignment
-1. **Expand beyond OpenSLR 28 (6.7 h, 129 files):** add DNS Challenge / WHAM! / DEMAND / real
-   ambient noise so 36–40k hours do not loop 129 files. Keep a strict held-out split of noise files
-   for post-training room-hallucination testing ([noisy-source](../agent-memory/noisy-source.md#rooms)).
-2. **Fix the quiet-clip / input-level mismatch (critical):** in the Nov 23 experiment (`exp1`),
-   newly noisy-encoded caches dropped FLEURS-vi quiet clips (`< −32.5 dBFS`) by **−5 to −10 chrF**
-   ([exposure-bias-runs](../agent-memory/exposure-bias-runs.md#the-quiet-clips)). Align the noisy
-   encoder's gain distribution with the live/eval input level stage (`hibiki_mlx/level.py`,
-   `eval_rows.read_source`), covering quiet clips down to `−35 dBFS` plus mild mic-EQ / codec
-   diversity.
-3. **Cache hygiene:** use distinct augmentation seeds across directions (`seed 0` `vi-en`, `seed 1`
-   `en-vi`), and never put a clean cache beside its `-noisy` copy (noisy caches already keep 40% of
-   rows clean). Keep `--room-share 0.5` active throughout SFT and GRPO.
-
----
-
-## 6. Two-tier curation tables for WSD training
-
-Once Phase 2 caches and audio measures finish, build **two** curation parquet files covering both
-Phase 1 and Phase 2 caches (`train.py --curation`):
-
-| Tier | Used in | Gate profile & mix |
-|---|---|---|
-| **Tier 1 (`curation_broad.parquet`)** | WSD stable phase (`--schedule constant`) | All hard gates (no broken/OCR/markup/overlap/duplicate/loop/eval-leak, `target_s ≤ 19.5 s`, `HNR ≥ 2.0 dB`, `speaker_sim ≥ 0.25`, `halves_sim ≥ 0.40` on `≥ 6 s` clips, `real_target bw ≥ 10.5 kHz`, non-synthetic real clips, speaker cap 15 h / video cap 2 h, `CER ≤ 0.15` EN / `≤ 0.25` VI, drop bottom ~5% `mt_qe` if scored). Real-in → TTS-out only, plus ~5% clean real-target repeat rows per direction. |
-| **Tier 2 (`curation_anneal.parquet`)** | WSD decay branches (`--schedule decay`, ~10% tail) | Stricter quality cut (**~4–6k h total, 50/50 VI→EN & EN→VI**): top `mt_qe`, `speaker_sim ≥ 0.45`, `HNR ≥ 4.0 dB`, `CER ≤ 0.10` EN / `≤ 0.15` VI, zero synthetic-flagged rows anywhere (including viVoice), balanced domains (spontaneous + encyclopedic + read + 2–5 s turns), ~5% cleanest repeat rows per direction, full noisy augmentation + `--room-share 0.5`. |
-
----
-
-## 7. Open data decisions
-
-| Decision | Current default | Options / trade-off |
-|---|---|---|
-| **viVoice synthetic voices (20.9% flagged)** | Scored in `vivoice/synth/`; not yet gated in `curate.py` | Add `synth_score` gate to `curate.py` to exclude flagged viVoice clips from EN→VI repeat rows (and Tier 2) once Phase 2 supplies replacement VI repeat rows |
-| **Vietnamese pool size (~14.1k h vs. 20k target)** | Stopped ingest here (~38% VI / ~62% EN) | Rebalance in training via VI upsampling / stream weighting to 45–55%; optional looser YODAS2 CER adds only +300–400 h; Bud500 rejected |
-| **Mimi silence pre-roll** | Fresh-state encoding (matches Phase 1) | Decide before Phase 2 cache build: keep fresh-state, or add pre-roll and re-encode Phase 1 Mimi codes |
-| **VieNeu 10.5 kHz bandwidth gate** | Off for all 48 kHz TTS targets | Keep off unless listening checks reveal dull VieNeu outputs (turning it on purges deep/male voices) |
-| **Phase 2 TTS engine mix** | VieNeu-TTS v3 Turbo (3× faster, clearest-8 s ref) | Optionally voice a clean Tier 2 slice with VoxCPM2 or another Apache engine to reduce single-TTS timbre/cadence bias |
+| **Noise bank diversity** | OpenSLR 28 (6.7 h, 129 files) for `--room-share 0.5` & noisy encodes | Expand with DNS Challenge / WHAM! / DEMAND + strict held-out split before any future noisy re-encode |
+| **English `< 2 s` turns** | YODAS ingest floor `SHORT_S = 2 s` (0% EN under 2 s vs. 4% VI) | Lower `SHORT_S` to `1.0 s` on a small YODAS3 EN slice if short 1–2 s English turns need improvement |
+| **`mt_qe` filtering** | Not scored on 40k rows | Run batched COMETKiwi / MetricX-QE before rebuilding Tier 2 if translation precision bottlenecks chrF |
+| **`en_speech` broken VI re-voicing** | Mac-voiced `en_speech` kept as-is | Run `voice.py run en_speech` to cut broken VI rate (`7.05% → 2.74%` CV, `2.06% → 0.69%` Libriheavy) |
+| **Mimi silence pre-roll** | Fresh-state Mimi across all Phase 1 + Phase 2 caches | Only change if re-encoding all caches together (never mix pre-rolled and fresh-state) |
+| **Multi-TTS diversity** | Phase 1 VI→EN uses VoxCPM2; Phase 2 uses VieNeu-TTS v3 Turbo | Monitor `speaker_sim` & cadence on non-VieNeu evals; add a second Apache TTS on a Tier 2 slice if needed |

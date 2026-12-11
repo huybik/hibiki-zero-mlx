@@ -1,169 +1,128 @@
 # Part 2: SFT Recipe From Upstream 3B
 
-Back to [README.md](README.md) · Prev: [01_data_and_curation.md](01_data_and_curation.md) ·
-Next: [03_grpo_and_eval.md](03_grpo_and_eval.md)
+Date: 2026-12-11 (updated from 2026-12-05) · Back to [README.md](README.md) ·
+Prev: [01_data_and_curation.md](01_data_and_curation.md) · Next: [03_grpo_and_eval.md](03_grpo_and_eval.md)
 
 This document covers full-model SFT starting cleanly from `kyutai/hibiki-zero-3b-pytorch-bf16`
-using `training/finetune/train.py` through `training/h100.sh run`.
+using `training/finetune/train.py` orchestrated by `training/cloud/box.py` (`modal_app.py` on
+Modal H100, `hf_job.sh` on HF Jobs H200, or `training/h100.sh` on a standalone box).
 
 ---
 
-## 1. Clean initialization (upstream 3B → `vi6k` swap)
+## 1. Clean initialization (`upstream 3B` → `vi6k` → `direction` toggle)
 
-Do **not** initialize from `twoway_final` or `grpo_twoway_best1400`. Initialize directly from the
-upstream base checkpoint onto the 6k Vietnamese tokenizer swap
-([vi-tokenizer](../agent-memory/vi-tokenizer.md)):
+Initialize directly from upstream 3B, apply the 6k Vietnamese tokenizer swap, and attach the
+explicit `direction` LUT conditioner before update 0 (`box.py prepare` runs this automatically):
 
 ```bash
 python -m training.vi_tokenizer.init_weights \
-  --model-weight weights/hibiki_zero_3b_upstream.safetensors \
+  --model-weight weights/hibiki-pytorch-77f82164@110.safetensors \
   --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json \
   --out weights/upstream_3b_vi6k.safetensors
+
+python -m training.finetune.direction \
+  --weight weights/upstream_3b_vi6k.safetensors \
+  --out-dir weights/upstream_3b_vi6k_direction
 ```
 
-What this does and implies:
-- Replaces 6,000 unused slots in `text_emb`, `depformer_text_emb`, and `text_linear` with the mean
-  of each new Vietnamese piece's base-tokenizer subword/byte split; records
-  `text_tokenizer = tokenizer_spm_48k_multi6_2_vi6k.model` in metadata.
-- Every English row in `en_speech` tokenizes identically to upstream; base-tokenizer `vi-en` shards
-  load cleanly with the ~0.025% reassigned-slot rows dropped automatically.
-- **Cold-start difference vs. prior runs:** Unlike `twoway_sft` (which started from Round 4 with
-  ~38.5 FLEURS-vi chrF), `upstream_3b_vi6k.safetensors` starts with **near-zero Vietnamese**
-  comprehension and generation, and 6,000 freshly averaged text embeddings. Both the learning rate
-  and total pass count must be calibrated for a cold language start, not a gentle continuation.
+- `init_weights` averages base subword/byte embeddings into 6,000 unused slots of `text_emb`,
+  `depformer_text_emb`, and `text_linear`, and records `text_tokenizer` in metadata.
+- `direction` adds `condition_provider.conditioners.direction` (zero-initialized output projection,
+  random 16-wide entries) summed into every frame's input; requires `--repeat-cache-dir` (~5%
+  real-target repeats per direction) so the model cannot ignore the table.
 
 ---
 
-## 2. Step 1 — Cold-start LR & quiet-clip probe (mandatory gate)
+## 2. Proven H100 / H200 SFT configuration (no cold-start LR probe needed)
 
-The project's old LR ceiling (`2.25e-6` at 4,608 frames; `3e-6` at 8,192 frames) was measured by
-continuing *already fine-tuned* checkpoints (`run2`, `twoway_final`), where higher rates knocked
-back existing Vietnamese weights. Upstream Hibiki's language stage used `3e-5` at ~15× larger
-batch.
+The original plan proposed a 3-arm cold-start LR probe (`2.25e-6`, `5e-6`, `1e-5`). That probe was
+skipped in favor of H100 throughput optimization and has now been superseded by 324,000+ updates of
+clean, stable training from upstream at **`3e-6` with `--batch-frames 8192` and `--bf16-adamw`**:
 
-Before committing ~45–55 H100 hours, run a cheap **3-arm probe** from `upstream_3b_vi6k.safetensors`
-(~5,000–10,000 updates each, ~1–1.5 h per arm on H100, or on RTX 5090 with `--bf16-adamw`):
-
-| Arm | Peak LR (at 4,608 frames) | Schedule | Purpose |
-|---|---:|---|---|
-| A (conservative) | `2.25e-6` | 5% warmup → cosine to 0 | Current continuation default |
-| B (mid) | `5.0e-6` | 5% warmup → cosine to 0 | Faster adaptation of cold VI + 6k embeddings |
-| C (aggressive) | `1.0e-5` | 5% warmup → cosine to 0 | Check if upstream 3B tolerates higher LR without silence collapse |
-
-*(If training on an H200 at `--batch-frames 8192`, scale candidate LRs by `sqrt(8192 / 4608) ≈ 1.33×`.)*
-
-**What to check on the probe before launching full SFT:**
-1. **Stability:** finite `grad_norm`, no silence collapse (previous runs collapsed at `3e-5`–`5e-5`
-   at small batch).
-2. **Adaptation speed:** teacher-forced validation loss (both `vi-en` and `en-vi`), content word
-   accuracy, and free-running FLEURS dev chrF in both directions at the end of the probe.
-3. **Vietnamese piece leakage check:** confirm English outputs no longer emit the swapped Vietnamese
-   pieces (expected right after `init_weights`, should clear quickly during early SFT).
-4. **Quiet-clip sanity check:** split FLEURS-vi dev by raw RMS quartiles (especially `< −32.5 dBFS`)
-   to confirm the new noisy cache's level distribution does **not** reproduce the Nov 23 quiet-clip
-   gap ([exposure-bias-runs](../agent-memory/exposure-bias-runs.md#the-quiet-clips)).
-
----
-
-## 3. Step 2 — WSD stable phase (`--schedule constant`)
-
-Use **Warmup-Stable-Decay (WSD)** instead of a single fixed cosine so you do not have to guess the
-exact epoch count before seeing the scaling curve
-([sft-training](../agent-memory/sft-training.md#schedules-and-averaging)).
-
-### Required flags and invariants (all active from step 0)
-
-| Flag / mechanism | Setting | Why (lesson from prior runs) |
+| Flag / mechanism | Setting | Verified reason |
 |---|---|---|
-| `--model-weight` | `weights/upstream_3b_vi6k.safetensors` | Clean upstream start |
-| `--curation` | `curation_broad.parquet` (Tier 1) | Asymmetric quality gates ([Part 1](01_data_and_curation.md#6-two-tier-curation-tables-for-wsd-training)) |
-| `--pair-cache-dir` | Paired opposite-direction caches for every train/val cache | Enforces causal `start_floor` from update 0 (fixes 20–30% early EN→VI anticipation) |
-| `--room-share` | `0.5` (with `--bank-dir` fetched first) | Teaches quiet in real room noise during SFT, not only GRPO |
-| `--schedule` | `constant` | Stable phase of WSD; decay happens in separate branches |
-| `--warmup-fraction` | `0.05` (over 1 pass; ~20k–30k steps) | Linear warmup to the probe's winning peak LR |
-| `--batch-frames` | `4608` on 80 GB H100 (`8192` fits whole on H200) | Matches profiled sweet spot; no gradient accumulation |
-| `--stream-seconds` | `30 120` (default) | Matches long-input stability; `SINGLE_ROW_STREAMS` (10%) & `LATE_START` (5%) are built in |
-| `--first-codebook-weight` | `100.0` (default; watch voice scores, see §4) | Standard Moshi weighting; `audio-loss-weight 1.0`, `text-loss-weight 1.0`, `text-pad-weight 0.5` |
-| `--val-every` / `--save-every` | `20000` / `4000`, `--keep-checkpoints 1` | Keeps disk under ~500 GB; `--val-every` must be a multiple of `--save-every` |
-| Precision / card | H100: default fp32 master + bf16 autocast; RTX 5090: `--bf16-adamw --grad-checkpoint --grad-checkpoint-layers 14 --park-states` | Profile 50 steps (`torch.profiler` + `nvidia-smi`) before the full run |
-
-### Checkpoint branching and deciding pass length
-
-At ~35–40k curated directional hours and 4,608-frame batches, 1 full pass is roughly **500k–580k
-updates** (~45–55 h on a 700 W H100 SXM).
-
-- Because `--keep-checkpoints 1` prunes old pairs, **hard-link checkpoint pairs** (both
-  `model_stepNNNNNN.safetensors` and `trainer_stepNNNNNN.pt`, keeping their original filenames) into
-  standalone directories at planned milestones:
-  - `weights/<run>_step25pct/` (~25% of pass — sanity check)
-  - `weights/<run>_step50pct/` (~50% of pass — **Branch A**)
-  - `weights/<run>_step100pct/` (end of pass 1 — **Branch B**)
-- **Run on 2026-12-05 instead** (user: "dont need decay test. the plan is to continue with second epoch, until no
-  clear improvement on the validations"): the constant run goes into epoch 2 and ends by `--patience 3`, no decay
-  branches yet ([upstream-sft](../agent-memory/upstream-sft.md#decision)). The original rule:
-- **Do not stop blindly at 1 epoch if cold Vietnamese is still under-trained:** compare decayed
-  Branch A (50%) vs. decayed Branch B (100%). Because constant-rate checkpoints always read lower
-  than decayed ones, judge progress by the decay branches, not raw constant-phase chrF. If Branch B
-  still improves meaningfully over Branch A (+1 chrF or more on FLEURS dev), keep the constant run
-  going into pass 2 (fresh stream seed / epoch 2) and branch again at 150%.
+| `--config-path` | `weights/upstream_3b_vi6k_direction/config.json` | Explicit direction toggle from step 0 |
+| `--bf16-adamw` | **On** (Triton stochastic rounding, single `tl.randint4x` draw) | 19 GB less VRAM than fp32 AdamW, matches fp32 loss, fits 8,192 frames on 80 GB H100 |
+| `--fp8` | **Off** for 3B SFT | Slower on 3B (quantize kernels ~50 ms; small depformer GEMMs) and FP8 rounding ties distort early upstream loss |
+| `--batch-frames` | `8192` (H100 80 GB & H200) | **20,962 frames/s** (0.36 s/step, 75.2 GiB peak on H100 after PR #288 zero-host-sync, delayed-timeline loss & compiled embeddings) |
+| `--lr` / `--schedule` | `3e-6` / `constant` (WSD stable) → `decay` (`1 − sqrt`) | Scales smoothly from cold VI init through 40k hours without silence collapse |
+| `--pair-cache-dir` | Paired opposite-direction caches (manifest-only) | Causal `start_floor` from update 0 |
+| `--repeat-cache-dir` | `REPEAT_40K` (~5% real targets both ways) | Keeps `fleurs-vi/dev/repeat` & `fleurs-en/dev/repeat` at 65–70 chrF |
+| `--room-share` | `0.5` (`rirs_noises`) | Teaches silence in real room noise during SFT |
+| `--single-row-share` | `0.1` in stable; **`0.3` in decay** (`box.SHORT_TURNS`) | Strengthens 1–5 s single-turn endings during decay without shifting stable loss comparability |
+| `--first-codebook-weight` | `100.0` (3B SFT default) | Upstream 3B already holds strong acoustic priors (`mean_hnr_db` 7.1–8.1 dB, `speaker_sim` 0.49 VI→EN / 0.30 EN→VI at 171k) |
+| Validation (`box.EVALS`) | 4 essentials (`fleurs-vi/dev`, `fleurs-en/dev`, `giga-heldout/short`, `yodas-en/short`) + 119-row repeats, `--eval-batch-size 256`, `--val-batches 64` | ~2.4× faster (~69 s generation for 1,791 rows) with batched GPU `voice_scores.score` (PR #292) |
 
 ---
 
-## 4. Monitoring voice quality & acoustic loss weight during SFT
+## 3. Completed WSD stable phase (Phase 1 → 40k, stopped at step 171,000)
 
-Previously, 3B SFT validation only gated on text chrF, while the phone student's voice fidelity
-later depended heavily on acoustic codebook quality:
-- Log `mean_speaker_sim` and `mean_hnr_db` on validation sets alongside text chrF/BLEU/End Offset.
-- With `--first-codebook-weight 100`, codebook 0 takes 87% of the audio loss and acoustic codebooks
-  1–15 get 0.87% each. Upstream 3B already has strong Mimi priors, so start with `100`—but if
-  validation shows `mean_speaker_sim` or `mean_hnr_db` drifting down relative to `grpo1400` (e.g.,
-  from mixing more VieNeu targets), test lowering `--first-codebook-weight` (e.g., to `25` or `10`)
-  during the decay branch.
+The WSD stable phase ran continuously from upstream across three chained segments (all at constant
+`3e-6`, batch `8,192`, `--bf16-adamw`, `--room-share 0.5`), confirming clean scaling and validating
+two operational lessons:
+
+| Run | Data & updates | Key validation results (chrF) | Takeaway |
+|---|---|---|---|
+| `upstream_stable` | Phase 1 curated (13,134 h, `curation.parquet`), 108,000 updates (1.07 ep) | 11-set mean `37.78`; FLEURS dev `40.36 / 37.57`; repeats `51.25 / 67.89`; EO `5.5 / 2.7 s` | Clean cold-start convergence; direction toggle learned (`9.1 → 51.25`) |
+| `upstream_40k` | 40k Tier 1 (`curation-40k.parquet`), `REPEAT_FIRST` (`vivoice`-only VI repeats = 1.5%), 45,000 updates | 11-set mean `39.95` peak (27k), FLEURS dev `41.77` pair; **`fleurs-vi/dev/repeat` fell to `34–43`** | **Lesson:** VI repeat share must scale with EN→VI hours (~5%) |
+| `upstream_40k_rep` | 40k Tier 1 + `REPEAT_40K` (5% VI & EN repeats), seed 54, **stopped at 171,000 of 271,749 updates** (2026-12-11) | 11-set mean peaked **`41.62`** (144k), `41.20` at 171k; FLEURS dev **`42.09 / 43.45`** (peaked `42.20 / 45.12`); repeats **`67.69 / 64.58`**; TF EN→VI `2.227 → 2.146`; `yodas-en/short` **`+10 chrF`** over Phase 1 (`41.02` vs `30.71`) | Plateaued within `41.2–41.6` from 144k–171k; ready for immediate WSD decay |
+
+### Decay start baseline (`upstream_40k_rep` step 171,000, essentials eval, seed 55)
+Scored by `modal_app.py::score` in the exact format `upstream_40k_decay` validates
+([decay-data](../agent-memory/decay-data.md#state)):
+
+| Eval set | chrF | BLEU | End offset | Empty | Speaker sim / HNR |
+|---|---:|---:|---:|---:|---|
+| `fleurs-vi/dev` | 41.96 | 12.11 | 4.2 s | 0 / 361 | 0.49 / 7.7 dB |
+| `fleurs-en/dev` | 43.94 | 24.41 | 3.3 s | 0 / 392 | 0.30 / 8.1 dB |
+| `giga-heldout/short` | 62.59 | 38.55 | 3.1 s | 1 / 400 | 0.46 / 7.1 dB |
+| `yodas-en/short` | 40.00 | 23.30 | 4.2 s | 7 / 400 | 0.25 / 8.0 dB |
+| `fleurs-vi/dev/repeat` (119 rows) | 65.21 | 51.28 | 6.8 s | 0 / 119 | 0.62 / 7.2 dB |
+| `fleurs-en/dev/repeat` (119 rows) | 65.22 | 41.30 | 4.7 s | 0 / 119 | 0.51 / 6.5 dB |
 
 ---
 
-## 5. Step 3 — Quality-annealed WSD decay branches & checkpoint averaging
+## 4. Next step — WSD Decay & 5-Checkpoint Averaging (`upstream_40k_decay`)
 
-For each milestone pair (Branch A at ~50%, Branch B at ~100%), launch a `--schedule decay` run
-continuing the AdamW moments (`--optimizer-state`) over **~10% of the updates before it** (e.g.,
-~25k updates for Branch A, ~50k updates for Branch B):
+Because `upstream_40k_rep` plateaued at 171,000 (with ~100k batches of the epoch still unseen), the
+decay launches **now** from the 171,000 pair on `curation_decay.parquet` (Tier 2 + unseen rows +
+all `< 5 s` turns, all filtered by Tier 2 quality gates; 6,682,451 rows, 13,057 source h,
+**~100,000–117,000 updates**, ~11–12 h on H100/H200).
 
-```bash
-./training/h100.sh run upstream3b_decay_b \
-  --model-weight weights/<run>_step100pct/model_stepNNNNNN.safetensors \
-  --optimizer-state weights/<run>_step100pct/trainer_stepNNNNNN.pt \
-  --curation data/curation_anneal.parquet \
-  --schedule decay \
-  --warmup-fraction 0 \
-  --lr <same peak LR as constant phase> \
-  --max-steps 50000 \
-  --room-share 0.5 \
-  --seed <new seed> \
-  --keep-checkpoints 5 \
-  --save-every 5000 \
-  --val-every 10000 \
-  ...
-```
+Configured in `training/cloud/box.py` (`RUNS["upstream_40k_decay"]`, commit `5d1afa47`):
+- **Start:** `from_pair("upstream_40k_rep", 171000)` (continues AdamW moments, fresh `seed 55`).
+- **Data:** `CACHES_40K` + `REPEAT_40K` + `--curation data/curation/curation_decay.parquet` +
+  `--room-share 0.5` + `--single-row-share 0.3`.
+- **Schedule:** `--schedule decay --warmup-fraction 0 --lr 3e-6 --epochs 1` (`1 − sqrt(progress)`
+  to 0).
+- **Checkpointing & averaging:** `--save-every 5000 --val-every 5000 --keep-checkpoints 5`. When
+  the run ends inside `box.py segment`, `box.py average()` automatically:
+  1. Fetches any of the last 5 completed models missing locally from the Hub (preemption-safe since
+     PR #294: `hf_sync` retains `max(2, keep_checkpoints)` completed models on the Hub while still
+     keeping only 2 trainer states).
+  2. Averages them in fp32 (`training.finetune.average`).
+  3. Scores both the average and the final checkpoint on `EVALS` (with repeats, batch 256, seed 55)
+     and uploads `average_step*.safetensors`, `metrics.json`, and `predictions.csv` to
+     `upstream_40k_decay/average/`.
+- **Critical branched-run fixes landed before launch (PR #288 & PR #294):**
+  - `model.load_policy()` preserves fp32 1D norms/scales under `--bf16-adamw` and does **not**
+    overwrite trained EOS weights (`text_emb[2]`) on branched continuations.
+  - `checkpoints.load_optimizer_state()` applies the new run's LR/betas/WD rather than restoring
+    the parent's peak rates.
 
-Key differences in the decay branch:
-1. **Quality annealing via `--curation curation_anneal.parquet` (Tier 2):** Shifting the final ~10%
-   `1 − sqrt(progress)` LR decay onto the cleanest ~4–6k h slice (highest `mt_qe`, highest
-   `speaker_sim` & `HNR`, strictest CER, zero synthetic voices, balanced domains + noisy sources +
-   short turns) sharpens both translation and voice quality without losing the broad coverage
-   learned in the stable phase.
-2. **Fresh `--seed`:** Ensures fresh stream joins during annealing.
-3. **Checkpoint averaging:** Keep the last 3–5 checkpoints of the winning decay branch and average
-   them in fp32:
+### Launch & handoff rule
+- Launch `upstream_40k_decay` at commit `5d1afa47` (or newer) once approved, on Modal or HF Jobs.
+- Take the winner between the **final checkpoint** and the **5-checkpoint average** (by FLEURS dev
+  pair chrF, confirming healthy short-turn empty/length gates and voice scores) into
+  [Part 3: Anchored GRPO](03_grpo_and_eval.md).
 
-```bash
-python -m training.finetune.average \
-  --out weights/upstream3b_sft_avg.safetensors \
-  runs/upstream3b_decay_b/model_step030000.safetensors \
-  runs/upstream3b_decay_b/model_step035000.safetensors \
-  runs/upstream3b_decay_b/model_step040000.safetensors \
-  runs/upstream3b_decay_b/model_step045000.safetensors \
-  runs/upstream3b_decay_b/model_step050000.safetensors
-```
+---
 
-Score the averaged checkpoint beside the individual final checkpoint on the same validation sets
-and seed; take the winner into [Part 3: GRPO and Evaluation](03_grpo_and_eval.md).
+## 5. Deferred SFT cleanups (for a future fresh SFT from scratch)
+
+Intentionally **not** changed mid-branch to preserve optimizer-state compatibility with
+`upstream_40k_rep`'s 171,000 checkpoint and `plan_digest` stability:
+1. **Exclude 1D norms/biases/embeddings from AdamW weight decay** (separate `param_groups` — would
+   break `load_state_dict` against 2-group checkpoints).
+2. **Cap `start_floor` on anomalous long pauses** in `rows.py` (would shift row counts and plan
+   digest relative to the measured decay table).
