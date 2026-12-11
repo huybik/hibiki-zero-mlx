@@ -1,181 +1,175 @@
-# Part 5: Running the 3B Model Directly on Phone
+# Part 5: Running the 3B Model Directly on Phone (with 4-Bit QAT)
 
-Back to [README.md](README.md) · Prev: [04_phone_student.md](04_phone_student.md)
+Date: 2026-12-11 (updated from 2026-12-05) · Back to [README.md](README.md) ·
+Prev: [04_phone_student.md](04_phone_student.md)
 
-A distilled 14-layer student trades away ~2 chrF and voice likeness to fit the iPhone A15's 80 ms
-frame budget at 6 bits. This document breaks down the **exact weight-bandwidth and memory physics**
-of Hibiki-Zero 3B (`3.13B` parameters) and the optimization path to run the **full 28-layer 3B
-directly on iPhone**—both on modern 8+ GB iPhones (A17 Pro / A18 / A19 Pro) and, with aggressive
-compression, on 6 GB A15 devices.
-
----
-
-## 1. Why unmodified 3B misses 80 ms/frame (exact physics)
-
-Single-frame (`B = 1`) streaming inference on mobile NPU/GPU is **memory-bandwidth bound**: the
-frame time is set by how many megabytes of weights must be read from DRAM every 80 ms.
-
-From `weights/config.json` (`dim=2048`, `num_layers=28`, `hidden_scale=6` → SwiGLU `hidden=8192`,
-`kv_repeat=2`, `depformer_dim=1024`, `depformer_num_layers=6`, schedule
-`[0,1,2,3,4,5,6,7, 8,8,8,8,8,8,8,8]`):
-
-| Component | Unique params | Weight-reads / frame | fp16 | 6-bit | 4-bit |
-|---|---:|---:|---:|---:|---:|
-| Main trunk (28L: 20% attn, **80% FFN**) | 1,761.6M | 1,761.6M | 3,523 MB | 1,321 MB | 881 MB |
-| `text_linear` (48k vocab) | 98.3M | 98.3M | 197 MB | 74 MB | 49 MB |
-| Depformer (9 unique slices × 6L, **16 seq steps**) | 958.4M | **1,677.7M** | 3,355 MB | **1,258 MB** | **839 MB** |
-| Host embeddings (`text` + 32 audio + depformer) | 313.2M | ~0.2 MB (1 row/table) | 626 MB | *(host mmap)* | *(host mmap)* |
-| **Total LM streamed / frame (unmodified)** | **3,131.5M** | **3,537.6M** | **7,075 MB** | **2,653 MB** | **1,769 MB** |
-
-Two critical findings fall straight out of this table:
-
-1. **The depformer's 16 sequential steps silently double its bandwidth:** Because slice 8 (`101M`
-   params) is shared across codebooks `8..15` and run sequentially 8 times, the unmodified
-   depformer reads **1,678M weights per frame**—nearly as much bandwidth as the entire 28-layer
-   main transformer (`1,762M`).
-2. **Bandwidth ceiling on A15 vs. newer iPhones:**
-   - On **iPhone 13 Pro Max (A15, 6 GB)**, the Neural Engine was measured streaming `738 MB` in
-     `42.6–44.3 ms` (**~17.5 GB/s effective weight rate**, [lm-npu](../agent-memory/lm-npu.md#speed)).
-     After Mimi decode (~7 ms on ANE) + host (~4–5 ms), the LM has at most **~68 ms** (`~1,190 MB`
-     absolute ceiling, or **`≤ 1,000 MB/frame`** for safe 10-minute sustained operation).
-     Unmodified 3B at 6-bit (`2,653 MB`) needs **~152 ms** for LM alone (~163 ms total); even at
-     4-bit (`1,769 MB`) it needs **~101 ms** LM (~112 ms total).
-   - On **A17 Pro / A18 / A18 Pro / A19 Pro (8–12 GB)**, higher ANE throughput and unified LPDDR5/5X
-     memory give substantially more headroom (~1,300–1,600+ MB/frame estimated — **must be measured
-     first on target hardware**).
-   - **MLX GPU is out for sustained 3B:** On A15 GPU, 3B q4 ran `135 ms` cold / `193–203 ms` hot
-     ([swift-runtime](../agent-memory/swift-runtime.md#device-test)). The LM must stay on the
-     **Core ML Neural Engine**, with Mimi's encoder overlapped on the GPU.
+The unmodified 6-bit 3B already runs end to end on the Apple Neural Engine
+(`release/twoway_grpo1400_coreml6`, 3.20 GB, [lm-npu](../agent-memory/lm-npu.md#the-3b)) and on
+Android Snapdragon NPUs ([android-app](../agent-memory/android-app.md#models)). This document
+combines those **real device measurements** with the optimization path—centered on **9-step
+depformer fusion + 4-bit QAT**—to run the **full 28-layer 3B at `< 80 ms/frame`** on modern
+iPhones (iPhone 15 Pro / 16 / 17 / 18 Pro), modern Snapdragon flagships (8 Gen 3 / 8 Elite), and
+even 6 GB A15 devices.
 
 ---
 
-## 2. Optimization levers that keep the full 28-layer 3B trunk
+## 1. Real device baselines & exact bandwidth physics (measured Dec 2026)
 
-Ordered by bandwidth/RAM saved per unit of quality risk:
+Single-frame (`B = 1`) streaming inference on mobile NPU is **memory-bandwidth bound**. From
+`weights/config.json` (`dim=2048`, `num_layers=28`, `hidden_scale=6` → SwiGLU `hidden=8192`,
+`kv_repeat=2`, `depformer_dim=1024`, `depformer_num_layers=6`, schedule `[0..7, 8×8]`):
+
+| Component | Unique params | Weight-reads / frame | 6-bit (actual export) | 4-bit |
+|---|---:|---:|---:|---:|
+| Main trunk (28L: 20% attn, **80% FFN**; 2 chunks ≤14L) | 1,761.6M | 1,761.6M | `1,321 MB` (`664 + 738` w/ head) | `881 MB` |
+| `text_linear` (48k vocab) | 98.3M | 98.3M | `74 MB` (in `lm-trunk-1`) | `49 MB` |
+| Depformer (9 sets × 6L, **16 seq steps**; 3 chunks ≤24L) | 958.4M | **1,677.7M** | `750 MB` stored (`324+324+102`), **`1,258 MB` read** | `500 MB` stored, **`839 MB` read** |
+| Host embeddings (`text` + 32 audio + dep + `lm-direction.bin`) | 313.2M | ~0.2 MB/frame | *(host fp16 mmap)* | *(host mmap)* |
+| **Total LM streamed / frame (unmodified)** | **3,131.5M** | **3,537.6M** | **`2,653 MB`** | **`1,769 MB`** |
+
+### What real hardware measured (2026-12-04 to 2026-12-07)
+1. **iPhone 13 Pro Max (A15, 6 GB) — `release/twoway_grpo1400_coreml6`:**
+   - **`123 ms/frame`** paced in `HibikiBench` (1 min, footprint ~1 GB, thermal 2), 0 CPU ops:
+     - `lm-trunk-0` (664 MB): `30.9 ms` cool probe (~21.5 GB/s); `lm-trunk-1` (738 MB): `29.8 ms`
+       cool probe (~24.8 GB/s; `43 ms` = ~17.5 GB/s under 10-min sustained thermal load).
+     - `lm-depformer-0` (slices 0–3, 324 MB): `12.9 ms`; `lm-depformer-1` (slices 4–7, 324 MB):
+       `~12.9 ms`; **`lm-depformer-2` (slices 8–15, 102 MB read 8×): `24.0 ms`!**
+     - Mimi decode + host: `~11–12 ms`.
+   - **Hard A15 ANE chunk limits (already enforced in `export_lm_coreml.py`):**
+     - `TRUNK_CHUNK_LAYERS = 14` (keeps each chunk `< 1 GB`).
+     - `DEPFORMER_CHUNK_LAYERS = 24` (layers of distinct weight sets): `8 × 6L` (`618 MB`) fell off
+       ANE into 2.9 GB app RAM at `70.7 ms`; the whole depformer OOM'd at iOS's 4 GB limit.
+   - **Dropping codebooks 8–15 is NOT a lever (`gate_cb8.py`):** saved `~24 ms` (still ~99 ms on
+     A15) while dropping `speaker_sim` by **`−0.06` to `−0.07`** on FLEURS and **`−0.08` to `−0.20`**
+     on user mic clips. Parallelize codebooks 8–15 instead of dropping them!
+2. **M4 Pro (Swift CLI, 6-bit Core ML):** `22.8 ms` trunk + `13.7 ms` depformer + `3.5–5.8 ms` host
+   (`1.6×` real time, 1.17 GB warm footprint), matching MLX 6-bit on the 20×2 FLEURS gate.
+3. **Android Snapdragon (QNN Hexagon NPU, `android-app.md`):**
+   - **Snapdragon 8 Gen 1 (Xperia 1 IV):** `170 ms` w8 (3 proc), `139 ms` w4 cb8 (2 proc), `155 ms`
+     w4 cb16 (2 proc) — 3B kept meaning even at w4 PTQ (unlike the 10L student).
+   - **Snapdragon 8 Gen 3 / 8 Elite / 8 Elite Gen 5:** **`48.9–91.7 ms/frame` at w8** in 1 process
+     (An's graphs — already near/inside real time without 4-bit!).
+4. **MLX GPU is out for sustained 3B on phone:** A15 GPU ran 3B q4 at `135 ms` cold / `193–203 ms`
+   hot. Keep all LM compute on the **NPU** (ANE / Hexagon) with Mimi encode overlapped on GPU.
+
+---
+
+## 2. Optimization levers that keep all 28 layers of the 3B
 
 ```text
-Unmodified 3B (6-bit, 16-step dep):   2,653 MB/frame  (152 ms LM on A15)   ✗
-  ├─ 1. Fuse & parallelize cb 8..15   2,114 MB/frame  (−539 MB, zero trunk change)
-  ├─ 2. 4-bit QAT palettization       1,409 MB/frame  (−705 MB)
-  ├─ 3. Prune vocab 48k → ~12k        1,372 MB/frame  (−37 MB/frame, −221 MB RAM)
-  ├─ 4. Trim depformer 6L → 3L        1,146 MB/frame  (−226 MB; fits A17+/A18 easily)
-  └─ 5. Mixed 3b-FFN / 4b-attn QAT      970 MB/frame  (−176 MB; ~55 ms LM on A15!)
-        (or FFN width 8192 → 5376       904 MB/frame  at clean 4-bit, ~52 ms LM on A15!)
+Unmodified 3B (6-bit, 16-step dep):    2,653 MB/frame  (123 ms measured on A15)       ✗
+  ├─ 1. Fuse & parallelize cb 8..15    2,114 MB/frame  (−539 MB, −20.5 ms on A15!)
+  ├─ 2. 4-bit QAT palettization        1,409 MB/frame  (−705 MB; ~45–60 ms on A17–A20 / iPhone 18 Pro ✓)
+  ├─ 3. Prune vocab 48k → ~12k         1,372 MB/frame  (−37 MB/frame, −221 MB RAM)
+  ├─ 4. Trim depformer 6L → 3L (0,2,5) 1,109 MB/frame  (−263 MB; ~64 ms cool / ~75 ms sustained A15 ✓)
+  └─ 5. Mixed 3b-FFN / 4b-attn QAT       970 MB/frame  (−139 MB; ~63–66 ms sustained A15 w/ headroom ✓)
+        (or FFN width 8192 → 5376        904 MB/frame   at clean 4-bit, ~60–63 ms sustained A15 ✓)
 ```
 
-### Lever 1 — Eliminate the 8× redundant slice-8 reads in the depformer (free win)
-- Convert the 3B's own depformer to `depformer_parallel` (`parallel_codebooks = 8`, 9 steps in a
-  single fused `lm-depformer.mlmodelc` with Gumbel-max top-k inside the graph, 0 CPU ops—the exact
-  path already built in `lm_step.py` / `export_lm_coreml.py`).
-- **Effect:** Slice 8 runs **once** instead of 8 times, dropping depformer reads from `1,678M → 958M`
-  (**−43% depformer bandwidth**). Needs only a short frozen-trunk refit of `linears[8..15]` (~2k–4k
-  steps) to adapt codebooks 9–15 to reading 0–7 in parallel.
-- **Further depformer trim (if needed):** Cutting depformer depth `6L → 3L` (keeping the 3B's
-  layers `0, 2, 5` on the **full 28L trunk**, i.e., `9 × 1024 × 3` = `505M` params: `379 MB` at
-  6-bit, `253 MB` at 4-bit) cuts depformer reads by **−70%** while keeping all 28 trunk layers
-  untouched. Test `6L` vs `3L` voice scores (`speaker_sim`, `HNR`) on the 28L trunk.
+### Lever 1 — Eliminate the 8× redundant slice-8 reads (biggest free win: −20.5 ms on A15)
+- On A15, `lm-depformer-2` (slices 8–15) took **`24.0 ms` alone** because slice 8 ran sequentially
+  8 times.
+- Convert the 3B's depformer to `depformer_parallel` (`parallel_codebooks = 8`, 9 sequential steps;
+  codebooks 8–15 read 0–7 in parallel from slice 8's single output — already built end to end in
+  `slices.py`, `hibiki_mlx.lm`, `lm_step.py`, and `export_lm_coreml.py`).
+- **Effect:** `lm-depformer-2` drops from `24.0 ms → ~3.5 ms` (**−539 MB/frame**, **−20.5 ms** on
+  A15) while keeping all **16 codebooks** and touching zero trunk weights. Needs only a short
+  frozen-trunk refit of `linears[8..15]` (~2k–4k updates on `curation_anneal.parquet` +
+  `REPEAT_40K`).
+- **Optional depformer depth trim (`6L → 3L`, layers `0, 2, 5`):** cuts depformer streamed bytes
+  by another `−263 MB` at 4-bit (`500 → 253 MB` across 1–2 chunks, keeping `DEPFORMER_CHUNK_LAYERS
+  = 24` happy on A15) while keeping all 28 trunk layers intact. Gate `6L` vs `3L` on `speaker_sim`,
+  `HNR`, and Qwen3-ASR WER.
 
 ### Lever 2 — 4-bit QAT palettization (`--palettize-bits 4`)
-- Plain 4-bit PTQ fails (−4.1 chrF on the student, [lm-npu](../agent-memory/lm-npu.md#next)), so
-  4-bit **must** use QAT (`train.py --palettize-bits 4 --palettize-refit 100`, self-distilled from
-  the bf16 3B on `curation_anneal.parquet`, then snapped with `palettize.py --bits 4`).
-- **Effect:** Shrinks 28L trunk + `text_linear` from `1,395 MB → 930 MB` (**−465 MB/frame**), and
-  9-step 6L depformer from `719 MB → 479 MB` (or 3L depformer to `253 MB`).
-- **Mixed trunk/depformer precision:** If 4-bit degrades audio clarity more than text, keep the
-  28L trunk at 4-bit and the smaller 3L depformer at 6-bit (`379 MB`).
+Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
+(`training/student/palettize.py`, [Part 4 §4](04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)):
+- **Prerequisite:** lift the `audio_heads` guard at `training/finetune/train.py:485` so standard 3B
+  (and 9-step 3B) checkpoints run `--palettize-bits 4`; add `--trunk-bits` / `--depformer-bits` and
+  late-stage table freeze (`--palettize-freeze-after`).
+- **Recipe for 3B 4-bit QAT:**
+  - Start from the shipped **new 40k 3B GRPO** (or its 9-step depformer refit from Lever 1).
+  - Self-distill against the frozen bf16 3B (`--teacher-weight <3B bf16> --teacher-config <3B config>`)
+    on `curation_anneal.parquet` + `REPEAT_40K`, `--room-share 0.5 --single-row-share 0.3`, `--fp8`
+    OFF, **fp32 AdamW** (fits on 80 GB H100/H200 with `--batch-frames 4096` or `--grad-checkpoint`
+    if needed).
+  - Quick 1,000-step LR probe (`5e-7`, `1e-6`, `2e-6` — the 3B adapts at lower LR than 14L students),
+    then `4,000–8,000` cosine updates (`--palettize-refit 100`, freeze tables for final 25%).
+  - Test **Uniform 4-bit** (`1,409 MB` w/ 6L dep, `1,146 MB` w/ 3L dep) and **Mixed 4-bit trunk +
+    6-bit 3L depformer** (`1,272 MB` w/ 12k vocab) if 4-bit depformer nudges voice HNR.
+  - Snap with `palettize.py`, verify bit-for-bit Core ML export + `lm-direction.bin` + `swift_gate.py`.
 
-### Lever 3 — Mixed 3-bit FFN / 4-bit Attention QAT (the A15 28L unlock)
-- Inside each main transformer layer, **SwiGLU FFN (`gating.linear_in` + `linear_out`) is 80.0% of
-  the parameters** (`50.33M` vs `12.58M` for attention). Across 28 layers: `1,409M` FFN vs `352M`
-  attention.
-- Plain 3-bit PTQ failed (`82/78%`, [swift-runtime](../agent-memory/swift-runtime.md#device-test)),
-  because attention projections and embeddings are sensitive to 3-bit quantization.
-- **Per-tensor Core ML palettization** allows **3-bit QAT on the 28L FFN linears only**, keeping
-  attention `QKV/O` and `text_linear` at **4-bit** (and depformer at 4-bit or 6-bit):
-  - 28L trunk drops to **`717 MB`** (with 12k vocab)—**smaller than today's 14-layer 6-bit student
-    (`738 MB`)**, which already runs in `43 ms` on A15 ANE!
-- **Alternative if 3-bit FFN QAT loses too much chrF:** Structured FFN width pruning on the 28L
-  trunk (`hidden_scale 6 → 4`, i.e., `8192 → 5376`), recovered by short self-distillation from the
-  full 3B, then clean **4-bit QAT**. That keeps all 28 layers of attention depth at **`651 MB`**
-  (4-bit, 12k vocab) — **~37 ms on A15 ANE**.
+### Lever 3 — Mixed 3-bit FFN / 4-bit Attention QAT (A15 sustained thermal margin)
+- Inside the 28-layer trunk, SwiGLU FFN (`gating.linear_in` + `linear_out`) is **80.0% of the
+  parameters** (`1,409M` FFN vs `352M` attention). Plain 3-bit PTQ broke attention/embeddings.
+- Per-op Core ML palettization (`cto.OptimizationConfig(module_name_configs=...)`) + matching
+  per-module bits in `palettize.py` puts **3-bit QAT on the 28L FFN linears only** while keeping
+  attention `QKV/O` and `text_linear` at **4-bit**:
+  - 28L trunk drops to **`717 MB`** (with 12k vocab) — **smaller than a 14-layer 6-bit trunk
+    (`738 MB`)**, which already holds `43 ms` sustained for 10 minutes on A15!
+- **Alternative if 3-bit FFN loses `> 0.5 chrF`:** structured FFN width pruning (`hidden_scale 6 → 4`,
+  `8192 → 5376`), recovered by short self-distillation from full 3B, then clean **4-bit QAT**
+  (`651 MB` trunk, `~37 ms` sustained on A15).
 
-### Lever 4 — EN+VI vocabulary pruning & host embedding compression
-- Moshi's 48,000-piece vocab wastes ~75% of its rows on languages outside English and Vietnamese.
-  Pruning to ~12,000 active EN + VI + byte pieces:
-  - Cuts `text_linear` from `98.3M → 24.6M` params (`49 → 12 MB` at 4-bit, **−37 MB/frame**).
-  - Cuts host mmap embeddings (`text_emb` + `depformer_text_emb` + audio tables) from `626 → ~405 MB`
-    in fp16 (and dropping `cb 8..14` depformer audio embeddings saves another `29 MB`).
-  - Storing host-side lookup tables in **per-row int8** (dequantizing 1 single vector of 2,048 floats
-    per table on the CPU in Accelerate) cuts embedding RAM in half again (`~405 → ~200 MB`) at
-    negligible CPU cost.
+### Lever 4 — EN+VI vocabulary pruning (`48k → ~12k`) & host int8 embeddings
+- Cuts `text_linear` from `98.3M → 24.6M` (`49 → 12 MB` at 4-bit, `−37 MB/frame`) and host mmap
+  embeddings from `626 → ~405 MB` fp16 (`~200 MB` with per-row int8 dequantized on CPU).
 
 ### Lever 5 — Shorten KV ring (`context: 3,000 → 1,500`)
-- At 28 layers, a 3,000-frame (240 s) fp16 KV ring uses **`344 MB`** of Core ML `MLState`.
-- Hibiki already degrades past ~96 s (1,200 frames) and resets during silence
-  ([swift-runtime](../agent-memory/swift-runtime.md#device-test)).
-- Reducing `context` to **`1,500` frames (120 s)**—or **`1,000` (80 s)**—cuts KV state from
-  `344 → 172 MB` (or `115 MB`), halves KV attention reads and chunk count (`_ATTN_CHUNK = 250`:
-  6 chunks instead of 12), and reduces fp16 long-context drift.
-
-### Lever 6 — Heterogeneous ANE + GPU split (test only if ANE alone is tight)
-- During each 80 ms frame, Mimi's GPU encode only uses ~10 ms of the GPU; the GPU sits idle for
-  ~70 ms while the ANE runs both trunk and depformer.
-- In principle, running the **fused depformer** (or a few trunk layers) on Metal GPU while ANE
-  runs the trunk could help *only* if ANE does not already saturate unified DRAM bandwidth and if
-  A15 GPU stays thermally flat over 10 minutes. Note that on A15, GPU + Speech Live UI rendering
-  already contended when hot ([lm-npu](../agent-memory/lm-npu.md#speed)), so keep **all LM compute
-  on ANE** unless device profiling proves a clean net win.
+- Cuts 28-layer fp16 Core ML `MLState` KV cache from **`344 → 172 MB`**, halves KV attention reads
+  and `_ATTN_CHUNK = 250` chunk count (12 → 6 chunks), and reduces long-context fp16 drift
+  (Hibiki already resets during silence and degrades past ~96 s / 1,200 frames).
 
 ---
 
-## 3. Concrete deployment profiles by iPhone tier
+## 3. Concrete deployment profiles by phone tier
 
-RAM estimates include: Core ML LM weights + KV state (`ctx=1500`, 172 MB) + host embeddings (pruned
-12k, fp16 ~376 MB or int8 ~190 MB) + Mimi (270 MB) + iOS runtime overhead (~250 MB).
+RAM estimates include Core ML LM weights + KV state (`ctx=1500`, 172 MB) + pruned host embeddings
++ `lm-direction.bin` + Mimi (270 MB) + iOS runtime overhead (~250 MB).
 
 | Target device | 3B Configuration | Streamed / frame | Est. total RAM | Est. frame time (budget 80 ms) |
 |---|---|---:|---:|---|
-| **iPhone 15 Pro / 16 / 17** (A17 Pro / A18 / A19 Pro, 8–12 GB) | **Full 28L (4-bit QAT) + 9 × 1024 × 6L dep (4-bit)**, 12k vocab, `ctx=1500` | `1,372 MB` | ~2.1–2.3 GB | **~50–65 ms** *(measure ANE GB/s on device first)* |
-| **iPhone 15 Pro / 16 / 17** (voice-priority variant) | **Full 28L (4-bit QAT) + 9 × 1024 × 3L dep (6-bit)**, 12k vocab, `ctx=1500` | `1,272 MB` | ~2.0–2.2 GB | **~47–60 ms** |
-| **iPhone 13 Pro Max (A15, 6 GB)** — *Option A (mixed-bit)* | **Full 28L (3-bit FFN / 4-bit attn QAT) + 9 × 1024 × 3L dep (4-bit)**, 12k vocab, `ctx=1500` | `970 MB` | ~1.7–1.9 GB | **~66 ms** (~55 ms LM + 11 ms Mimi/host) |
-| **iPhone 13 Pro Max (A15, 6 GB)** — *Option B (clean 4-bit)* | **28L FFN-pruned (`hidden=5376`, 4-bit QAT) + 9 × 1024 × 3L dep (4-bit)**, 12k vocab, `ctx=1500` | `904 MB` | ~1.6–1.8 GB | **~63 ms** (~52 ms LM + 11 ms Mimi/host) |
-
-*Every configuration keeps all **28 transformer layers** and fits comfortably inside iOS's memory
-limit (even on 6 GB A15 with the increased-memory-limit entitlement, ~3.5–4.0 GB).*
+| **iPhone 18 Pro / 17 Pro / 16 Pro / 15 Pro** (A17 Pro–A20, 8–12+ GB) — *Zero-retrain baseline* | **Unmodified 28L (6-bit PTQ) + 16-step 6L dep (6-bit)** (`release/<new_3b>_coreml6`) | `2,653 MB` | ~2.9–3.2 GB | **~65–85 ms** *(measure on target phone; A15 was 123 ms)* |
+| **iPhone 15 Pro – 18 Pro** — *Recommended ship* | **Full 28L (4-bit QAT) + 9-step 6L dep (4-bit QAT)**, 12k vocab, `ctx=1500` | `1,372 MB` | ~2.1–2.3 GB | **~35–55 ms** (huge thermal margin!) |
+| **iPhone 15 Pro – 18 Pro** — *Voice-priority variant* | **Full 28L (4-bit QAT) + 9-step 3L dep (6-bit QAT)**, 12k vocab, `ctx=1500` | `1,272 MB` | ~2.0–2.2 GB | **~33–50 ms** |
+| **iPhone 13 Pro Max (A15, 6 GB)** — *Clean 4-bit* | **Full 28L (4-bit QAT) + 9-step 3L dep (4-bit QAT)**, 12k vocab, `ctx=1500` | `1,109 MB` | ~1.9–2.1 GB | **~64 ms cool / ~75 ms sustained** *(verify 10-min thermals)* |
+| **iPhone 13 Pro Max (A15, 6 GB)** — *Thermal-safe A15* | **Full 28L (3b-FFN / 4b-attn QAT) + 9-step 3L dep (4-bit QAT)**, 12k vocab, `ctx=1500` | `970 MB` | ~1.7–1.9 GB | **~63–66 ms sustained** (`717 MB` trunk < 14L 6b!) |
+| **Android Snapdragon 8 Gen 3 / 8 Elite / 8 Elite Gen 5** | **Full 28L (w8 QNN) + 16-cb depformer** (+ `direction.weight` host table) | QNN w8 | 1 process | **`48.9–91.7 ms`** (measured on An's graphs) |
 
 ---
 
 ## 4. Recommended execution order (measure hardware before training)
 
-Never spend GPU hours on QAT or pruning before measuring real Core ML ANE throughput on your target
-phones. An untuned dummy/PTQ export takes ~15 minutes on the Mac and gives exact `ms/frame` and
-peak RAM on device:
+Never burn GPU hours on QAT or pruning before timing dummy/PTQ Core ML exports (~15 min on Mac) on
+your target phones:
 
-1. **Step 1 — Hardware timing sweep (zero training):**
-   - Export dummy/PTQ Core ML models of the 28L trunk (`ctx=1500`, 4-bit and mixed 3b-FFN/4b-attn)
-     and fused 9-step depformer (`1024 × 6` and `1024 × 3` at 4-bit and 6-bit).
-   - Verify 0 CPU ops in the Core ML compute plan (`export_lm_coreml.py`), then run 10-minute
-     `HibikiBench` wired from cool on both **A15 (6 GB)** and a **current 8+ GB iPhone (A17 Pro /
-     A18 / A19 Pro)**.
-   - Record exact `lmTrunkMs`, `lmHeadsMs`, `lmHostMs`, peak footprint, and thermal throttling.
-     This tells you immediately whether A17+/A18 can run **pure 4-bit full 28L + 6L** with zero
-     pruning, and which of Option A (3b-FFN) or Option B (FFN-5376) hits `< 70 ms` p90 on A15.
+1. **Step 1 — Zero-training hardware timing sweep:**
+   - Export dummy/PTQ Core ML models (`ctx=1500`) of:
+     - 28L trunk at **6-bit** (already built), **4-bit**, and **mixed 3b-FFN / 4b-attn**
+     - Fused 9-step depformer (`9 × 1024 × 6` in 3 chunks and `9 × 1024 × 3` in 1–2 chunks) at
+       **4-bit** and **6-bit**.
+   - Confirm 0 CPU ops (`export_lm_coreml.py`) and run 10-minute `HibikiBench` wired from cool on
+     **A15 (6 GB)** and **A17 Pro / A18 / iPhone 18 Pro** when in hand.
+   - This immediately tells you: (a) whether unmodified 6-bit 3B already holds `< 80 ms` on iPhone
+     18 Pro, (b) whether clean 4-bit `28L + 9×1024×3` holds 10-min sustained `< 75 ms` on A15, or
+     if 3b-FFN is needed for A15 thermal margin.
 2. **Step 2 — Convert 3B depformer to fused 9-step (`depformer_parallel`):**
-   - Short frozen-trunk refit of `linears[8..15]` (or 3L depformer `0, 2, 5` if targeting A15) on
-     `curation_anneal.parquet`. Verify no voice or chrF regression on the 13 test sets.
-3. **Step 3 — Prune EN+VI vocabulary & shorten KV ring (`ctx=1500`):**
-   - Count active pieces across all EN+VI training/eval corpora + byte fallbacks; build the id map
-     and verify exact parity on `convert_mlx.py` + Swift `Vocabulary.swift`.
-4. **Step 4 — QAT finish (`--palettize-bits 4`, and mixed 3b-FFN / 4b-attn if targeting A15):**
-   - Extend `palettize.py` to support per-module bit widths (`3` on main `gating` linears, `4` on
-     attention/`text_linear`, `4` or `6` on depformer) matching `coremltools` per-op palettization.
-   - Self-distill from the bf16 3B teacher (`--teacher-weight <3B bf16>`) for 4k–12k updates with
-     low LR (`5e-7`–`2e-6`), then snap and export.
-5. **Step 5 — Gate against the 14L phone student ([Part 4](04_phone_student.md)):**
-   - Compare the on-phone 3B directly against the clean `14L + 9 × 1024 × 3` student on:
-     - 13 test sets (chrF, BLEU, LAAL) + `onevoice-en` + `user5/`
-     - `speaker_sim`, `HNR`, and Qwen3-ASR output speech WER
-     - 10-minute sustained `HibikiBench` p50/p90 frame time, peak RAM, and thermals on A15 and A17+.
-   - Ship the 3B directly on every phone tier where it stays `< 80 ms/frame` sustained and beats the
-     14L student; keep the 14L student only for older/6 GB devices if 3B cannot hold 10-min thermals
-     there.
+   - Short frozen-trunk refit of `linears[8..15]` (2k–4k steps on `curation_anneal.parquet` +
+     `REPEAT_40K`, and optionally `3L` layers `0, 2, 5` for A15). Verify zero regression on the 13
+     test sets, short turns, repeat sets, `speaker_sim`, `HNR`, and Qwen3-ASR WER.
+3. **Step 3 — 4-bit QAT finish (using the [Part 4 §4](04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn) pipeline):**
+   - Lift `train.py:485`, self-distill from bf16 3B (`--palettize-bits 4`, or mixed 3b-FFN /
+     4b-attn for A15) for `4k–8k` updates with late-stage table freeze, snap, export, and verify
+     `lm-direction.bin` + bit-for-bit weight parity.
+4. **Step 4 — Optional vocab prune (`48k → ~12k`) + `ctx=1500`:**
+   - Apply once 4-bit QAT proves clean to shave another ~37 MB/frame and ~390 MB RAM (KV + host
+     embeddings) across both 3B and phone students.
+5. **Step 5 — Head-to-head gate against the clean-start phone student ([Part 4](04_phone_student.md)):**
+   - Compare on-phone 3B vs. `14L–18L + 9 × 1024 × 3` student across:
+     - 13 test sets + `giga-heldout/short` + `yodas-en/short` + `onevoice-en` + `user5/` + repeats
+     - `speaker_sim`, `HNR`, and Qwen3-ASR output WER
+     - 10-minute sustained `HibikiBench` p50/p90 frame time, peak RAM, and thermals on A15 and
+       A17+/18 Pro.
+   - Ship the 4-bit QAT 3B on every phone tier where it holds `< 80 ms/frame` sustained and beats
+     the student; ship the 4-bit QAT student on A15 / Snapdragon 8 Gen 1 if it gives cooler 10-min
+     thermals or lower memory pressure.
