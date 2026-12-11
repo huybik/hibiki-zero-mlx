@@ -36,7 +36,7 @@ Writes, under --out-dir (default data/eval):
   giga-heldout/validation.jsonl    not an eval.py pair file: the rows of the teacher-forced
                                    validation cache (`training.tranche.cache build giga --heldout`),
                                    every row of the held-out archives the Vietnamese-side gate keeps,
-                                   by short.jsonl's rules (no run of any source's training text, no
+                                   by short.jsonl's overlap rules (no run of any source's training text, no
                                    text a training row says), from the recordings neither test.jsonl
                                    nor short.jsonl holds; `id` is the segments row's, no audio.
                                    Built after both, kept off public repos alike.

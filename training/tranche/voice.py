@@ -620,9 +620,12 @@ def main() -> None:
     p.add_argument("--limit", type=int, help="voice only this many shards (a staged start)")
     p.add_argument("--heldout", action="store_true",
                    help="voice only the held-out shards' validation rows (`repo.validation_rows`), for the validation cache")
+    args = parser.parse_args()
+    if args.heldout and (bad := [s for s in args.sources if s == EN_SPEECH or not repo.SOURCES[s].heldout]):
+        parser.error(f"--heldout: {', '.join(bad)} hold no shards held out for evaluation")
     # As the bench ran: the prefill, decode and enrolment batches of many shapes fragment PyTorch's cached blocks.
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    run(parser.parse_args())
+    run(args)
 
 
 if __name__ == "__main__":

@@ -17,11 +17,17 @@ if [[ $# -ne 2 ]]; then
   exit 2
 fi
 commit=$1 source=$2
-# What restart.sh needs of the container, checked before the envs' paid half hour: MPS, which the ASR server and the
-# voicer share the GPU through, and the CPU quota its pools follow.
+# What the job needs of the container, checked before the envs' paid half hour: both tokens (the reads, the pushes),
+# MPS, which the ASR server and the voicer share the GPU through, the CPU quota restart.sh's pools follow, and room in
+# /dev/shm for the cache build's decoded clips (training/cache/build.py, a window of rows ahead of the GPU).
+: "${HF_TOKEN:?}" "${HF_TOKEN_AN:?}"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
-command -v nvidia-cuda-mps-control > /dev/null || { echo "no nvidia-cuda-mps-control in the container" >&2; exit 1; }
+for tool in nvidia-cuda-mps-control nvidia-cuda-mps-server; do
+  command -v $tool > /dev/null || { echo "no $tool in the container" >&2; exit 1; }
+done
 [[ -r /sys/fs/cgroup/cpu.max ]] || { echo "no /sys/fs/cgroup/cpu.max in the container" >&2; exit 1; }
+df -h /dev/shm | tail -1
+(( $(df -k --output=size /dev/shm | tail -1) >= 4 * 1024 * 1024 )) || { echo "/dev/shm under 4 GiB" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive HF_HUB_DISABLE_PROGRESS_BARS=1 PYTHONUNBUFFERED=1 HF_HUB_DISABLE_XET=1
 export HF_HOME=/workspace/.hf_home  # restart.sh's ASR_SNAP
 apt-get update -qq
@@ -55,6 +61,7 @@ print(hf_hub_download(RESTRICTED_REPO, f"eval/{source}-heldout/validation.jsonl"
                       local_dir=REPO_ROOT / "data"))
 EOF
 /workspace/restart.sh asr
+trap 'tail -50 /workspace/logs/asr.log' ERR  # the ASR server's log ends with the container
 for _ in $(seq 120); do
   curl -sf localhost:8100/v1/models > /dev/null && break
   kill -0 -- -"$(cat /workspace/logs/asr.pid)" 2>/dev/null || { tail -50 /workspace/logs/asr.log; exit 1; }
