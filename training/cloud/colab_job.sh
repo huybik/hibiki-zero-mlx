@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # A Colab VM's share of a run ([cloud-sft](../../docs/agent-memory/cloud-sft.md#colab)), launched from the Mac with
 # the Colab CLI (`uv tool install google-colab-cli`, signed in as the account whose compute units pay) and the .env's
-# HF tokens in the environment: a VM with GPU (G4, an RTX PRO 6000 with 96 GB; or A100), the tokens copied onto it,
-# then hf_job.sh (the clone of COMMIT, h100.sh setup, box.py prepare and one box.py command) run in its kernel, a
-# busy kernel keeping the VM up to Colab's 24 h. The job's output comes here and goes to the VM's /root/job.log; the VM is released when the job has
-# ended. A lost connection leaves the job running (the kernel goes on): the VM is then kept, its session named, to
-# be followed (`colab ssh -s SESSION -- tail /root/job.log`) and stopped (`colab stop -s SESSION`) by hand.
+# HF tokens in the environment: a VM with the first of GPUS (G4, an RTX PRO 6000 with 96 GB, A100: G4,A100 takes
+# either) Colab has free, asked for every 2 minutes until one is (both answer HTTP 503 when none is), the tokens
+# copied onto it, then hf_job.sh (the clone of COMMIT, h100.sh setup, box.py prepare and one box.py command) run in
+# its kernel, a busy kernel keeping the VM up to Colab's 24 h. The job's output comes here and goes to the VM's
+# /root/job.log; the VM is released when the job has ended. A lost connection leaves the job running (the kernel
+# goes on): the VM is then kept, its session named, to be followed (`colab ssh -s SESSION -- tail /root/job.log`)
+# and stopped (`colab stop -s SESSION`) by hand.
 #
-#   training/cloud/colab_job.sh GPU COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL...
+#   training/cloud/colab_job.sh GPUS COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL...
 #
 # HOURS is hf_job.sh's TIMEOUT_HOURS, the hours a segment gets with its setup and final sync: 23 at most.
 set -euo pipefail
 if [[ $# -lt 5 ]]; then
-  echo "usage: colab_job.sh GPU COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL..." >&2
+  echo "usage: colab_job.sh GPUS COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL..." >&2
   exit 2
 fi
-gpu=$1 commit=$2
+gpus=$1 commit=$2
 shift 2
 : "${HF_TOKEN:?the .env's HF_TOKEN}" "${HF_TOKEN_AN:?the .env's HF_TOKEN_AN}"
 session="hz-$(date +%m%d-%H%M%S)"
@@ -23,8 +25,11 @@ secrets=$(mktemp)
 trap 'rm -f "$secrets"' EXIT
 printf 'HF_TOKEN=%s\nHF_TOKEN_AN=%s\n' "$HF_TOKEN" "$HF_TOKEN_AN" > "$secrets"
 for proxy in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy; do unset "$proxy"; done
-colab new -s "$session" --gpu "$gpu" --high-mem
-echo "colab session $session"
+# One request a try (the CLI's own retries take minutes on a 503); G4 has no high-RAM shape (HTTP 400).
+until for gpu in ${gpus//,/ }; do COLAB_CLI_ASSIGN_RETRIES=0 colab new -s "$session" --gpu "$gpu" && break; done; do
+  sleep 120
+done
+echo "colab session $session ($gpu)"
 colab upload -s "$session" "$secrets" /root/hf.env
 rm -f "$secrets"
 
