@@ -29,7 +29,8 @@ git clone -q --filter=blob:none https://github.com/huybik/hibiki-zero-mlx /works
 cd /workspace/hibiki-zero
 git checkout -q "$commit"
 bash training/h100.sh setup
-set -a; . /etc/environment; set +a  # cpus: the container's CPU quota
+# cpus' thread counts, the container's CPU quota; not the file's PATH, which on Colab lacks /opt/bin's nvidia-smi
+eval "$(grep -E '^(MAX_JOBS|OMP_NUM_THREADS|TORCHINDUCTOR_COMPILE_THREADS)=' /etc/environment | sed 's/^/export /')"
 .venv/bin/python -m training.cloud.box prepare
 if [[ $1 == segment ]]; then
   hours=$(.venv/bin/python -c 'import sys, time; print(f"{float(sys.argv[1]) - 1 - (time.time() - float(sys.argv[2])) / 3600:.2f}")' \

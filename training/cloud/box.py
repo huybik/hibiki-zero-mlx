@@ -159,12 +159,13 @@ GRPO_SIZES = ["--gen-frames", "921600", "--micro-batch", "4"]
 GRPO_RUNS: dict[str, list[str]] = {}
 
 
-def fetch_start(arguments: list[str]) -> None:
+def fetch_start(arguments: list[str], resumed: bool = False) -> None:
     """What a run's arguments start it from (`from_pair`'s pair, `anchored`'s model, a phone student's cut and its
-    config), from the recovery repo, unless weights/ has it."""
+    config), from the recovery repo, unless weights/ has it; for a run that resumes from its own pair, what it reads
+    still (the model the launcher sizes the run by, the teacher, the config), not the AdamW states it started from."""
     from huggingface_hub import hf_hub_download
 
-    for flag in ("--model-weight", "--optimizer-state", "--teacher-weight", "--config-path"):
+    for flag in ("--model-weight", "--teacher-weight", "--config-path", *(() if resumed else ("--optimizer-state",))):
         if flag not in arguments:
             continue
         path = Path(last_value(arguments, flag)[0])
@@ -477,6 +478,8 @@ def segment(run: str, hours: float) -> int:
         if arguments is None:
             raise SystemExit(f"{run} is on no recovery prefix and has no arguments in RUNS or GRPO_RUNS")
         fetch_start(arguments)
+    else:  # on a new machine (a container keeps no disk) its start's files are not there yet
+        fetch_start(json.loads((REPO_ROOT / "runs" / run / "train_args.json").read_text()), resumed=True)
     env = {**os.environ, "HIBIKI_HF_REPO": RUN_REPO}
     command = "grpo" if run in GRPO_RUNS else "run"
     launcher = subprocess.Popen(["bash", "training/h100.sh", command, run, *(arguments if fresh else [])],

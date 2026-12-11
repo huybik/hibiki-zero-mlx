@@ -739,6 +739,7 @@ def main() -> None:
         print(f"Palettizing {len(palettizer.params)} weights at {args.palettize_bits} bits"
               + (f", the audio part's {audio} at {args.palettize_audio_bits}" if audio else "")
               + (f", the tables frozen since step {args.palettize_freeze_after}" if frozen is not None else ""))
+        del frozen  # its tensors map the whole trainer file, which the run's pruning deletes
 
     def frozen_tables(step: int) -> bool:
         return args.palettize_freeze_after is not None and step >= args.palettize_freeze_after
