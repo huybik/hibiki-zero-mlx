@@ -6,14 +6,15 @@
 #                        it, and the hour holds the restore, the final sync and a decay's average, which a timeout's
 #                        kill would cut short
 #   grpo-profile START   GRPO's stages profiled from START (box.py grpo-profile), its line in the job's log
+#   validate MODEL...    recovery-repo models' teacher-forced losses on the runs' validation caches (box.py validate)
 # Started from the Mac with the HF tokens as job secrets:
 #
 #   hf jobs run --flavor h200 --timeout 30h --secrets-file F --detach ubuntu:24.04 bash -c \
 #     "apt-get update -qq && apt-get install -y -qq curl > /dev/null && curl -fsSL \
 #      https://raw.githubusercontent.com/huybik/hibiki-zero-mlx/COMMIT/training/cloud/hf_job.sh | bash -s COMMIT 30 segment RUN"
 set -euo pipefail
-if [[ $# -lt 4 || ( $3 != segment && $3 != grpo-profile ) ]]; then  # before the setup's paid half hour
-  echo "usage: hf_job.sh COMMIT TIMEOUT_HOURS segment RUN | grpo-profile START [-- ARGS]" >&2
+if [[ $# -lt 4 || ( $3 != segment && $3 != grpo-profile && $3 != validate ) ]]; then  # before the setup's paid half hour
+  echo "usage: hf_job.sh COMMIT TIMEOUT_HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL..." >&2
   exit 2
 fi
 commit=$1 timeout_hours=$2
