@@ -15,7 +15,7 @@
 #      https://raw.githubusercontent.com/huybik/hibiki-zero-mlx/COMMIT/training/cloud/hf_job.sh | bash -s COMMIT 30 segment RUN"
 set -euo pipefail
 if [[ $# -lt 4 || ( $3 != segment && $3 != grpo-profile && $3 != validate && $3 != test )
-      || ( $3 == test && " $* " != *" --name "* ) ]]; then  # before the setup's paid half hour
+      || ( $3 == test && ( $# -lt 6 || " $* " != *" --name "* || ${!#} == --name ) ) ]]; then  # before the setup's paid half hour
   echo "usage: hf_job.sh COMMIT TIMEOUT_HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL..." \
     "| test MODEL... --name NAME" >&2
   exit 2

@@ -452,14 +452,14 @@ def validate(models: list[str]) -> None:
 def put_scores(folder: Path, path: str, models: list[str], message: str) -> None:
     """A scored folder to PATH: its `models` patterns and metrics.json on the public recovery repo, its
     predictions.csv on the restricted one, since they hold giga-heldout's rows, whose text GigaSpeech 2's terms keep
-    private (short-turns.md#evaluation)."""
+    private (short-turns.md#evaluation). The restricted one first: the public upload marks an average done."""
     from huggingface_hub import HfApi
 
     api = HfApi()
-    api.upload_folder(repo_id=RUN_REPO, folder_path=folder, path_in_repo=path,
-                      allow_patterns=[*models, "metrics.json", "*/metrics.json"], commit_message=message)
     api.upload_folder(repo_id=RESTRICTED_REPO, repo_type="dataset", folder_path=folder, path_in_repo=path,
                       allow_patterns=["predictions.csv", "*/predictions.csv"], commit_message=message)
+    api.upload_folder(repo_id=RUN_REPO, folder_path=folder, path_in_repo=path,
+                      allow_patterns=[*models, "metrics.json", "*/metrics.json"], commit_message=message)
 
 
 def run_config(model: str) -> str:
@@ -487,6 +487,8 @@ def test(models: list[str], name: str) -> None:
     out = REPO_ROOT / "runs" / "tests" / name
     scored = [(model, hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored"), run_config(model))
               for model in models]
+    if missing := [config for _, _, config in scored if not (REPO_ROOT / config).is_file()]:
+        raise RuntimeError(f"no {', '.join(missing)}: box.py prepare builds the 3B's, a phone student's is fetched")
     for model, weight, config in scored:
         tag = re.sub(r"\W+", "_", model).strip("_")
         result = out / tag
