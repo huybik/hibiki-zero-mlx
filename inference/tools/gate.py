@@ -106,7 +106,7 @@ def main() -> None:
                 "end_offset_s": offset,
                 "frames": out.frames,
                 "seconds": round(seconds, 2),
-                **voice_scores.score(source, spoken, SAMPLE_RATE, device),
+                **voice_scores.score([source], [spoken], SAMPLE_RATE, device)[0],
             }
             records.append(record)
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")

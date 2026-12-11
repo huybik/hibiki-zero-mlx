@@ -7,6 +7,10 @@ from the repo root with the `.env`'s HF tokens in the environment and the credit
   modal run training/cloud/modal_app.py::prep                    # box.py prepare onto the volume
   modal run training/cloud/modal_app.py::manifests --folders "hf://... hf://...; hf://..."  # build, push manifests
   modal run training/cloud/modal_app.py::bench [--out F] [--profile N] [--extra "ARGS"]  # box.py bench, this code
+  modal run training/cloud/modal_app.py::score --models "RUN/checkpoints/F ..." --out DIR [--seed N]  # eval.py, as a
+                                                                  # run validates, on the recovery repo's checkpoints
+  modal run training/cloud/modal_app.py::measure --curation PATH --jobs "CORPUS ...[@REGEX]; ..."  # the audio pass
+                                                                  # for a curation table's rows, a container a job
   modal run --detach training/cloud/modal_app.py::train --run NAME --commit SHA --hours H  # H hours of a run
 
 `train` runs `box.py segment` on a clone of the run's commit (its recovery prefix's run.json once it has one), its
@@ -101,6 +105,45 @@ def manifest(folders: list[str]) -> None:
     volume.commit()
 
 
+# The audio pass: its CPU workers decode, the GPU embeds (curation.md, Audio; the embedding bound it at 136-176 rows/s
+# a container on 2026-12-11, decay-data.md). The cores' limit sets its workers (`cpu_budget`).
+@app.function(image=code_image, gpu="L40S", cpu=(32, 32), memory=98304, timeout=8 * 3600, volumes={VOL: volume},
+              secrets=secrets)
+def audio_pass(curation: str, corpora: list[str], only: str) -> None:
+    """`curate_audio.py` on `corpora`'s shards (those `only` matches) for the rows of `curation`, a table on the
+    volume, from the Hub's measures (curation/measures.tar), so it measures the rows they lack; the files it adds,
+    even when it fails, go to the measures/ folder beside the table."""
+    from huggingface_hub import hf_hub_download
+
+    workdir(None, VOL / "data" / "hub")
+    tar = hf_hub_download(RUN_REPO, "curation/measures.tar", repo_type="dataset")
+    subprocess.run(["tar", "-xf", tar, "-C", "/root"], check=True)
+    root = Path("/root/measures")
+    before = set(root.rglob("*.parquet"))
+    try:
+        subprocess.run([PYTHON, "-m", "training.finetune.curate_audio", "--root", str(root), "--curation",
+                        str(VOL / curation), "--corpora", *corpora, *(["--only", only] if only else []),
+                        "--device", "cuda"], cwd=WORK, check=True)
+    finally:
+        out = (VOL / curation).parent / "measures"
+        for path in sorted(set(root.rglob("*.parquet")) - before):
+            (out / path.parent.name).mkdir(parents=True, exist_ok=True)
+            shutil.copy(path, out / path.parent.name / path.name)
+        volume.commit()
+
+
+@app.function(image=code_image, gpu="H100!", cpu=8, memory=65536, timeout=2 * 3600, volumes={VOL: volume},
+              secrets=secrets)
+def evaluate(models: list[str], seed: int, out: str) -> None:
+    """`box.py score`: the recovery repo's `models` scored as a run validates, under `out` on the volume."""
+    workdir(None, VOL / "data" / "hub")
+    box("prepare", check=True)
+    try:
+        box("score", *models, "--out", str(VOL / out), "--seed", str(seed), check=True)
+    finally:
+        volume.commit()
+
+
 @app.function(image=code_image, gpu="H100!", cpu=12, memory=81920, timeout=3600, volumes={VOL: volume},
               secrets=secrets)
 def bench_run(steps: int, warm: int, profile: int, extra: list[str]) -> dict:
@@ -154,6 +197,18 @@ def manifests(folders: str) -> None:
 
 
 @app.local_entrypoint()
+def measure(curation: str, jobs: str) -> None:
+    """The audio pass (`audio_pass`) for the rows of `curation`, a table on the volume: `jobs` split by ";", each
+    "CORPUS ...[@REGEX]" in a container of its own."""
+    calls = []
+    for job in filter(str.strip, jobs.split(";")):
+        corpora, _, only = job.partition("@")
+        calls.append(audio_pass.spawn(curation, corpora.split(), only.strip()))
+    for call in calls:
+        call.get()
+
+
+@app.local_entrypoint()
 def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", profile: int = 0) -> None:
     result = bench_run.remote(steps, warm, profile, extra.split())
     if out:
@@ -168,6 +223,12 @@ def bench(steps: int = 300, warm: int = 100, extra: str = "", out: str = "", pro
         for key in ("frames_per_s", "s_per_step", "loss", "grad_norm", "peak_gib", "power_w", "gpu_util", "sm_mhz",
                     "batch_fill", "startup_s", "warm_s", "data_s_per_step"):
             print(f"METRIC {key}={result[key]:.6g}")
+
+
+@app.local_entrypoint()
+def score(models: str, out: str, seed: int = 55) -> None:
+    """`evaluate` on `models`, space-separated paths in the recovery repo."""
+    evaluate.remote(models.split(), seed, out)
 
 
 @app.local_entrypoint()

@@ -51,9 +51,10 @@ evaluation had missed a phone student speaking in a voice unlike the speaker's
   `/Volumes/data/hibiki-zero-evals/mac/heads-voice/` and `voice-scores/`. On the slices runs'
   seven validation sets (`eval.py`, seed 47) the teacher means 0.389 / 6.50 dB, the slices student
   after Stage 1's decay 0.293 / 4.94 ([student-slices](slices-runs.md#off-policy-stages)).
-- `embeddings` scores many clips at once for the curation's audio pass, each trimmed to a 0.04 s
-  multiple and batched by length, the ResNet in float16 ([curation](curation.md#audio)); the
-  evaluation scores above stay one clip at a time in float32.
+- `embeddings` scores many clips at once, batched by length with the ResNet in float16: the curation's audio pass
+  ([curation](curation.md#audio)) and, since 2026-12-11, `score`, a batch of translations at once with their HNR on
+  the GPU (`hnr_db_batch`): against one clip at a time in float32 on 48 rows, `speaker_sim` |diff| median 0.0006, max
+  0.011, HNR the same; the sources' embeddings stay float32, one clip each, cached.
 - Cost: scoring takes ~0.08 s a row on the M4 Pro's GPU; source embeddings are cached for the
   process. The validation also decodes every row's speech up to its end frame (`decode_wavs`):
   on CUDA in length-sorted batches of 8 rows (`generation.MIMI_DECODE_CHUNK_CUDA`), each

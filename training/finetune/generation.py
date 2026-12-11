@@ -364,10 +364,7 @@ def generate_batch(
     else:
         end_frames = [t["end_frame"] for t in text_outputs]
         wavs = decode_wavs(torch.concat(output_audio_tokens, dim=-1), end_frames, mimi)
-        voices = [
-            voice_scores.score(path, wav[0].numpy(), mimi.sample_rate, lm.device)
-            for path, wav in zip(files, wavs, strict=True)
-        ]
+        voices = voice_scores.score(files, [wav[0].numpy() for wav in wavs], mimi.sample_rate, lm.device)
     outputs = [
         {**t, "wav": wav, **voice} for t, wav, voice in zip(text_outputs, wavs, voices, strict=True)
     ]

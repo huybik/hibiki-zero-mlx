@@ -5,6 +5,7 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
   python -m training.cloud.box bench [--steps N] [--warm N] [--profile N] [-- TRAINER ARGS]
   python -m training.cloud.box segment RUN --hours H   # restore RUN from the Hub, run it for H hours, stop it
   python -m training.cloud.box grpo-profile START [-- PROFILE ARGS]  # GRPO's stages from START, anchored to it
+  python -m training.cloud.box score MODEL... --out DIR --seed N  # recovery-repo models scored as a run validates
 
 `prepare` fetches what a run reads into weights/ and data/ (a step already done is skipped): upstream's files,
 the vi6k tokenizer and its init map from the recovery repo's weights/, the toggle's start built from them as
@@ -57,18 +58,19 @@ STOPPED = 3  # segment's exit when its hours ran out
 
 T, H, E = "hf://datasets/anquachdev/mimi-en-vi-speech-20k", f"hf://datasets/{RUN_REPO}", "data/eval"
 TOGGLE_CONFIG = "weights/upstream_3b_vi6k_direction/config.json"  # the direction toggle's start (box.py prepare)
-# What SFT and GRPO share: the toggle's model, rooms in half the streams, the 11 validation sets and the two short
-# ones (1-5 s turns each way, after them: the first of a direction selects).
+# What SFT and GRPO share: the toggle's model, rooms in half the streams, and the validation sets: FLEURS dev each way
+# (the first of a direction selects the checkpoint, and gives its repeat set) and the short turns (1-5 s, short-turns.md).
+# The 9 others (MultiMed, CV and Libriheavy, clean and noisy: 3,158 rows) are no longer validated: the epoch's 4,664
+# rows took ~5 min (user, 2026-12-11: "only keep the essentials so that validation runs 4x faster"; sft-evaluation.md).
 SHARED = ["--config-path", TOGGLE_CONFIG, "--room-share", "0.5"]
 EVALS = [
     "--eval-pairs", *(f"{E}/{name}.jsonl" for name in (
-        "fleurs-vi/dev", "fleurs-en/dev", "multimed-vi/select", "en-vi-val/cv27", "en-vi-val/libriheavy",
-        "en-vi-val-noisy/cv27", "en-vi-val-noisy/libriheavy", "en-vi-val-en/cv27", "en-vi-val-en/libriheavy",
-        "en-vi-val-en-noisy/cv27", "en-vi-val-en-noisy/libriheavy", "giga-heldout/short", "yodas-en/short")),
+        "fleurs-vi/dev", "fleurs-en/dev", "giga-heldout/short", "yodas-en/short")),
     "--eval-batch-size", "256", "--keep-checkpoints", "1",
 ]
 COMMON = SHARED + [
     "--val-cache-dir", f"{H}/en-vi-grounded-v2/validation", f"{H}/en-vi/en-vi-grounded-v2/validation",
+    "--val-batches", "64",  # a fixed sample of each cache's ~170 batches: its loss moves in the third decimal
 ] + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
 # restart.sh upstream-stable's data, the bench's.
 UPSTREAM_STABLE = [
@@ -120,13 +122,14 @@ RUNS: dict[str, list[str]] = {
     # and no early stopping"), on new streams (another seed: the same one would replay its first blocks).
     "upstream_40k_rep": DATA_40K + REPEAT_40K + COMMON + from_pair("upstream_40k", 45000)
     + ["--warmup-fraction", "0", "--epochs", "1", "--seed", "54"],
-    # The WSD decay (02_sft_recipe.md step 3) from upstream_40k_rep's last pair: its rate to 0 as 1 - sqrt over
-    # ~10% of the 424,749 constant updates before it (upstream_stable's 108,000, upstream_40k's 45,000, the epoch's
-    # 271,749), on the plan's Tier 2 (curation.md), new streams; its last AVERAGED pairs averaged when it ends.
-    "upstream_40k_decay": CACHES_40K + ["--curation", "data/curation/curation_anneal.parquet"] + REPEAT_40K + COMMON
-    + SHORT_TURNS + from_pair("upstream_40k_rep", 271749) + [
-        "--warmup-fraction", "0", "--schedule", "decay", "--max-steps", "42500", "--save-every", "5000",
-        "--val-every", "10000", "--keep-checkpoints", str(AVERAGED), "--seed", "55"],
+    # The WSD decay (02_sft_recipe.md step 3), from the epoch's 171,000 pair, where its validations had flattened (user,
+    # 2026-12-11: "start decay now on it as the current run plateau"): its rate to 0 as 1 - sqrt over one pass of
+    # `curation_decay.parquet` (decay-data.md): Tier 2, and the rows the epoch had not reached and every short turn that
+    # meet Tier 2's gates but its quotas; new streams; its last AVERAGED pairs averaged when it ends.
+    "upstream_40k_decay": CACHES_40K + ["--curation", "data/curation/curation_decay.parquet"] + REPEAT_40K + COMMON
+    + SHORT_TURNS + from_pair("upstream_40k_rep", 171000) + [
+        "--warmup-fraction", "0", "--schedule", "decay", "--epochs", "1", "--save-every", "5000",
+        "--val-every", "5000", "--keep-checkpoints", str(AVERAGED), "--seed", "55"],
 }
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
@@ -393,6 +396,14 @@ def restore(run: str) -> None:
     print(f"restored {run} at pair {pair}, best {best}, {len(wanted)} files")
 
 
+def score(weight: Path, out: Path, seed: str) -> None:
+    """`eval.py` on a model as a run validates it: EVALS's sets (their repeat sets too) and batch size, the toggle's
+    config, `seed`; its metrics.json and predictions.csv in `out`."""
+    hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *last_value(EVALS, "--eval-pairs"), "--checkpoint",
+         str(weight), "--config-path", TOGGLE_CONFIG, "--batch-size", *last_value(EVALS, "--eval-batch-size"),
+         "--seed", seed, "--no-write-audio", "--out-dir", str(out)])
+
+
 def average(run: str) -> None:
     """A finished decay branch's last AVERAGED models averaged (`training.finetune.average`), it and the final model
     scored by `eval.py` as the run validates (its sets, batch size and seed), and both scores and the average put on
@@ -410,10 +421,7 @@ def average(run: str) -> None:
     averaged = out / f"average_step{steps[0]:06d}-{steps[-1]:06d}.safetensors"
     hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
     for name, weight in (("final", models[-1]), ("average", averaged)):
-        hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *last_value(arguments, "--eval-pairs"),
-             "--checkpoint", str(weight), "--config-path", *last_value(arguments, "--config-path"),
-             "--batch-size", *last_value(arguments, "--eval-batch-size"), "--seed", *last_value(arguments, "--seed"),
-             "--no-write-audio", "--out-dir", str(out / name)])
+        score(weight, out / name, *last_value(arguments, "--seed"))
     HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"{run}/average",
                           allow_patterns=["*.safetensors", "*/metrics.json", "*/predictions.csv"],
                           commit_message=f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")
@@ -482,6 +490,10 @@ def main() -> None:
     part = commands.add_parser("segment")
     part.add_argument("run")
     part.add_argument("--hours", type=float, required=True)
+    scored = commands.add_parser("score")
+    scored.add_argument("models", nargs="+", help="models' paths in the recovery repo")
+    scored.add_argument("--out", type=Path, required=True)
+    scored.add_argument("--seed", required=True)
     profiled = commands.add_parser("grpo-profile")
     profiled.add_argument("start")
     profiled.add_argument("extra", nargs="*", help="grpo_profile.py arguments after --")
@@ -494,6 +506,12 @@ def main() -> None:
         print("BENCH " + json.dumps(bench(args.steps, args.warm, args.profile, args.extra)), flush=True)
     elif args.command == "grpo-profile":
         grpo_profile(args.start, args.extra)
+    elif args.command == "score":
+        from huggingface_hub import hf_hub_download
+
+        for model in args.models:
+            score(Path(hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored")),
+                  args.out / model.replace("/", "__"), args.seed)
     else:
         sys.exit(segment(args.run, args.hours))
 

@@ -7,6 +7,7 @@ of the 40k data-quality plan on their text, lengths and audio measures
     python -m training.finetune.curate patch-broken [--dir data/curation]
     python -m training.finetune.curate gate [--dir data/curation] [--measures <dir>]
     python -m training.finetune.curate anneal [--dir data/curation] --measures <dir>
+    python -m training.finetune.curate decay [--dir data/curation] --unseen <parquet>
 
 `read` takes every row's text, clip lengths, broken-TTS flag and ASR CER from the Hub
 (`HF_TOKEN_AN` in the environment), no audio: the `en_speech` rows of the EN-VI dataset at
@@ -76,6 +77,11 @@ with every gate kept, then per direction on the rows it keeps, each on those the
     quota                a real-in row (the recording its source) past its corpus group's hours in QUOTA_H, in the
                          order of its id's hash: no ranking by quality, which would favour some voices; a group in
                          SHORT_QUOTA_H takes its recordings under ANNEAL_SHORT_S to those hours at most
+
+`decay` writes `<dir>/curation_decay.parquet`, the data of a decay that starts before the epoch ends:
+`curation_anneal.parquet` (Tier 2), and of the rows its quota alone leaves out, those the epoch has not trained
+(`--unseen`: each id and direction its plan holds after the decay's start pair) and every recording under
+ANNEAL_SHORT_S; the quota's others `seen`.
 """
 from __future__ import annotations
 
@@ -180,6 +186,7 @@ GATES = [
     "duplicate",
     "speaker",
     *ANNEAL_GATES,
+    "seen",  # `decay`'s
 ]
 READERS = 16
 SCHEMA = pa.schema([("id", pa.string()), ("corpus", pa.string()), ("speaker", pa.string()), ("text", pa.string()),
@@ -620,6 +627,26 @@ def anneal(table: pa.Table, measures: Path) -> tuple[np.ndarray, np.ndarray, np.
     return *directions, audio["measured"]
 
 
+def decay(table: pa.Table, unseen: pa.Table) -> tuple[np.ndarray, np.ndarray]:
+    """`decay`'s gates for vi-en and en-vi on Tier 2's `table` (`anneal`'s): of the rows its quota leaves out, those
+    `unseen` (id, direction) holds in the direction, or whose recording is under ANNEAL_SHORT_S, kept; the others
+    `seen`."""
+    short = recording_s(table) < ANNEAL_SHORT_S
+    quota, seen = GATES.index("quota") + 1, GATES.index("seen") + 1
+    directions = []
+    for direction in ("vi-en", "en-vi"):
+        ids = unseen["id"].filter(pc.equal(unseen["direction"], direction)).combine_chunks()
+        if missing := pc.sum(pc.invert(pc.is_in(ids, value_set=table["id"].combine_chunks()))).as_py():
+            raise RuntimeError(f"{missing:,} unseen {direction} ids are not in the curation")
+        fresh = pc.is_in(table["id"], value_set=ids).to_numpy(zero_copy_only=False)
+        gate = gate_codes(table[direction.replace("-", "_")])
+        over = gate == quota
+        gate[over & (fresh | short)] = 0
+        gate[over & ~(fresh | short)] = seen
+        directions.append(gate)
+    return directions[0], directions[1]
+
+
 def report_quotas(table: pa.Table, vi_en: np.ndarray, en_vi: np.ndarray) -> None:
     """Each direction's kept hours of its real-in rows against their quotas, and of its repeat rows' real targets."""
     corpus = table["corpus"].to_numpy(zero_copy_only=False)
@@ -668,10 +695,11 @@ def reasons(gate: np.ndarray) -> pa.DictionaryArray:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["read", "read-40k", "patch-broken", "gate", "anneal"])
+    parser.add_argument("stage", choices=["read", "read-40k", "patch-broken", "gate", "anneal", "decay"])
     parser.add_argument("--dir", type=Path, default=DIR)
     parser.add_argument("--measures", type=Path,
                         help="gate, anneal (required): the audio pass's measures (curate_audio.py --root)")
+    parser.add_argument("--unseen", type=Path, help="decay (required): the ids and directions the epoch has not trained")
     args = parser.parse_args()
     args.dir.mkdir(parents=True, exist_ok=True)
     if args.stage == "read":
@@ -699,6 +727,17 @@ def main() -> None:
         pq.write_table(out, args.dir / "curation_anneal.parquet", compression="zstd")
         print(f"wrote {out.num_rows:,} rows to {args.dir / 'curation_anneal.parquet'}")
         report(out, vi_en, en_vi, measured)
+        report_quotas(out, vi_en, en_vi)
+        return
+    if args.stage == "decay":
+        if args.unseen is None:
+            parser.error("decay needs --unseen")
+        table = pq.read_table(args.dir / "curation_anneal.parquet")
+        vi_en, en_vi = decay(table, pq.read_table(args.unseen, columns=["id", "direction"]))
+        out = table.drop_columns(["vi_en", "en_vi"]).append_column("vi_en", reasons(vi_en)).append_column(
+            "en_vi", reasons(en_vi))
+        pq.write_table(out, args.dir / "curation_decay.parquet", compression="zstd")
+        print(f"wrote {out.num_rows:,} rows to {args.dir / 'curation_decay.parquet'}")
         report_quotas(out, vi_en, en_vi)
         return
     first, first_vi_en, first_en_vi, measured = curate(pq.read_table(args.dir / "rows.parquet"), args.measures)
