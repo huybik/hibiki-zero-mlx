@@ -103,14 +103,14 @@ def caption(meta: dict) -> tuple[list[tuple[float, str]], list[float], float]:
     return words, sorted(tags), tag_cues / max(len(cues), 1)
 
 
-def runs_of(words: list[tuple[float, str]], tags: list[float]) -> list[list[tuple[float, str]]]:
-    """The caption's runs: words no more than RUN_GAP_S apart with no tag between them."""
+def runs_of(words: list[tuple[float, str]], tags: list[float], gap: float = RUN_GAP_S) -> list[list[tuple[float, str]]]:
+    """The caption's runs: words no more than `gap` apart with no tag between them."""
     runs, k = [], 0
     for i, (t, w) in enumerate(words):
         while k < len(tags) and tags[k] <= t:
             k += 1
         tag_between = i and k > 0 and tags[k - 1] > words[i - 1][0]
-        if not runs or t - words[i - 1][0] > RUN_GAP_S or tag_between:
+        if not runs or t - words[i - 1][0] > gap or tag_between:
             runs.append([])
         runs[-1].append((t, w))
     return runs

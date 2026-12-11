@@ -69,11 +69,13 @@ with every gate kept, then per direction on the rows it keeps, each on those the
     unmeasured           a row the audio pass has not measured: Tier 2 keeps measured rows alone
     anneal transcript    its recording's transcript CER over ANNEAL_MAX_CER of the recording's language
     anneal two speakers  a recording of ANNEAL_HALVES_FROM_S or more whose halves score under MIN_HALVES_SIM
-    anneal voice         a clone under ANNEAL_MIN_SPEAKER_SIM against its recording (or under a second of speech)
+    anneal voice         a clone under `anneal_voice_bar` against its recording (or under a second of speech):
+                         ANNEAL_MIN_SPEAKER_SIM from ANNEAL_VOICE_FULL_S, ANNEAL_VOICE_SLOPE less a second shorter
     anneal band          a real-recording target under MIN_TARGET_BW_HZ
     anneal clarity       the target clip's HNR under ANNEAL_MIN_TARGET_HNR_DB, or under a second of speech
     quota                a real-in row (the recording its source) past its corpus group's hours in QUOTA_H, in the
-                         order of its id's hash: no ranking by quality, which would favour some voices
+                         order of its id's hash: no ranking by quality, which would favour some voices; a group in
+                         SHORT_QUOTA_H takes its recordings under ANNEAL_SHORT_S to those hours at most
 """
 from __future__ import annotations
 
@@ -147,6 +149,10 @@ ANNEAL_GATES = ["synthetic", "unmeasured", "anneal transcript", "anneal two spea
                 "anneal clarity", "quota"]
 ANNEAL_MAX_CER = {"en": 0.10, "vi": 0.15}  # the recording's transcript against its ASR, by the recording's language
 ANNEAL_MIN_SPEAKER_SIM = 0.45
+# Short clips' embeddings score lower (yodas_en's p50 0.39 at 2-3 s, 0.53 over 12 s): a bar falling with the length
+# leaves out about the share 0.45 does at 8 s or more at every length (curation.md#tier-2).
+ANNEAL_VOICE_FULL_S = 8.0
+ANNEAL_VOICE_SLOPE = 0.02  # a second
 ANNEAL_MIN_TARGET_HNR_DB = 4.0
 # Under 6 s one voice's halves score under MIN_HALVES_SIM too often (13-20% at 4-6 s, curation.md#audio).
 ANNEAL_HALVES_FROM_S = 6.0
@@ -158,6 +164,11 @@ QUOTA_H = {
               ("vietspeech",): 375},
     "en-vi": {("yodas_en",): 1250, ("libriheavy",): 950, ("cv27",): 300},
 }
+# Of a group's hours, those its recordings under ANNEAL_SHORT_S hold at most: YouTube English's short turns are ~10% of
+# EN->VI's hours, as many as its measured rows give rather than by which rows the audio pass measured (all lengths in
+# 66 of its 335 shards, under 5 s alone in the rest: short-turns.md).
+ANNEAL_SHORT_S = 5.0
+SHORT_QUOTA_H = {"vi-en": {}, "en-vi": {("yodas_en",): 250}}
 GATES = [
     *TEXT_GATES,
     *NOT_TARGETS.values(),
@@ -549,10 +560,11 @@ def id_hash(row_id: str) -> int:
     return int.from_bytes(hashlib.blake2b(row_id.encode(), digest_size=8).digest(), "big")
 
 
-def over_quota(table: pa.Table, seconds: np.ndarray, rows: np.ndarray, quotas: dict[tuple[str, ...], float]
-               ) -> np.ndarray:
+def over_quota(table: pa.Table, seconds: np.ndarray, rows: np.ndarray, quotas: dict[tuple[str, ...], float],
+               short_quotas: dict[tuple[str, ...], float]) -> np.ndarray:
     """Of `rows`, those past their corpus group's hours in `quotas`, each group's rows taken in the order of their ids'
-    hashes until its hours are reached. A row of no group raises."""
+    hashes until its hours are reached, its rows under ANNEAL_SHORT_S only until its `short_quotas` hours are. A row of
+    no group raises."""
     corpus = table["corpus"].to_numpy(zero_copy_only=False)
     out, grouped = np.zeros(len(rows), dtype=bool), np.zeros(len(rows), dtype=bool)
     for corpora, hours in quotas.items():
@@ -562,10 +574,19 @@ def over_quota(table: pa.Table, seconds: np.ndarray, rows: np.ndarray, quotas: d
         grouped[members] = True
         order = members[np.argsort([id_hash(row_id) for row_id in table["id"].take(pa.array(members)).to_pylist()],
                                    kind="stable")]
+        if corpora in short_quotas:
+            short = order[seconds[order] < ANNEAL_SHORT_S]
+            out[short] = np.cumsum(seconds[short]) - seconds[short] >= short_quotas[corpora] * 3600
+            order = order[~out[order]]
         out[order] = np.cumsum(seconds[order]) - seconds[order] >= hours * 3600
     if (rows & ~grouped).any():
         raise RuntimeError(f"no quota for {sorted(set(corpus[rows & ~grouped]))}")
     return out
+
+
+def anneal_voice_bar(seconds: np.ndarray) -> np.ndarray:
+    """The `speaker_sim` a clone of a recording of `seconds` needs in Tier 2."""
+    return ANNEAL_MIN_SPEAKER_SIM - ANNEAL_VOICE_SLOPE * np.maximum(0.0, ANNEAL_VOICE_FULL_S - seconds)
 
 
 def anneal(table: pa.Table, measures: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -590,10 +611,11 @@ def anneal(table: pa.Table, measures: Path) -> tuple[np.ndarray, np.ndarray, np.
         with np.errstate(invalid="ignore"):  # NaN: under a second of speech, or a measure of no use (null)
             leave_out(gate, "anneal two speakers",
                       (seconds >= ANNEAL_HALVES_FROM_S) & (audio["halves_sim"] < MIN_HALVES_SIM))
-            leave_out(gate, "anneal voice", ~(audio["speaker_sim"] >= ANNEAL_MIN_SPEAKER_SIM))
+            leave_out(gate, "anneal voice", ~(audio["speaker_sim"] >= anneal_voice_bar(seconds)))
             leave_out(gate, "anneal band", real_target & (audio["real_bw_hz"] < MIN_TARGET_BW_HZ))
             leave_out(gate, "anneal clarity", ~(hnr >= ANNEAL_MIN_TARGET_HNR_DB))
-        leave_out(gate, "quota", over_quota(table, seconds, ~real_target & (gate == 0), QUOTA_H[direction]))
+        leave_out(gate, "quota", over_quota(table, seconds, ~real_target & (gate == 0), QUOTA_H[direction],
+                                            SHORT_QUOTA_H[direction]))
         directions.append(gate)
     return *directions, audio["measured"]
 
@@ -610,6 +632,10 @@ def report_quotas(table: pa.Table, vi_en: np.ndarray, en_vi: np.ndarray) -> None
         for corpora, quota in QUOTA_H[direction].items():
             kept = (gate == 0) & np.isin(corpus, corpora)
             print(f"  {'+'.join(corpora):<28}{hours[kept].sum():>8,.0f} h of {quota:>6,} ({int(kept.sum()):,} rows)")
+            if corpora in SHORT_QUOTA_H[direction]:
+                short = kept & (hours * 3600 < ANNEAL_SHORT_S)
+                print(f"    under {ANNEAL_SHORT_S:.0f} s{'':<17}{hours[short].sum():>8,.0f} h of "
+                      f"{SHORT_QUOTA_H[direction][corpora]:>6,} ({int(short.sum()):,} rows)")
         kept = (gate == 0) & source
         totals.append(hours[kept].sum())
         quota = sum(QUOTA_H[direction].values())

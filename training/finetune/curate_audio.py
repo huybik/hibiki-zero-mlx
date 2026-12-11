@@ -3,7 +3,7 @@ need the audio ([curation](../../docs/agent-memory/curation.md#audio)), on CUDA 
 
     python -m training.finetune.curate_audio --root /workspace/curate --curation curation-40k.parquet
         [--corpora en_speech vivoice pho giga yodas ...] [--shards CORPUS=N ...] [--only REGEX] [--workers N]
-        [--device cuda|mps] [--ane]
+        [--under-s S] [--device cuda|mps] [--ane]
 
 For each shard (the EN-VI dataset's at `EN_VI_REVISION`, its English recording and its VieNeu
 Vietnamese; a tranche shard's segments part, its recording, and its voiced part, `en_audio` of a
@@ -23,7 +23,8 @@ with both clips:
 The 40k sources' rows serve Tier 2 alone (`curate.py anneal`), so the pass skips those it cannot
 keep in the direction they train (their recording the source): Tier 1 leaves them out there, or
 their CER is over Tier 2's. `--shards CORPUS=N` measures N of a corpus's shards spread evenly over
-them, a sample (the 40k sources') or a profile.
+them, a sample (the 40k sources') or a profile; `--under-s S` only the rows whose recording is shorter than S (Tier
+2's short turns beyond the sample).
 
 Speed (see the curation note's Audio section):
 - Skips rows dropped by `PRE_AUDIO_GATES` in BOTH directions, `tts_bw_hz` everywhere, and real
@@ -38,8 +39,9 @@ Speed (see the curation note's Audio section):
 - On a Mac run it at `nice -n 10`: from ~15 up macOS puts it on the efficiency cores (workers 108
   rows/s at 19 against 402 at 10).
 
-A rerun measures only the rows the root lacks, so it resumes, and after a gate's change measures
-the rows it newly keeps: a shard already written gets its missing rows in `<shard>.<n>.parquet`.
+A rerun measures only the wanted rows the root lacks (the curation's, of the corpora asked, its gates passed, under
+`--under-s`), so it resumes, and after a gate's change measures the rows it newly keeps: a shard already written gets
+its missing rows in `<shard>.<n>.parquet`; a shard with no such row is not read.
 `HF_TOKEN_AN` in the environment (the tranche repo is gated).
 """
 from __future__ import annotations
@@ -65,12 +67,14 @@ from training.audio.decode import Rejected, decode
 from training.audio.hnr import hnr_db
 from training.finetune import voice_scores
 from training.finetune.curate import (HALVES, NOT_TARGETS, PARTS, PRE_AUDIO_GATES, SOURCES_40K, TRANCHE, VIETNAMESE,
-                                      en_speech_shards, hub_files, over_anneal_cer, parts_40k, tranche_shards)
+                                      en_speech_shards, hub_files, over_anneal_cer, parts_40k, recording_s,
+                                      tranche_shards)
 from training.hub import read_columns, read_file
 from training.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.tranche import repo
 
 CORPORA = ("en_speech", *TRANCHE, *SOURCES_40K)
+EN_SPEECH = ("cv27", "libriheavy")  # the corpora of en_speech's rows (`en_speech_shards`)
 # Corpora whose real recording is never a target (both GigaSpeech 2 and PhoAudiobook): skip real
 # bandwidth and real HNR completely.
 NEVER_TARGET = set(NOT_TARGETS)
@@ -128,9 +132,8 @@ def _columns(repo_id: str, path: str, columns: list[str], revision: str | None =
     return pq.read_table(pa.BufferReader(data), columns=columns)
 
 
-def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> list[tuple[str, bytes, bytes]]:
-    """(id, recording's bytes, TTS clip's bytes) of each row with both that is in neither `skip`
-    nor `done`."""
+def read_shard(corpus: str, name: str, wanted: set[str], done: frozenset[str]) -> list[tuple[str, bytes, bytes]]:
+    """(id, recording's bytes, TTS clip's bytes) of each row with both that is `wanted` and not `done`."""
     if corpus == "en_speech":
         t = _columns(EN_VI_REPO, name, ["id", "en_audio", "vi_audio"], EN_VI_REVISION)
         real, tts = t["en_audio"], t["vi_audio"]
@@ -145,7 +148,7 @@ def read_shard(corpus: str, name: str, skip: set[str], done: frozenset[str]) -> 
         t, real, tts = segments, segments["audio"], voiced[part]
     rows = zip(t["id"].to_pylist(), real.combine_chunks().field("bytes").to_pylist(),
                tts.combine_chunks().field("bytes").to_pylist(), strict=True)
-    return [row for row in rows if row[1] and row[2] and row[0] not in skip and row[0] not in done]
+    return [row for row in rows if row[1] and row[2] and row[0] in wanted and row[0] not in done]
 
 
 def measure(row: tuple[str, bytes, bytes]):
@@ -267,14 +270,14 @@ class Stream:
     on the workers across shards' ends, so they measure on while a chunk is embedded, and no more
     than two chunks' clips wait in memory. Shards download AHEAD at a time."""
 
-    def __init__(self, plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor,
+    def __init__(self, plan: list[tuple[str, str, frozenset[str]]], wanted: set[str], pool: ProcessPoolExecutor,
                  readers: ThreadPoolExecutor):
-        self.plan, self.skip, self.pool, self.readers = plan, skip, pool, readers
+        self.plan, self.wanted, self.pool, self.readers = plan, wanted, pool, readers
         self.hub_s = 0.0  # time spent waiting on a download
 
     def read(self, item: tuple[str, str, frozenset[str]]) -> Future:
         corpus, name, done = item
-        return self.readers.submit(read_shard, corpus, name, self.skip, done)
+        return self.readers.submit(read_shard, corpus, name, self.wanted, done)
 
     def __iter__(self) -> Iterator[tuple[tuple[str, str, frozenset[str]], bool, list[tuple]]]:
         """(the shard, whether this is its last chunk, the chunk's measured rows)."""
@@ -338,6 +341,8 @@ def main() -> None:
     parser.add_argument("--shards", nargs="+", default=[], metavar="CORPUS=N",
                         help="N shards of CORPUS spread evenly over its shards (a sample or a profile)")
     parser.add_argument("--only", help="a regex a shard's name must match (a profile)")
+    parser.add_argument("--under-s", type=float,
+                        help="measure only rows whose recording is shorter than this many seconds")
     parser.add_argument("--workers", type=int, default=max(1, int(cpu_budget()) - 2))
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--ane", action="store_true",
@@ -347,7 +352,7 @@ def main() -> None:
     if unknown := set(counts) - set(args.corpora):
         parser.error(f"--shards names corpora --corpora lacks: {sorted(unknown)}")
     gpu_hnr = torch_device_type(args.device) == "cuda"
-    gates = pq.read_table(args.curation, columns=["id", "corpus", "cer", "vi_en", "en_vi"])
+    gates = pq.read_table(args.curation, columns=["id", "corpus", "cer", "vi_en", "en_vi", "en_s", "vi_s"])
     pre = pa.array(sorted(PRE_AUDIO_GATES))
     both_dropped = pc.and_(
         pc.is_in(gates["vi_en"].cast(pa.string()), pre),
@@ -358,7 +363,12 @@ def main() -> None:
     trained_out = np.where(np.isin(row_corpus, VIETNAMESE), left_out["vi_en"], left_out["en_vi"])
     tier2_out = np.isin(row_corpus, SOURCES_40K) & (
         trained_out | over_anneal_cer(row_corpus, gates["cer"].to_numpy(zero_copy_only=False)))
-    skip = set(gates["id"].filter(pa.array(both_dropped | tier2_out)).to_pylist())
+    too_long = recording_s(gates) >= args.under_s if args.under_s else np.zeros(len(row_corpus), dtype=bool)
+    # Rows of the shards the curation lacks are never measured, so no rerun waits on them; en_speech's rows are
+    # its sources'.
+    named = [name for corpus in args.corpora for name in (EN_SPEECH if corpus == "en_speech" else (corpus,))]
+    wanted = set(gates["id"].filter(pa.array(np.isin(row_corpus, named) & ~(both_dropped | tier2_out | too_long)))
+                 .to_pylist())
     plan = []
     with ThreadPoolExecutor(64) as checks:  # id reads are latency-bound: 16 planned 1,330 shards in ~24 min
         for corpus in args.corpora:
@@ -368,13 +378,13 @@ def main() -> None:
             done = [frozenset(pc.unique(pa.concat_arrays([pq.read_table(path, columns=["id"])["id"].combine_chunks()
                                                           for path in paths.values()])).to_pylist()) if paths else None
                     for paths in (written(args.root, corpus, name) for name in names)]
-            ids = checks.map(lambda item: shard_ids(corpus, item[0]) if item[1] is not None else [], zip(names, done))
+            ids = checks.map(lambda name: shard_ids(corpus, name), names)
             todo = [(corpus, name, shard_done or frozenset()) for name, shard_done, shard in zip(names, done, ids)
-                    if shard_done is None or any(row not in skip and row not in shard_done for row in shard)]
+                    if any(row in wanted and row not in (shard_done or ()) for row in shard)]
             plan += todo
     plan = interleave(plan)
     log(f"{len(plan)} shards to measure ({sum(bool(item[2]) for item in plan)} for rows their measures lack), "
-        f"{args.workers} workers, {len(skip):,} rows skipped, gpu_hnr={gpu_hnr}")
+        f"{args.workers} workers, {len(wanted):,} rows wanted, gpu_hnr={gpu_hnr}")
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("fork"),
                              initializer=worker, initargs=(gpu_hnr,)) as pool:
         pool.submit(int).result()
@@ -384,7 +394,7 @@ def main() -> None:
 
             ane = SpeakerANE()
         with ThreadPoolExecutor(AHEAD) as readers:
-            run(plan, skip, pool, readers, args.root, args.device, gpu_hnr, ane)
+            run(plan, wanted, pool, readers, args.root, args.device, gpu_hnr, ane)
 
 
 def torch_device_type(device: str) -> str:
@@ -393,9 +403,9 @@ def torch_device_type(device: str) -> str:
     return torch.device(device).type
 
 
-def run(plan: list[tuple[str, str, frozenset[str]]], skip: set[str], pool: ProcessPoolExecutor, readers: ThreadPoolExecutor,
+def run(plan: list[tuple[str, str, frozenset[str]]], wanted: set[str], pool: ProcessPoolExecutor, readers: ThreadPoolExecutor,
         root: Path, device: str, gpu_hnr: bool, ane=None) -> None:
-    stream, parts = Stream(plan, skip, pool, readers), defaultdict(list)
+    stream, parts = Stream(plan, wanted, pool, readers), defaultdict(list)
     began, rows, embed_s = time.time(), 0, 0.0
     for (corpus, name, _), last, measured in stream:
         start = time.time()

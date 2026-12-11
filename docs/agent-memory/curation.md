@@ -174,10 +174,10 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
 | unmeasured | a row with no audio measures | Tier 2 is measured rows only: the 40k sources are measured in a sample |
 | anneal transcript | the recording's transcript CER over 0.10 (English) or 0.15 (Vietnamese); a null CER (en_speech) meets none | the plan's |
 | anneal two speakers | a recording of 6 s or more whose halves score under 0.40 | Tier 1's at any length for viVoice and GigaSpeech 2; under 6 s one voice reads as two too often ([Audio](#audio)) |
-| anneal voice | `speaker_sim` under 0.45 (or under a second of speech) | the plan's |
+| anneal voice | `speaker_sim` under 0.45, 0.02 less a second under 8 s (or under a second of speech) | the plan's 0.45; short clips score lower, and 0.45 left out 69% of yodas_en's 2–3 s rows ([short-turns](short-turns.md)) |
 | anneal band | a real target under 10.5 kHz | Tier 1's rule, on the 40k sources' real clips as repeat targets (and VietSpeech's 16 kHz in `en-vi`) |
 | anneal clarity | the target clip's HNR under 4.0 dB (the TTS's or the recording's, as `curate` picks), or under a second of speech | the plan's |
-| quota | a real-in row (the recording its source) past its corpus group's hours (`QUOTA_H`), in its id's blake2b order | each direction ~2,500 h; no ranking by quality, which would favour some voices |
+| quota | a real-in row (the recording its source) past its corpus group's hours (`QUOTA_H`), in its id's blake2b order; yodas_en's under 5 s past 250 h (`SHORT_QUOTA_H`) | each direction ~2,500 h; no ranking by quality, which would favour some voices; short turns ~10% of `en-vi` ([short-turns](short-turns.md)) |
 
 - Quotas, real-in hours: `vi-en` 1,100 yodas+yodas_more+yodas2 and 525 GigaSpeech 2 (spontaneous YouTube and podcasts,
   65%), 300 PhoAudiobook and 200 viVoice (read and narrated, 20%), 375 VietSpeech (15%: single sentences, p50 3.7 s,
@@ -185,7 +185,7 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
   Common Voice's many speakers and accents at 300 h, not its ~10% of the read hours). The epoch before the decay trained
   mostly on yodas_en's spontaneous English (14,602 h): an all-read `en-vi` decay would regress it unseen, the
   validation sets being read speech, so Tier 2 needs the 40k sources' measured sample.
-- Not in it: `mt_qe` (not scored), 2–5 s turns (none built), a 40k speaker cap beyond the cleaning's 2 h a video (the
+- Not in it: `mt_qe` (not scored), English under 2 s (none cut: [short-turns](short-turns.md)), a 40k speaker cap beyond the cleaning's 2 h a video (the
   hash thins channels evenly), a yodas row out of `vi-en` (broken TTS) as `en-vi` repeat target (the pass skips it).
 - The sample (`--shards`: the i·L/N-th of a source's L shards) is sized by Tier 2's CER (it keeps 84% of yodas_en's
   Tier 1 hours, 86% yodas, 74% yodas2, 70% yodas_more, 97% VietSpeech) and a check (2026-12-10, MPS): YODAS2
@@ -202,10 +202,11 @@ target are its repeat rows' (`rows.repeat_rows`): they meet every gate but the q
   | vietspeech | 18 of 27 | 424,999 | 500 | 400 (~425) / 375 | 0.8 h | 24 GB |
 
   Estimated ~6.6 h of embedding; the pass took 4.2 h (2026-12-10 17:08–21:22 at `2b97f1f9`, yodas_en 2.2 h, no pause).
-- Built 2026-12-10 (`anneal` at `2b97f1f9`, 156 s, 10.6 GB peak; logs in that folder): every quota met, 2,500 h each
-  way (`vi-en` 1,299,855 rows, `en-vi` 928,024; the first data passed GigaSpeech 2 3,279 h, PhoAudiobook 823, Libriheavy
-  5,356), repeat targets kept 4,802 h `vi-en`, 800 h `en-vi`. On the Hub's `curation/` (`box.py prepare` fetches it):
-  `curation_anneal.parquet` (sha256 `19870de9`), and its inputs `rows-40k.parquet`, `measures.tar` (all corpora).
+- Built 2026-12-11 (`anneal` at `a4a28160`, ~150 s, 8.1 GB peak) on Tier 1 gated again with every measure, in
+  `/Volumes/data/datasets/curation/tier2-short/` (the Hub's `curation-40k.parquet` stays the epoch's: `box.py prepare`
+  fetches `curation/` at each segment): every quota met, 2,500 h each way (`vi-en` 1,323,687 rows, `en-vi` 1,048,122),
+  repeat targets 5,197 h `vi-en`, 806 h `en-vi`; logs: `/Volumes/data/hibiki-zero-evals/mac/tier2-short-2026-12-11/`.
+  On the Hub's `curation/`: `curation_anneal.parquet` (sha256 `cc0864ce`), its inputs `rows-40k.parquet`, `measures.tar` (`117106a0`).
 
 ## Results
 
@@ -231,7 +232,7 @@ Final gate run (2026-11-30, every row measured): VI→EN **12,096 h** kept, EN�
   `rows.parquet` and `measures.tar` (the `measures/` tree), commit `553679a`, checked by sha256.
 - The first data's pass (`curate_mac.sh`, 10 workers): ~216 rows/s on GigaSpeech 2 (embedding 97-99% of the time),
   ~75 rows/s on Libriheavy with viVoice revisits.
-- A rerun measures only rows `measures/` lacks: a revisit (rows a changed gate now keeps in a measured shard) goes
+- A rerun measures only wanted rows `measures/` lacks, reading no shard without one: a revisit (rows a changed gate now keeps in a measured shard) goes
   into `<shard>.<n>.parquet`. It downloads its whole shard's audio and embeds little, so `interleave` spreads revisits
   among the new shards, whose embedding hides their downloads (109 PhoAudiobook revisits in a row waited 363 s).
 - Downloads: a shard read for its audio comes whole in one curl stream into memory (`hub.read_file`), not by column
@@ -283,7 +284,8 @@ python -m training.finetune.curate anneal --dir /Volumes/data/datasets/curation 
 - The audio pass on the Mac, from any checkout (it reads the main one's `.env`), its arguments `curate_audio`'s:
   `training/finetune/curate_mac.sh` (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the first data's
   whole pass, 2026-11-29; [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
-  `kern.memorystatus_vm_pressure_level` is above normal and resumes it after 5 min at normal, logging
+  `kern.memorystatus_vm_pressure_level` is critical and resumes it after 5 min below (not at warning, which the
+  stopped pass's own compressed memory held), logging
   both. A pass that fails after measuring a shard starts again 5 min later (a network outage on
   2026-11-30 outlasted the Hub retries' 31 min and stopped it); one that fails before any stops it. Its PID is in `audio-mac.pid`; `kill` it to stop the pass, never `pkill -f`:
 

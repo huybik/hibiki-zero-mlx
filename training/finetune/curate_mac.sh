@@ -1,8 +1,9 @@
 #!/bin/bash
 # The curation audio pass on the Mac (docs/agent-memory/curation.md), its arguments curate_audio's (the corpora,
 # their --shards), from the checkout it lies in (the main one's .env), paused
-# while macOS reports memory pressure: SIGSTOP on the pass's process tree at a pressure level above
-# normal, SIGCONT after 5 min back at normal. A paused pass touches none of its memory, so the
+# while macOS reports critical memory pressure: SIGSTOP on the pass's process tree at the critical
+# level, SIGCONT after 5 min below it. Not at warning: the stopped pass keeps its own memory
+# compressed, which alone held the warning and the pass stopped (2026-12-10). A paused pass touches none of its memory, so the
 # system compresses or swaps it out for whatever else needs the memory instead of thrashing
 # (the pass beside Chrome test sessions swapped 81 GB and hung the Mac, 2026-11-29).
 # A pass that fails after measuring a shard is started again 5 min later (a network outage outlasts
@@ -36,7 +37,7 @@ while true; do
   paused=0 calm=0
   while kill -0 $job 2>/dev/null; do
     level=$(sysctl -n kern.memorystatus_vm_pressure_level)  # 1 normal, 2 warning, 4 critical
-    if [ "$level" -gt 1 ]; then
+    if [ "$level" -ge 4 ]; then
       calm=0
       if [ $paused = 0 ]; then kill -STOP $(tree $job) 2>/dev/null; paused=1; echo "[$(date +%T)] paused: memory pressure $level" >> "$LOG"; fi
     else

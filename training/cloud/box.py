@@ -9,7 +9,8 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
 `prepare` fetches what a run reads into weights/ and data/ (a step already done is skipped): upstream's files,
 the vi6k tokenizer and its init map from the recovery repo's weights/, the toggle's start built from them as
 `restart.sh` builds it, the 108,000 pair of `upstream_stable` (the bench's start), the curations and the evaluation
-sets from the cache repo, and the noise bank.
+sets from the cache repo (`giga-heldout/short` from the restricted one), and the noise bank; it fails when a set
+EVALS names is missing after that.
 
 `bench` trains `upstream_stable`'s command from that pair (its AdamW moments too) at its constant 3e-6 and
 8,192-frame updates, stops after `--steps` updates and prints one JSON line: real stream frames a second over the
@@ -46,6 +47,7 @@ from pathlib import Path
 from training.paths import REPO_ROOT
 
 RUN_REPO = "huybik/hibiki-zero-vi-full-sft"  # HIBIKI_HF_REPO, and the dataset of caches, curations, eval sets
+RESTRICTED_REPO = "huybik/hibiki-zero-vi-real-restricted"  # private: GigaSpeech 2's terms keep its audio off RUN_REPO
 UPSTREAM = "kyutai/hibiki-zero-3b-pytorch-bf16"
 UPSTREAM_FILES = ("config.json", "hibiki-pytorch-77f82164@110.safetensors", "mimi-pytorch-e351c8d8@125.safetensors",
                   "tokenizer_spm_48k_multi6_2.model")
@@ -55,13 +57,14 @@ STOPPED = 3  # segment's exit when its hours ran out
 
 T, H, E = "hf://datasets/anquachdev/mimi-en-vi-speech-20k", f"hf://datasets/{RUN_REPO}", "data/eval"
 TOGGLE_CONFIG = "weights/upstream_3b_vi6k_direction/config.json"  # the direction toggle's start (box.py prepare)
-# What SFT and GRPO share: the toggle's model, rooms in half the streams, the 11 validation sets.
+# What SFT and GRPO share: the toggle's model, rooms in half the streams, the 11 validation sets and the two short
+# ones (1-5 s turns each way, after them: the first of a direction selects).
 SHARED = ["--config-path", TOGGLE_CONFIG, "--room-share", "0.5"]
 EVALS = [
     "--eval-pairs", *(f"{E}/{name}.jsonl" for name in (
         "fleurs-vi/dev", "fleurs-en/dev", "multimed-vi/select", "en-vi-val/cv27", "en-vi-val/libriheavy",
         "en-vi-val-noisy/cv27", "en-vi-val-noisy/libriheavy", "en-vi-val-en/cv27", "en-vi-val-en/libriheavy",
-        "en-vi-val-en-noisy/cv27", "en-vi-val-en-noisy/libriheavy")),
+        "en-vi-val-en-noisy/cv27", "en-vi-val-en-noisy/libriheavy", "giga-heldout/short", "yodas-en/short")),
     "--eval-batch-size", "256", "--keep-checkpoints", "1",
 ]
 COMMON = SHARED + [
@@ -77,6 +80,8 @@ UPSTREAM_STABLE = [
 ]
 BENCH_LOG_EVERY = 10  # the bench's timing starts where the update logged at --warm ended
 AVERAGED = 5  # a decay branch's last pairs, averaged when it ends (02_sft_recipe.md step 3)
+# A third of the streams one sentence and the source's end, as an app's turn (short-turns.md): the decay and GRPO.
+SHORT_TURNS = ["--single-row-share", "0.3"]
 
 
 def from_pair(run: str, step: int) -> list[str]:
@@ -119,13 +124,13 @@ RUNS: dict[str, list[str]] = {
     # ~10% of the 424,749 constant updates before it (upstream_stable's 108,000, upstream_40k's 45,000, the epoch's
     # 271,749), on the plan's Tier 2 (curation.md), new streams; its last AVERAGED pairs averaged when it ends.
     "upstream_40k_decay": CACHES_40K + ["--curation", "data/curation/curation_anneal.parquet"] + REPEAT_40K + COMMON
-    + from_pair("upstream_40k_rep", 271749) + [
+    + SHORT_TURNS + from_pair("upstream_40k_rep", 271749) + [
         "--warmup-fraction", "0", "--schedule", "decay", "--max-steps", "42500", "--save-every", "5000",
         "--val-every", "10000", "--keep-checkpoints", str(AVERAGED), "--seed", "55"],
 }
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
-# scored as the SFT validates.
-GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS
+# a third of the streams one sentence, scored as the SFT validates.
+GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS
 
 
 def anchored(model: str) -> list[str]:
@@ -183,6 +188,12 @@ def prepare() -> None:
         hub([PYTHON, "-m", "training.finetune.direction", "--weight", vi6k, "--out-dir", str(toggle)])
     snapshot_download(RUN_REPO, repo_type="dataset", local_dir=REPO_ROOT / "data",
                       allow_patterns=["curation/*.parquet", "eval/**"])
+    snapshot_download(RESTRICTED_REPO, repo_type="dataset", local_dir=REPO_ROOT / "data",
+                      allow_patterns=["eval/giga-heldout/short.jsonl", "eval/giga-heldout/audio/**"])
+    missing = [path for path in EVALS if path.endswith(".jsonl") and not (REPO_ROOT / path).is_file()]
+    if missing:
+        raise RuntimeError(f"no {', '.join(missing)} on the Hub: upload them to eval/ of {RUN_REPO}, or of "
+                           f"{RESTRICTED_REPO} for GigaSpeech 2's (sft-evaluation.md, the sets)")
     from training.audio.augment import fetch_bank
 
     print(f"bank {fetch_bank(REPO_ROOT / 'data' / 'rirs_noises')}")
@@ -448,7 +459,7 @@ def grpo_profile(start: str, extra: list[str]) -> None:
     out = Path(tempfile.mkdtemp(prefix="grpo-profile-"))
     sampler = Sampler()
     sampler.start()
-    data = DATA_40K + REPEAT_40K + ["--config-path", TOGGLE_CONFIG]
+    data = DATA_40K + REPEAT_40K + SHORT_TURNS + ["--config-path", TOGGLE_CONFIG]
     status = subprocess.run([PYTHON, "-m", "training.finetune.grpo_profile", "--out-dir", str(out), *data, *arguments,
                              *extra], cwd=REPO_ROOT).returncode
     sampler.stopped.set()

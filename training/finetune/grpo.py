@@ -116,7 +116,7 @@ RESUME_KEYS = (
     "stream_seconds", "frames", "tail_seconds", "streams", "group", "updates", "tau", "lr", "adam_beta1",
     "adam_beta2", "weight_decay", "grad_clip", "epsilon", "alpha", "text_weight", "temperature",
     "top_k", "eval_pairs", "eval_batch_size", "eval_every", "save_every", "keep_checkpoints",
-    "seed", "train_rows", "train_streams", "eval_rows", "room_share", "teacher_weight",
+    "seed", "train_rows", "train_streams", "eval_rows", "room_share", "single_row_share", "teacher_weight",
     "teacher_config", "reward_coef", "kl_coef", "plan",
 )
 EVAL_PAIRS = [  # the two-way model's (user, 2026-11-10: one GRPO, on both directions)
@@ -186,6 +186,10 @@ def parse_args() -> argparse.Namespace:
         "--stream-seconds", type=float, nargs=2, default=[30.0, 75.0], metavar=("MIN", "MAX"),
         help="The paper's RL inputs are 30-75 s utterances.",
     )
+    parser.add_argument(
+        "--single-row-share", type=float, default=streams.SINGLE_ROW_STREAMS,
+        help="The share of rollout streams that hold one row, the source ending after it as an app's turn ends.",
+    )
     parser.add_argument("--frames", type=int, default=1200, help="The longest rollout.")
     parser.add_argument(
         "--tail-seconds", type=float, default=GenerationConfig.tail_s,
@@ -250,6 +254,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--frames must hold the longest stream and the tail after it")
     if args.tail_seconds < 0:
         raise ValueError("--tail-seconds must not be negative")
+    if not 0 <= args.single_row_share <= 1:
+        raise ValueError("--single-row-share must be in [0, 1]")
     require_torch_compile()
 
 

@@ -119,20 +119,37 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   | 9,000 | 40.24 | 41.14 / 42.42 | 59.83 / 67.00 | 3.369 / 2.212 | 5.3 / 2.1 s | 0.58 / 8.2 dB |
   | 18,000 | 40.54 | 41.41 / 43.63 | 60.57 / 66.14 | 3.368 / 2.217 | 5.8 / 3.1 s | 0.57 / 7.8 dB |
   | 27,000 | 40.34 | 40.96 / 43.18 | 57.80 / 66.93 | 3.411 / 2.206 | 4.0 / 2.1 s | 0.58 / 8.5 dB |
+  | 36,000 | 40.51 | 40.87 / 43.40 | 63.35 / 65.42 | 3.395 / 2.202 | 4.6 / 2.7 s | 0.58 / 8.0 dB |
+  | 45,000 | 40.06 | 40.44 / 42.43 | 64.26 / 65.67 | 3.387 / 2.195 | 4.0 / 3.4 s | 0.59 / 7.0 dB |
+  | 54,000 | 40.39 | 41.03 / 43.32 | 63.75 / 62.94 | 3.385 / 2.186 | 4.6 / 2.1 s | 0.57 / 7.2 dB |
+  | 63,000 | 40.77 | 41.00 / 43.85 | 60.66 / 66.34 | 3.392 / 2.192 | 4.9 / 2.7 s | 0.59 / 8.5 dB |
+  | 72,000 | 40.83 | 41.42 / 43.69 | 62.45 / 68.51 | 3.378 / 2.179 | 5.0 / 2.2 s | 0.59 / 8.0 dB |
+  | 81,000 | 41.09 | 41.80 / 44.60 | 70.32 / 68.04 | 3.388 / 2.184 | 4.3 / 2.8 s | 0.63 / 7.0 dB |
+  | 90,000 | 41.21 | 41.84 / 44.37 | 65.48 / 65.81 | 3.385 / 2.178 | 3.7 / 2.1 s | 0.60 / 8.1 dB |
+  | 99,000 | 41.03 | 41.55 / 45.16 | 66.84 / 66.93 | 3.373 / 2.174 | 4.2 / 2.5 s | 0.60 / 7.2 dB |
+  | 108,000 | 40.61 | 40.29 / 43.59 | 68.24 / 64.82 | 3.382 / 2.164 | 3.7 / 2.3 s | 0.62 / 7.1 dB |
+  | 117,000 | 41.07 | 41.90 / 44.76 | 63.03 / 63.35 | 3.406 / 2.171 | 4.3 / 2.0 s | 0.60 / 7.6 dB |
+  | 126,000 | 41.00 | 41.72 / 43.63 | 57.88 / 65.40 | 3.373 / 2.155 | 4.2 / 1.8 s | 0.59 / 8.5 dB |
+  | 135,000 | 41.04 | 41.49 / 44.10 | 67.64 / 63.36 | 3.374 / 2.158 | 4.7 / 3.0 s | 0.59 / 6.9 dB |
+  | 144,000 | 41.62 | 41.90 / 45.12 | 63.07 / 64.40 | 3.379 / 2.149 | 4.3 / 1.7 s | 0.59 / 7.7 dB |
+  | 153,000 | 41.49 | 42.20 / 44.96 | 62.06 / 67.02 | 3.393 / 2.154 | 4.3 / 2.5 s | 0.59 / 7.8 dB |
 
-  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and holds (57.8–60.6); the mean sits within
-  0.3 of 40.4 at the constant rate. The Vietnamese repeat output's HNR, 0.7 dB down at 9,000 (its new targets are
-  YouTube's, under `clean` alone; Tier 2 gates them for the decay), is 8.5 dB by 27,000.
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3 at 81,000), then swings between 57.9 and 68.2; the mean,
+  flat near 40.4 to 54,000, rises from 63,000 (41.62 at 144,000; the FLEURS pair 43.58 at 153,000), the teacher-forced
+  EN→VI loss falling with it (2.149 at 144,000). The Vietnamese repeat output's HNR (its new targets are YouTube's, under `clean` alone; Tier 2 gates
+  them for the decay) moves between 6.9 and 8.5 dB.
   Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
   decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
   - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749
     constant updates since upstream's model), seed 55, on the plan's Tier 2 (`curation_anneal.parquet`,
-    [curation](curation.md)), pairs every 5,000, validations every 10,000, then averaged (above). Its rows, loaded
-    from the manifests on the Mac as `train.py` loads them: 2,255,727, 5,083 source h (EN→VI 2,480 + 124 repeat, VI→EN
-    2,361 + 118), ~1.1 epochs at the 40k run's 57 rows an update, so its last ~8% replays the first streams.
+    [curation](curation.md)), a 0.3 single-row share ([short-turns](short-turns.md)), pairs every 5,000, validations
+    every 10,000, then averaged (above). Its rows, loaded from the manifests on the Mac as `train.py` loads them
+    (2026-12-11): 2,396,009, 5,083 source h (EN→VI 2,480 + 124 repeat, VI→EN 2,362 + 118), ~1 epoch at the 40k
+    run's 57 rows an update.
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
-    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets), sized by a `grpo-profile` on the H200
-    (`grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
+    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets and the short two, a 0.3 single-row share:
+    [short-turns](short-turns.md)), sized by a `grpo-profile` on the H200 with that data (`GRPO_SIZES`' profile
+    planned a 0.1 share; `grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN

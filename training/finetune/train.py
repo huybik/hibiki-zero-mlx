@@ -159,6 +159,7 @@ RESUME_KEYS = (
     "max_steps",
     "batch_frames",
     "stream_seconds",
+    "single_row_share",
     "max_frames",
     "lr",
     "schedule",
@@ -295,6 +296,11 @@ def parse_args() -> argparse.Namespace:
         help="Each stream's length is drawn from this range.",
     )
     parser.add_argument(
+        "--single-row-share", type=float, default=streams.SINGLE_ROW_STREAMS,
+        help="The share of training streams that hold one row, the source ending after it as an app's turn "
+             "ends; validation streams keep the default, so their losses compare across runs.",
+    )
+    parser.add_argument(
         "--max-frames", type=int, default=280, help="Cache rows longer than this are dropped."
     )
     parser.add_argument(
@@ -396,6 +402,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--acoustic-ar-weight must be positive")
     if not 0 <= args.room_share <= 1:
         raise ValueError("--room-share must be in [0, 1]")
+    if not 0 <= args.single_row_share <= 1:
+        raise ValueError("--single-row-share must be in [0, 1]")
     if args.schedule == "decay" and (args.optimizer_state is None or args.warmup_fraction):
         raise ValueError("--schedule decay continues a constant run's pair: it needs "
                          "--optimizer-state and --warmup-fraction 0")
@@ -511,7 +519,7 @@ def main() -> None:
         torch.cuda.empty_cache()
     dataset = streams.StreamDataset(
         rows, Codes(shards, layout), silence, frames, args.seed, layout.dep_q if teacher_info else codebooks,
-        rooms, args.room_share,
+        rooms, args.room_share, args.single_row_share,
     )
     batches = dataset.batches(args.batch_frames, args.seed)
     batch_blocks = [int(dataset.stream_block[batch[0]]) for batch in batches]
