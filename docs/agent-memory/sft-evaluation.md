@@ -22,10 +22,9 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
   streams, then translates `--eval-pairs` (default FLEURS dev, `en-vi-val/cv27` and
   `en-vi-val/libriheavy`, so build the [evaluation sets](#evaluation-sets) before training; rows
   need `duration_s`) with `eval.py`'s sampling, reseeded per batch from `--seed`.
-- Each pairs file is scored as its own set, named `<folder>/<stem>` (`metrics.score_sets`;
-  decided 2026-11-03). One blended score would hide the gap between the training data's own
-  domain and real speech, weigh sets by their length (corpus chrF and BLEU) and let one set's
-  rows carry another's gates.
+- Each pairs file is scored as its own set, named `<folder>/<stem>` (`metrics.score_sets`; decided 2026-11-03). One
+  blended score would hide the gap between the training data's own domain and real speech, weigh sets by their length
+  (corpus chrF and BLEU) and let one set's rows carry another's gates.
 - `best_step*.safetensors` is a hard link to the checkpoint whose every set passes the generation
   health gates (`metrics.generation_health`: at most a tenth of its rows empty, at most 12 in 128
   repeating a 4-gram, a mean length ratio of at most 2) with a strictly higher mean corpus chrF over
@@ -52,10 +51,13 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
   faster"): FLEURS dev each way, which selects, the two short sets, FLEURS dev's repeat sets cut to their first
   `eval_rows.REPEAT_ROWS` (119) rows by id, and the teacher-forced loss on `--val-batches 64` of each cache's ~170.
   The epoch's 11 sets and their repeat sets (4,664 rows) took 307 s at `upstream_40k_rep` 162,000: ~49 s before
-  generating (that loss, the bf16 copy, the pair's save), 19 batches of 256 generating 151 s, each its longest clip plus `tail_s` 20 s, and ~5 s after
-  each scoring its voices row by row, which `voice_scores.score` now does a batch at once. Nothing may run beside a
-  batch's generation: moshi captures its CUDA graphs in global mode (`moshi/utils/compile.py`), and another thread's
-  CUDA calls, even on their own stream, invalidate the capture (0f0033ce, reverted, `upstream_stable` 72,000).
+  generating (that loss, the bf16 copy, the pair's save), 19 batches of 256 generating 151 s (each its longest clip
+  plus `tail_s` 20 s), and ~5 s after each scoring its voices row by row (`voice_scores.score` now takes a batch).
+  These 1,791 rows generate in 7 batches and 69 s (`box.py score` at 171,000): ~2.2x on generation, ~2.4x a
+  validation by estimate, the decay's first giving the trainer's; 4x would need a shorter `tail_s`, which cuts the
+  late rows it scores, or batches of 512 beside the trainer's ~75 GiB. Nothing may run beside a batch's generation:
+  moshi captures its CUDA graphs in global mode (`moshi/utils/compile.py`), and another thread's CUDA calls, even on
+  their own stream, invalidate the capture (0f0033ce, reverted, `upstream_stable` 72,000).
 - How far a score can be trusted (round 4's final model, 2026-11-10):
   - The same checkpoint, pairs, seed and batch size in two processes gave `en-vi-val/cv27`
     chrF 43.84 and 43.13 (79 and 80 rows ended): which graphs a process has compiled moves bf16
@@ -169,10 +171,9 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
 - FLEURS is quiet, `fleurs-en` most: its clips peak at a median −39.6 dBFS (191 of 392 under −40), `fleurs-vi`'s at
   −14.5 (135 of 361 under −20), against −2 to −7 for `en-vi-val`, `en-vi-val-en` and MultiMed-ST: [input level](#input-level).
 - `giga-heldout` samples, with `random.Random(0)`, 1,000 rows of GigaSpeech 2 archives 86 and 98
-  (`repo.SOURCES["giga"].heldout`; 572 and 428 rows from 366 recordings, clips 0.7–17.6 s, median
-  3.38 s), from the rows `filters.vi_gate` keeps that share no run with the training text. Those
-  archives are held out of training whole: voice.py and the cache build skip them, and nothing had
-  voiced or cached them when they were chosen.
+  (`repo.SOURCES["giga"].heldout`; 572 and 428 rows from 366 recordings, clips 0.7–17.6 s, median 3.38 s), from the
+  rows `filters.vi_gate` keeps that share no run with the training text. Those archives are held out of training
+  whole: voice.py and the cache build skip them, and nothing had voiced or cached them when they were chosen.
 - Holding out archives does not hold out the text: GigaSpeech 2's recordings repeat stories,
   forecasts and outros across archives, and the same Vietnamese got the same machine English
   (`98-40-23` and the cached `147-317-17` share their reference). Of the 44,038 rows the gate keeps,
@@ -196,9 +197,8 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
   giga-heldout`: ~5 min on the Mac, most of it reading the text columns of every training shard;
   ~0.9 GB of parquet into the HF cache, 354 MB of 48 kHz WAV). It is not in the cache build's
   overlap check (`filters.EVAL_SETS`): the build drops overlapping rows from the set instead.
-- FLEURS `google/fleurs` at `70bb2e8`: `vi_vn` 16 kHz WAV read speech; `text_en` is the `en_us`
-  raw text of the same sentence id (every Vietnamese row has one). Several speakers read each
-  sentence, so ids are the WAV stems.
+- FLEURS `google/fleurs` at `70bb2e8`: `vi_vn` 16 kHz WAV read speech; `text_en` is the `en_us` raw text of the same
+  sentence id (every Vietnamese row has one). Several speakers read each sentence, so ids are the WAV stems.
 - MultiMed-ST `leduckhai/MultiMed-ST` at `d8c3b30`, Vietnamese `corrected.test` (3,437 rows), split
   by a `random.Random(0)` shuffle into `select` and `final`. Every clip is **8 kHz** mono Vorbis
   (the card's 16 kHz is the decode rate): telephone band. Segments are cut mid-phrase (one starts
