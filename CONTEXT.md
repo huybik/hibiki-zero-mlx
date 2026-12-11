@@ -48,13 +48,15 @@ inference/ (Apple Silicon)
   ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)). The whole 3B runs
   on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
   on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
-- The next teacher trains from upstream's 3B on the curated data, by `docs/upstream_3b_plan/`, real
-  speech in both ways, its direction a toggle the user sets ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`
-  ([teacher-next](docs/agent-memory/teacher-next.md)) is not run. The YODAS pilot showed
-  no gain; the user then chose ~40k h of real speech, half each language, by
-  `docs/upstream_3b_plan/01_data_and_curation.md`, generated on a rented box through its caches (done 2026-12-09,
-  [data-40k](docs/agent-memory/data-40k.md#state)); their curation, which rows each direction trains on, is built
-  (`curation-40k.parquet`, the plan's Tier 1 on the TTS's flags: [curation](docs/agent-memory/curation.md#the-40k-caches)).
+- The next teacher trains from upstream's 3B on the curated data, by `docs/upstream_3b_plan/` (refreshed 2026-12-11
+  with the clean-start phone student and 4-bit QAT plans), real speech in both ways, its direction a toggle the user
+  sets ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`
+  ([teacher-next](docs/agent-memory/teacher-next.md)) is not run. The 40k caches (done 2026-12-09,
+  [data-40k](docs/agent-memory/data-40k.md#state)) and Tier 1 (`curation-40k.parquet`,
+  [curation](docs/agent-memory/curation.md#the-40k-caches)) trained `upstream_40k_rep` to its plateau at step 171,000
+  ([cloud-sft](docs/agent-memory/cloud-sft.md#runs)); `curation_decay.parquet` is built ([decay-data](docs/agent-memory/decay-data.md))
+  and `upstream_40k_decay` is ready to launch, followed by anchored GRPO and the clean-start phone student + 4-bit QAT
+  ([04_phone_student](docs/upstream_3b_plan/04_phone_student.md), [05_3b_on_phone](docs/upstream_3b_plan/05_3b_on_phone.md)).
 
 ## Essential invariants
 

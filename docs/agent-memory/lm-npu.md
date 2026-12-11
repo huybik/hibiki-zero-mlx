@@ -290,5 +290,7 @@ release `weights/release/twoway_grpo1400/`). Records: `/Volumes/data/hibiki-zero
 - Not a lever: Mimi GPU encode in fp16 or mixed fp16 failed the 20×2 FLEURS dev gate
   ([swift-runtime](swift-runtime.md#mimis-encoder)); the LM's host part beside the GPU encode
   (5–6 ms; CPU clock bound, 2026-11-26).
-- 4-bit trunk (~491 MB) needs QAT (`--palettize-bits 4`): plain 4-bit PTQ lost −4.1 chrF and
-  −9.6% All-16 NPU agreement ([student-heads](student-heads.md#neural-engine-agreement)).
+- 4-bit trunk (~491 MB on 14L, ~881 MB on 28L) needs QAT (`--palettize-bits 4`; plain 4-bit PTQ lost −4.1 chrF and
+  −9.6% All-16 NPU agreement, [student-heads](student-heads.md#neural-engine-agreement)): add `--trunk-bits` /
+  `--depformer-bits` to `export_lm_coreml.py` (and `palettize.py`) and follow [04_phone_student](../upstream_3b_plan/04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)
+  / [05_3b_on_phone](../upstream_3b_plan/05_3b_on_phone.md) (9-step depformer fusion + 4-bit QAT for direct 3B).

@@ -273,9 +273,13 @@ in `/Volumes/data/hibiki-zero-evals/box-60447659/` (`all_metrics.csv`, built by 
 
 ## Not yet
 
-- **4-bit QAT** (`--palettize-bits 4`): not run. Plain 4-bit PTQ fails ([student-heads](student-heads.md#release));
-  the 14-layer trunk would go 738 → 491 MB ([lm-npu](lm-npu.md#export)), ~14 ms a frame less on the
-  A15 by the Neural Engine's ~17.5 GB/s (estimated).
+- **Clean-start student & 4-bit QAT** (full recipe in [04_phone_student](../upstream_3b_plan/04_phone_student.md)):
+  cut direct `14L + 9×1024×3` (16 cb, direction toggle inherited) from the new 40k 3B teacher (joint WSD distill →
+  z-scored OPD+GRPO → frozen-trunk slice refit → 4-bit QAT). Core ML 4-bit k-means palettization (`--palettize-bits 4`;
+  14L trunk 738 → 491 MB, ~−14 ms on A15, unlocking 16–18L trunks) needs small prep before launch: per-part
+  `--trunk-bits`/`--depformer-bits` (test 4b trunk + 6b slices first), lifting `train.py:485`'s `audio_heads` guard
+  (for depformer students & 3B), and late-stage table freeze (`--palettize-freeze-after`). Android QNN `w4a16` needs a
+  separate uniform per-channel INT4 STE mode (k-means LUT does not match QNN INT4).
 - **Trim the text vocabulary** to the pieces English and Vietnamese use: `text_linear` (48,000 ×
   2048, 98.3M parameters, 74 MB at 6 bits; ~4.3 ms a frame on the A15, estimated) is read every
   frame, and the three text tables are ~245M of the depformer student's 1.39B parameters. Needs an id map through training, evaluation and both runtimes; count
