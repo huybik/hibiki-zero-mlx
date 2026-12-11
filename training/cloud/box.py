@@ -38,7 +38,7 @@ the run will be, with `nvidia-smi` sampled beside it, and prints its profile.jso
 `grpo-bench` runs a GRPO run's own command (`GRPO_RUNS`) for two windows from its start, with no Hub sync, and prints
 one `GRPO_BENCH` JSON line: the second window's seconds an update plus an evaluation's share of the run's, the window's
 stages, `nvidia-smi`'s peak and means, and every update's and evaluation's log for the checks
-([grpo](../../docs/agent-memory/grpo.md#running)).
+([grpo-speed](../../docs/agent-memory/grpo-speed.md#the-bench)).
 
 `test` scores recovery-repo models for the ship gates (03_grpo_and_eval.md section 3): `eval.py` with `--laal` at
 seed 43 on TESTS, each model under its run's own config; each one's metrics and predictions go on the recovery repo
@@ -173,7 +173,7 @@ def anchored(model: str) -> list[str]:
     return ["--model-weight", model, "--teacher-weight", model, "--teacher-config", TOGGLE_CONFIG, "--kl-coef", "0.02"]
 
 
-# The H200's sizes by its profile (grpo.md#running): 768 rollouts of 1,200 frames a generation batch, 4 a micro-batch.
+# The H200's sizes by its profile (grpo-speed.md#the-h200): 768 rollouts of 1,200 frames a generation batch, 4 a micro-batch.
 GRPO_SIZES = ["--gen-frames", "921600", "--micro-batch", "4"]
 # A GRPO run's arguments for its fresh start, by name: `segment` runs it with `h100.sh grpo`.
 GRPO_RUNS: dict[str, list[str]] = {

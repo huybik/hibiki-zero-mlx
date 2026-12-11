@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Profile GRPO's stages on the GPU before a run (docs/agent-memory/grpo.md#running).
+"""Profile GRPO's stages on the GPU before a run (docs/agent-memory/grpo-speed.md).
 
 The policy's fp32 weights and AdamW's two states are held as in training (in pinned host memory
 while a window generates, `model.HostOffload`; with --park-states AdamW's also while the old-logprob

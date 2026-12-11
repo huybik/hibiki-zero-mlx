@@ -71,9 +71,10 @@ Its findings, for tuning:
   stream they are most of the frames. They stay in place as inputs: set to -1, they would change
   the delayed codebooks' context in the two frames before the EOS (shown on a tiny CPU model).
   `eos_rate` in the train log is the share of rollouts that ended.
-- **An update** takes its own 128 rollouts in `--micro-batch` forwards, cut within its own rows,
-  each as long as its rows' last kept token needs, in 16-frame buckets (`forward_frames`,
-  `micro_frames`): the model is causal. π_old's pass cuts them the same way (another batch shape
+- **An update** takes its own 128 rollouts longest first (`longest_first`), in micro-batches of as
+  many as `--micro-batch` rollouts of `--frames` hold at the first one's length, rounded down to a power
+  of two (`micro_batches`: other sizes recompile), each forward as long as its first, longest rollout's last
+  kept token needs, in 16-frame buckets (`forward_frames`, `micro_frames`): the model is causal. π_old's pass cuts them the same way (another batch shape
   picks other kernels). Every rollout serves exactly one update. The train log's `rollout_frames`
   and `forward_frames` are an update's mean lengths.
 - **Rollout layout:** rollouts replay the stream's cached Vietnamese through `LMGen` with
@@ -148,50 +149,8 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
 
 ## Running
 
-- **Optimize it heavily before its full run, on the box it runs on** (user, 2026-11-10: "remember
-  to heavy optimize grpo when it phase start after sft"). On the 80 GB H100 two levers nearly
-  halve an update (measured below):
-  - the fp32 policy and AdamW's states wait in pinned host memory while a window generates
-    (`HostOffload`: 35 → 5.8 GiB resident, so generation batches of 512 rows fit, not 256; a 32 GB
-    card needs [`--park-states`](phone-student.md#parking) too);
-  - rollouts are as long as their stream plus evaluation's tail, and forwards are cut to their
-    last kept token ([A rollout's length](#design)). The user approved moving the last reward
-    there (2026-11-10, again 2026-11-13).
-
-  Left: micro-batches by a frame budget (forwards average ~635 of 1,200 frames; ~4% of an update). Compare on the same streams by updates per GPU-hour.
-  8-bit AdamW states were measured and rejected ([sft-speed](sft-speed.md#measurements)).
-- **The GPU's idle between stages** (2026-11-14, 40 updates from the two-way model, each host step
-  timed; `/Volumes/data/hibiki-zero-evals/box-60447659/idle_prof/`): a steady window (20 updates,
-  406 s) idles ~14 s: ~8 s of `gc.collect()` after each generation batch (1.9 s each), ~1 s the one
-  after the window's generator is dropped, 1.9 s moving the states, ~2 s each batch's warm-up and
-  graph capture, 0.4 s `empty_cache`. Without the per-batch collection generation's gaps fell 8.4 →
-  0.7 s a window, but the window's end collection rose 1.1 → 5.2 s (~2.6M objects) and updates
-  spiked to 8–12 s from 6.5–7.1: at best ~1%, inside one run's noise, so it stays.
-- **Profile first, on the pod**, with `nvidia-smi` sampled beside it: `python -m
-  training.finetune.grpo_profile --cache-dir … --pair-cache-dir … --model-weight START --out-dir …`
-  times generation at each `--gen-batch` (after compilation, graph captures in), the rewards
-  serially and in workers, and the old-logprob pass and update at each `--micro-batch`, holding the
-  states as a run does; an out-of-memory size is recorded and skipped, `profile.json` rewritten
-  after each stage. Those times only choose sizes: before a long run, also profile the GPU kernels
-  of a few generation steps and micro-batches (`torch.profiler`; user, 2026-11-25): attention over
-  the whole KV cache, 37.7 of a step's 46 ms, hid that way for 1,600 updates ([sft-speed](sft-speed.md)).
-- **Profiled on the box** (2026-11-13, the 700 W H100 SXM, the two-way run's final model, the
-  caches `grpo_launch.sh` passes, T 1,200; Python 3.14t 29.0 against 3.12's 30.9 ms at 192 rows).
-
-  | Stage | Measured |
-  |---|---|
-  | Generation with the states on the GPU, 192 / 256 rows | 29.0 / 32.9 ms a step; 5.52 / 6.47 rollouts/s; peak 66 / 74 GiB; 320 runs out of memory |
-  | Generation with them on the host, 256 / 384 / 512 rows | 35.6 / 44.0 / 53.6 ms a step; 5.98 / 7.26 / 7.95 rollouts/s; peak 39 / 56 / 72 GiB |
-  | Rewards, 128 groups | 2.3 s serial, 0.47 s in 8 workers |
-  | π_old's logprobs, micro-batch 2 | 49,300 frames/s |
-  | Update, micro-batch 2 | 15,400 frames/s, peak 68 GiB |
-
-  The profiler's estimate for the first window at its own lengths (640 streams; rollouts average
-  819 frames and forwards 635 after the EOS cut; 90% end) at `--gen-frames 614400` (512 rows of
-  1,200): ~11.7 s of generation, ~1.6 s of old logprobs, ~5.3 s of update, ~18.6 s an update. It
-  overstates the short forwards' speed: in the end-to-end check below an update took ~20.5 s
-  (~11.0 / 2.4 / 7.0 s), against 34.4 s with full-length rollouts on the same streams. So 800
-  updates take ~4.9 h and 2,000 ~12 h with the evaluations (~3.7 min each); final BLEU 33.5.
+- **Speed** (sizes, profiles on the H100 and H200, the bench and its levers): [grpo-speed](grpo-speed.md).
+  Optimize heavily before a full run, on the box it runs on (user, 2026-11-10).
 - **The cut changes almost no reward** (2026-11-13): the same full-length rollouts scored over
   1,200 frames and over their cut length (the final model, GRPO's first 128 streams, 4 each).
 
@@ -219,11 +178,6 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   - A resumed window draws statistically equivalent rollouts, not identical ones (generation
     isn't bit-reproducible across processes), and evaluation moves ~±0.7 chrF between runs of the
     same weights, so judge a trend over several evaluations, not one.
-- **On HF Jobs' H200** (2026-12-10, `box.py grpo-profile`, the toggle 3B's `upstream_40k` 27,000 anchored to itself,
-  `GRPO_DATA`'s caches): generation at 512 / 640 / 768 rows 37.0 / 42.8 / 49.2 ms a step, peak 72 / 89 / 105 GiB,
-  7.90 / 7.72 / 7.53 s an update; π_old's pass + update at micro-batch 2 / 4 / 6 1.49 + 6.65, 1.36 + 5.61, 1.50 +
-  6.06 s (6 pads more), peak 75 / 90 / 107 GiB; the start's KL 0.00012 text / 0.00065 audio, the first ratio exact.
-  So `box.py GRPO_SIZES` (768 rows, micro-batch 4), ~14.5 s an update. Raw: `/Volumes/data/hibiki-zero-evals/hf-grpo-profile-2026-12-10/`.
 - **The start policy** loads as SFT's does (`model.load_policy`): its text EOS input row is reset
   to PAD's ([sft-training](sft-training.md#trainer)); rollouts and scoring share it, ratio still 1.
 - **A failed evaluation promotes nothing**, though its pair still reaches the Hub (the non-empty
