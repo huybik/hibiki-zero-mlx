@@ -5,13 +5,16 @@
 # either) Colab has free, asked for again 2 minutes after each round Colab answers HTTP 503 (none free; the CLI
 # itself retries each GPU 3 times first, about 70 s), the tokens copied onto it, then hf_job.sh (the clone of COMMIT,
 # h100.sh setup, box.py prepare and one box.py command) run in its kernel, a busy kernel keeping the VM up to Colab's
-# 24 h. The job's output comes here and goes to the VM's /root/job.log; the VM ends the job at HOURS.
+# 24 h. The job's output comes here and goes to the VM's /root/job.log.
 #
 # The VM lives as long as this script: it is stopped when the job has ended, and when the script ends any other way
-# (an error, a signal: Ctrl-C, a closed terminal, a plain kill of its PID; SIGKILL leaves the VM to `colab stop`). A
-# stop that fails is in ~/.config/colab-cli/colab_job.log. A lost connection leaves the job running in the kernel: the
-# script then asks the VM over ssh every 5 minutes until the job's end is in its log. It exits with the job's status
-# (box.py segment's 3: the hours ran out, its newest pair is on the Hub: launch the next segment).
+# (an error, a signal: Ctrl-C, a closed terminal, a plain kill of its PID, its output's reader gone; SIGKILL leaves
+# the VM to `colab stop`), the job's last half hour past HOURS included (stopping the VM is what ends all of a
+# segment's processes: h100.sh runs in a session of its own). A stop that fails is in
+# ~/.config/colab-cli/colab_job.log. A lost connection leaves the job running in the kernel: the script then asks the
+# VM over ssh every 5 minutes until the job's end is in its log. It exits with the job's status (box.py segment's 3:
+# the hours ran out, its newest pair is on the Hub: launch the next segment; curl's 22: COMMIT is not on GitHub; a job
+# killed by signal N: 256 - N).
 #
 #   training/cloud/colab_job.sh GPUS COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL...
 #
@@ -45,7 +48,7 @@ listed() {
 # second signal ignored meanwhile. Each colab call's output goes nowhere: with the terminal or this script's reader
 # gone, the CLI's first print would fail before the stop.
 release() {
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   pkill -P $$ 2> /dev/null || true
   rm -f "$secrets" "$output"
   [[ -n $asked ]] || return 0
@@ -59,10 +62,12 @@ release() {
   done
   warning="$(date '+%F %T') colab session $session (${endpoint:-its endpoint unknown}): the stop failed; stop it by hand (colab sessions, then colab stop -s NAME or ENDPOINT)"
   echo "$warning" >> ~/.config/colab-cli/colab_job.log
-  { echo "$warning" >&2; } 2> /dev/null || true
+  echo "$warning" >&2 2> /dev/null || true
 }
 trap release EXIT
-trap 'exit 143' TERM INT HUP
+# PIPE: an untrapped SIGPIPE (a write after the output's reader is gone) ends bash without its EXIT trap; ignored
+# first in the trap, or bash's own write error on the same pipe ends it there
+trap 'trap "" PIPE; exit 143' TERM INT HUP PIPE
 # Bash runs a trap only after the foreground command ends: the exec and the sleeps run in the background, waited on;
 # every other colab call is bounded by its own timeouts or `timeout`.
 pause() {
@@ -77,7 +82,8 @@ allocate() {
   local gpu reply
   for gpu in ${gpus//,/ }; do
     asked=1
-    if reply=$(colab new -s "$session" --gpu "$gpu" < /dev/null 2>&1); then
+    # deaf to the terminal's signals: one in mid-request would leave a VM assigned and not yet named
+    if reply=$( (trap '' INT HUP; exec colab new -s "$session" --gpu "$gpu" < /dev/null) 2>&1); then
       allocated=$gpu
       return 0
     fi
@@ -92,7 +98,10 @@ allocate() {
 until allocate; do
   pause 120
 done
-endpoint=$(timeout 60 colab sessions < /dev/null 2> /dev/null | grep -F "[$session] " | awk '{ print $2 }' || true)
+# from the CLI's own record of the session (its listing may lag the assignment)
+endpoint=$(python3 -c 'import json, os, sys
+print(json.load(open(os.path.expanduser("~/.config/colab-cli/sessions.json")))[sys.argv[1]]["endpoint"])' "$session" \
+  2> /dev/null || true)
 echo "colab session $session ($allocated, ${endpoint:-its endpoint unknown})"
 colab upload -s "$session" "$secrets" /root/hf.env < /dev/null
 rm -f "$secrets"
@@ -107,8 +116,7 @@ colab exec -s "$session" --timeout 0 <<PY | tee "$output" &
 import os, subprocess, sys
 env = {key: value for key, value in os.environ.items()
        if not key.startswith(("PYTHON", "VIRTUAL_ENV", "MPLBACKEND", "PIP_", "UV_"))}
-job = subprocess.Popen(["timeout", "--kill-after=300", "$limit",
-                        "bash", "-c", $(printf '%s' "$command" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read()))')],
+job = subprocess.Popen(["bash", "-c", $(printf '%s' "$command" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read()))')],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
 with open("/root/job.log", "ab") as log:
     for line in job.stdout:
@@ -120,10 +128,21 @@ with open("/root/job.log", "ab") as log:
     log.write(end.encode())
 print(end, end="", flush=True)
 PY
-wait $! || true
+exec_pid=$!
+overdue() {
+  if ((SECONDS > limit + 1800)); then
+    echo "colab session $session: no end of the job $((SECONDS / 60)) min on; see /root/job.log" >&2
+    exit 1
+  fi
+}
+while kill -0 "$exec_pid" 2> /dev/null; do
+  overdue
+  pause 10
+done
+wait "$exec_pid" || true
 
 # The job's end, from the exec's output, else from the VM: its log's last line, RUNNING while the job's shell is
-# there ([b]: not this probe's own), IDLE when neither is. Past HOURS and half an hour, the VM has ended the job.
+# there ([b]: not this probe's own), IDLE when neither is.
 probe() {
   timeout 120 colab ssh -s "$session" -- bash -c "grep -o '^JOB EXIT -\?[0-9]*' /root/job.log 2>/dev/null | tail -1 \
     | grep . || { pgrep -f '[b]ash -s $commit' > /dev/null && echo RUNNING || echo IDLE; }" < /dev/null 2> /dev/null \
@@ -132,10 +151,7 @@ probe() {
 end=$(grep -o "^JOB EXIT -\?[0-9]*" "$output" | tail -1 || true)
 idle=0
 while [[ -z $end ]]; do
-  if ((SECONDS > limit + 1800)); then
-    echo "colab session $session: no end of the job $((SECONDS / 60)) min on; see /root/job.log" >&2
-    exit 1
-  fi
+  overdue
   state=$(probe)
   case $state in
     *"JOB EXIT"*) end=$(grep -o "JOB EXIT -\?[0-9]*" <<< "$state" | tail -1) ;;
