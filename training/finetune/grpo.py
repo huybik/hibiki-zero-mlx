@@ -399,6 +399,10 @@ def main() -> None:
             fetcher.reach(at)
         sources = torch.stack([grpo_rollout.stream_source(dataset, index, codebooks)
                                for index in stream_ids])
+        # Extract references right beside sources while the window's blocks are hot on disk, rather
+        # than re-opening shard files from the main thread during GPU generation.
+        window_sentences = [grpo_rollout.stream_sentences(dataset.streams[index], rows, codes, tokenizer)
+                            for index in stream_ids]
         sources = sources.repeat_interleave(args.group, dim=0)
         directions = [dataset.streams[index].direction for index in stream_ids for _ in range(args.group)]
         lengths = torch.tensor(
@@ -411,11 +415,9 @@ def main() -> None:
             for offset in range(0, len(batch_rows), args.group):
                 first_row = int(batch_rows[offset])
                 group = first_row // args.group
-                stream = dataset.streams[stream_ids[group]]
-                sentences = grpo_rollout.stream_sentences(stream, rows, codes, tokenizer)
                 tokens = rollouts[offset : offset + args.group, 0, : int(lengths[first_row])]
-                jobs[group] = pool.submit(grpo_rollout._group_rewards, tokens.numpy().copy(), sentences,
-                                          args.alpha)
+                jobs[group] = pool.submit(grpo_rollout._group_rewards, tokens.numpy().copy(),
+                                          window_sentences[group], args.alpha)
 
         generator = bf16_copy(info, lm, device)
         moving = time.time()

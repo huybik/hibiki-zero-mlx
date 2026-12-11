@@ -407,21 +407,34 @@ def score(weight: Path, out: Path, seed: str) -> None:
 def average(run: str) -> None:
     """A finished decay branch's last AVERAGED models averaged (`training.finetune.average`), it and the final model
     scored by `eval.py` as the run validates (its sets, batch size and seed), and both scores and the average put on
-    the recovery repo under RUN/average/ (02_sft_recipe.md step 3): the better one goes on to GRPO."""
-    from huggingface_hub import HfApi
+    the recovery repo under RUN/average/ (02_sft_recipe.md step 3): the better one goes on to GRPO. Models missing
+    locally (after a preemption in the last saves) are fetched from the recovery repo's checkpoints/."""
+    from huggingface_hub import HfApi, hf_hub_download
 
-    if any(path.startswith("average/") for path in hub_files(run)):
+    files = hub_files(run)
+    if any(path.startswith("average/") for path in files):
         return
     run_dir, arguments = REPO_ROOT / "runs" / run, RUNS[run]
-    steps = sorted(pair_steps(path.name for path in run_dir.iterdir()))[-AVERAGED:]
+    local_models = {step: run_dir / f"model_step{step:06d}.safetensors"
+                    for step in pair_steps(path.name for path in run_dir.iterdir())}
+    latest_remote = max(pair_steps(files, "checkpoints/"), default=-1)
+    remote_models = {int(match.group(1)): path for path in files
+                     if (match := re.fullmatch(r"checkpoints/model_step(\d+)\.safetensors", path))
+                     and int(match.group(1)) <= latest_remote}
+    steps = sorted(set(local_models) | set(remote_models))[-AVERAGED:]
     if len(steps) < AVERAGED:
-        raise RuntimeError(f"{run} keeps the pairs {steps}, not its last {AVERAGED}: this container did not end it")
-    models = [run_dir / f"model_step{step:06d}.safetensors" for step in steps]
+        raise RuntimeError(f"{run} has models {steps} (local and Hub), fewer than {AVERAGED}")
     out = run_dir / "average"
     averaged = out / f"average_step{steps[0]:06d}-{steps[-1]:06d}.safetensors"
-    hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
-    for name, weight in (("final", models[-1]), ("average", averaged)):
-        score(weight, out / name, *last_value(arguments, "--seed"))
+    with tempfile.TemporaryDirectory(dir=run_dir, prefix=".average-") as downloaded:
+        models = [
+            local_models[step] if step in local_models
+            else Path(hf_hub_download(RUN_REPO, f"{run}/{remote_models[step]}", local_dir=downloaded))
+            for step in steps
+        ]
+        hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
+        for name, weight in (("final", models[-1]), ("average", averaged)):
+            score(weight, out / name, *last_value(arguments, "--seed"))
     HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"{run}/average",
                           allow_patterns=["*.safetensors", "*/metrics.json", "*/predictions.csv"],
                           commit_message=f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")

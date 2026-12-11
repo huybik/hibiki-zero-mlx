@@ -152,20 +152,38 @@ def bf16_copy(checkpoint_info: Any, lm: Any, device: Any) -> Any:
     return generator
 
 
+def _is_trained(path: Path) -> bool:
+    """Whether `path` is a trained checkpoint (`checkpoints.build_metadata` records `target`), as
+    opposed to upstream's weight or an untrained swap/toggle built from it."""
+    with safe_open(str(path), framework="pt") as handle:
+        return bool((handle.metadata() or {}).get("target"))
+
+
 def load_policy(checkpoint_info: Any, device: Any, bf16_adamw_mode: bool = False) -> Any:
     """The model a trainer updates (SFT's and GRPO's), from the checkpoint info's weight
     (--model-weight): fp32 masters by default, or bf16 2D+ weights + fp32 1D norms/scales when
     `bf16_adamw_mode` is True (all-GPU 3B SFT on 32 GB cards), every parameter trainable, in
     training mode.
 
-    Loading a Hibiki weight, `build_lm` (moshi's `get_moshi`, or its own load for a heads student)
-    copies the text PAD's input embedding over the text EOS's (so a sampled early EOS reads on as PAD), so every run starts from that; the row
-    trains from there (cosine 0.88 to PAD's after round 4), and a resumed pair restores its own.
-    `load_lm` and `bf16_copy` keep a checkpoint's own row."""
+    Built without reading weights so `cast_policy_bf16` sets each parameter's dtype before
+    `load_model(..., dtype=None)` loads it (preserving fp32 1D norms/scales from a checkpoint
+    instead of truncating them through bf16). Only an untrained Hibiki weight gets the text PAD's
+    input embedding copied over EOS's (moshi's `get_moshi` initialization); a trained checkpoint
+    (a branched continuation, decay, GRPO start or cut student) keeps its trained EOS row."""
     dtype = torch.bfloat16 if bf16_adamw_mode else torch.float32
-    lm = build_lm(checkpoint_info, device, dtype, lm_kwargs_overrides={"gradient_checkpointing": False})
+    lm = build_lm(
+        checkpoint_info,
+        device,
+        dtype,
+        load_weight=False,
+        lm_kwargs_overrides={"gradient_checkpointing": False},
+    )
     if bf16_adamw_mode:
         bf16_adamw.cast_policy_bf16(lm)
+    weight = Path(checkpoint_info.moshi_weights)
+    load_model(lm, weight, None)
+    if checkpoint_info.model_type == "hibiki" and not _is_trained(weight):
+        lm.text_emb.weight.data[2] = lm.text_emb.weight.data[3]
     lm.train()
     for param in lm.parameters():
         param.requires_grad_(True)
