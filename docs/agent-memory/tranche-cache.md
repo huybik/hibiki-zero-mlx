@@ -191,4 +191,7 @@ training's EN→VI.
   voicing pushed it and the Hub's answer lacked `X-Repo-Commit` (the file downloads fine since); a rerun skips the
   voiced shards and builds. Raw: `/Volumes/data/hibiki-zero-evals/hf-giga-heldout-validation-2026-12-11/`.
 - A run's validation losses do not compare across the change of cache: `upstream_40k_decay` (launched before it)
-  keeps the dataset's split.
+  keeps the dataset's split. On it (`box.py validate`, H200, 2026-12-11; Connect's T85) VI→EN is 2.4310 at
+  `upstream_40k_rep` 171,000, 0.28 above EN→VI's 2.1538 (the split's sat 1.23 above), and 2.3709 at the decay's final
+  (text 0.4153 → 0.3776); a Colab A100 gives the same to the 4th decimal. Raw:
+  `/Volumes/data/hibiki-zero-evals/hf-validate-decay-2026-12-11/`.
