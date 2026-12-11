@@ -250,6 +250,8 @@ def grpo_bench(run: str = "grpo_40k", extra: str = "", out: str = "", profile: b
     print("\n".join(result.pop("tail")))
     print(result.pop("profile", ""))
     result.pop("updates", None)
+    for line in result.pop("recompiles", []):
+        print("recompile", line[:400])
     for evaluation in result.pop("evaluations", []):
         print("evaluation", json.dumps(evaluation))
     print("grpo_bench", json.dumps(result))

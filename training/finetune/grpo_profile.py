@@ -153,8 +153,8 @@ def profile_generation(
     gc.collect()
     torch.cuda.empty_cache()
     rollouts = generate(len(sources), max(fitting))
-    del generator
-    gc.collect()  # the generator's 6 GiB must not count in the update's peaks
+    generator = None  # `generate` holds it too: its 6 GiB must not count in the update's peaks
+    gc.collect()
     torch.cuda.empty_cache()
     offload.to_device()
     return rollouts
@@ -195,21 +195,23 @@ def window_estimate(args, dataset, rollouts, stream_ids, delays, extra, eos_id, 
     spans = grpo_objective.forward_frames(
         grpo_objective.kept_tokens(cut, lengths, delays, eos_id), delays)
     estimate["eos_rate"] = float((cut[:, 0] == eos_id).any(dim=1).float().mean())
+    per_update = args.streams * args.group
+    spans = spans[grpo_objective.longest_first(spans, per_update)]
     for micro in args.micro_batch:
         measured = report.get(f"micro_batch_{micro}")
         if not isinstance(measured, dict):
             continue
-        frames = [grpo_objective.micro_frames(spans, start, min(start + micro, len(spans)),
-                                              args.frames)
-                  * (min(start + micro, len(spans)) - start)
-                  for start in range(0, len(spans), micro)]
+        ranges = grpo_objective.micro_batches(spans, per_update, micro * args.frames, args.frames,
+                                              range(len(spans) // per_update))
+        frames = [grpo_objective.micro_frames(spans, start, end, args.frames) * (end - start)
+                  for start, end in ranges]
         per_rollout = sum(frames) / len(spans)
-        per_update = per_rollout * args.streams * args.group
+        update_frames = per_rollout * per_update
         estimate[f"micro_batch_{micro}"] = {
             "forward_frames_mean": per_rollout,
-            "logprob_seconds_per_update": (per_update / measured["logprob_frames_per_s"]
+            "logprob_seconds_per_update": (update_frames / measured["logprob_frames_per_s"]
                                            if args.reward_coef else 0.0),
-            "update_seconds_per_update": per_update / measured["update_frames_per_s"]}
+            "update_seconds_per_update": update_frames / measured["update_frames_per_s"]}
     estimate["rollouts"] = len(window)
     print(json.dumps({"window": estimate}, indent=2), flush=True)
     return estimate

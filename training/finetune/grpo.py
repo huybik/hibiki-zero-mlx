@@ -16,8 +16,9 @@ Every --tau updates, π_old becomes the current policy:
    or another batch shape, picks other bf16 kernels.
    The first update's ratio is then exactly 1 (MPS: 1.000000 against a no-grad pass's 1.0012,
    with 6 tokens clipped).
-Each update then takes --streams streams' rollouts, in micro-batches, each forward as long as
-its last kept token needs. Its loss is the clipped ratio π_θ/π_old of every text and target-audio
+Each update then takes --streams streams' rollouts, longest first, in micro-batches of as many
+as --micro-batch rollouts of --frames frames hold, each forward as long as its first, longest
+rollout's last kept token needs. Its loss is the clipped ratio π_θ/π_old of every text and target-audio
 token times its frame's advantage, weighted --text-weight for text against 1 for each audio
 codebook, summed over frames and averaged over rollouts.
 
@@ -223,7 +224,10 @@ def parse_args() -> argparse.Namespace:
              "micro-batches run (`park_states`), for a card where the update runs out of memory. It "
              "costs a copy of them out and back an update, and the results don't change.",
     )
-    parser.add_argument("--micro-batch", type=int, default=2, help="Rollouts per forward.")
+    parser.add_argument(
+        "--micro-batch", type=int, default=2,
+        help="A forward's frames, in rollouts of --frames: shorter rollouts share one more at a time.",
+    )
     parser.add_argument("--reward-workers", type=int, default=8)
     parser.add_argument("--eval-pairs", type=Path, nargs="+", default=EVAL_PAIRS)
     parser.add_argument("--eval-batch-size", type=int, default=64)
@@ -444,6 +448,11 @@ def main() -> None:
         keep = grpo_objective.kept_tokens(rollouts, lengths, delays, int(tokenizer.eos_id()))
         spans = grpo_objective.forward_frames(keep, delays)
         codes = torch.cat([rollouts, sources.to(torch.int32)], dim=1)
+        # Each update's rows longest first, so its micro-batches pack by frames (`micro_batches`).
+        packed = grpo_objective.longest_first(spans, per_update)
+        keep, spans, codes, advantages = keep[packed], spans[packed], codes[packed], advantages[packed]
+        directions = [directions[row] for row in packed.tolist()]
+        budget = args.micro_batch * args.frames
         rewarded = time.time() - window_started
 
         # 2. π_old's logprobs, which only the GRPO term reads: the policy before this window's
@@ -456,7 +465,8 @@ def main() -> None:
         if objective.reward_coef:
             old_logprobs = torch.zeros((len(codes), 1 + lm.dep_q, args.frames), dtype=torch.float32)
             with autocast:
-                for start, end in grpo_objective.micro_batches(window, per_update, args.micro_batch):
+                for start, end in grpo_objective.micro_batches(spans, per_update, budget, args.frames,
+                                                               range(window)):
                     frames = grpo_objective.micro_frames(spans, start, end, args.frames)
                     batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
                     condition = direction.conditions(lm, directions[start:end])
@@ -474,7 +484,8 @@ def main() -> None:
             first = update * per_update
             totals: dict[str, Any] = {"loss": 0.0}
             forward_total = 0
-            for start, end in grpo_objective.micro_batches(window, per_update, args.micro_batch, update):
+            for start, end in grpo_objective.micro_batches(spans, per_update, budget, args.frames,
+                                                           range(update, update + 1)):
                 frames = grpo_objective.micro_frames(spans, start, end, args.frames)
                 forward_total += frames * (end - start)
                 batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)

@@ -693,7 +693,7 @@ def grpo_bench(run: str, extra: list[str], profile: bool) -> dict:
     with (out / "bench.log").open("w") as log:
         trainer = subprocess.Popen([PYTHON, *entry, "--out-dir", str(out / "run"), *arguments],
                                    cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   errors="replace")
+                                   errors="replace", env={**os.environ, "TORCH_LOGS": "recompiles"})
         for line in trainer.stdout:
             log.write(line)
             if match := re.match(r"update=(\d+) ", line):
@@ -732,6 +732,7 @@ def grpo_bench(run: str, extra: list[str], profile: bool) -> dict:
             for name, metrics in item["free_running"].items()}} for item in evaluations],
         "tail": tail[-8:],
         "profile": profiled.read_text() if profiled.is_file() else "",
+        "recompiles": [line for line in (out / "bench.log").read_text().splitlines() if "Recompiling" in line],
     }
 
 
