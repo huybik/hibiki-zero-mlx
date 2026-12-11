@@ -21,6 +21,9 @@ ASR server up (`restart.sh asr`):
       Opus from 24 kHz, decoded at 48 kHz, en_duration_s, en_asr, en_wer, en_tries, en_broken). Rows the cache build
       drops on the Vietnamese side (`filters.vi_gate` on asr_vi, at the source's max_cer), and those whose text_en is missing or has nothing
       speakable, are not voiced: en_tries 0, the other columns null.
+  /workspace/envs/vieneu/bin/python -m training.tranche.voice run giga --heldout
+      the same of only the shards held out for evaluation, and of their rows only those the teacher-forced validation
+      cache holds (`repo.validation_rows`, `training.tranche.cache build giga --heldout`); never trained on.
   /workspace/envs/vieneu/bin/python -m training.tranche.voice run yodas_en
       the same for an English source (`repo.Source.lang`): its text_vi, gated on its asr_en (`filters.en_gate`),
       into <root>/<source>/vi_audio/<shard> (vi_audio as Ogg Opus from 48 kHz, vi_duration_s, vi_asr, vi_cer,
@@ -272,10 +275,10 @@ def read_once(root: Path, path: str, columns: list[str]):
         local.unlink()
 
 
-def load_segments(source: str, name: str, root: Path, pool) -> Shard:
-    """A tranche segments shard, voiced in the other language: all its rows but those the cache build drops on the
-    real clip's side (`filters.GATES` on its asr part), those missing their translation and those with nothing
-    speakable in it. Read from the box's own copy (ingest's, kept: yodas 0023-0079), else from the Hub once."""
+def load_segments(source: str, name: str, root: Path, pool, keep: set[str] | None = None) -> Shard:
+    """A tranche segments shard, voiced in the other language: all its rows (with `keep`, a validation cache's rows,
+    those only) but those the cache build drops on the real clip's side (`filters.GATES` on its asr part), those
+    missing their translation and those with nothing speakable in it. Read from the box's own copy (ingest's, kept: yodas 0023-0079), else from the Hub once."""
     import pyarrow.parquet as pq
 
     from training.tranche.filters import GATES
@@ -300,6 +303,8 @@ def load_segments(source: str, name: str, root: Path, pool) -> Shard:
     # The cache build rejects the gated rows as "not voiced" and the untranslated rows gracefully.
     gate = GATES[src.lang]
     skipped = untranslated | drop.keys() | {i for i, text, r in zip(ids, texts, asr) if gate(r | {"text": text}, src.max_cer)}
+    if keep is not None:
+        skipped |= set(ids) - keep
     voiced = [(i, a["bytes"], line[i], d) for i, a, d in zip(ids, seg.column("audio").to_pylist(),
                                                              seg.column("duration_s").to_pylist()) if i not in skipped]
     order, refs, lines, mute = prepare(f"{source}/{name}", pool, voiced)
@@ -369,8 +374,8 @@ def out_part(source: str) -> str:
 
 def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[str, str]]:
     """(source, name) of every shard on the Hub to voice that neither the Hub nor <root> has the voicing of: for the
-    tranche's sources, their segments shards but those held out for evaluation, once translated and heard (a later
-    run takes the others); for en_speech, its train shards."""
+    tranche's sources, their segments shards but those held out for evaluation (with --heldout, those only), once
+    translated and heard (a later run takes the others); for en_speech, its train shards."""
     from training.tranche import repo
 
     todo = []
@@ -395,8 +400,8 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
         waiting = 0
         for f in sorted(f for f in files if f.startswith(f"{source}/segments/")):
             name = f.rsplit("/", 1)[1]
-            if name in repo.SOURCES[source].heldout or name not in translated or name in done:
-                continue  # held out: an evaluation set's shard, never trained on, so never voiced
+            if (name in repo.SOURCES[source].heldout) != args.heldout or name not in translated or name in done:
+                continue  # held out: an evaluation shard, never trained on, voiced only for the validation cache
             if name in heard:
                 todo.append((source, name))
             else:
@@ -457,7 +462,8 @@ def run(args: argparse.Namespace) -> None:
                 ahead.acquire()
                 began_load = time.monotonic()
                 shard = (load_en_speech(name, args.root, pool, checks) if source == EN_SPEECH
-                         else load_segments(source, name, args.root, pool))
+                         else load_segments(source, name, args.root, pool,
+                                            repo.validation_rows(source) if args.heldout else None))
                 log(f"{source}/{name}: loaded {len(shard.voiced)} rows to voice in "
                     f"{time.monotonic() - began_load:.0f} s")
                 loaded.put(shard)
@@ -612,9 +618,14 @@ def main() -> None:
     p.add_argument("--root", type=Path, default=repo.ROOT)
     p.add_argument("--asr", default=asr.URL)
     p.add_argument("--limit", type=int, help="voice only this many shards (a staged start)")
+    p.add_argument("--heldout", action="store_true",
+                   help="voice only the held-out shards' validation rows (`repo.validation_rows`), for the validation cache")
+    args = parser.parse_args()
+    if args.heldout and (bad := [s for s in args.sources if s == EN_SPEECH or not repo.SOURCES[s].heldout]):
+        parser.error(f"--heldout: {', '.join(bad)} hold no shards held out for evaluation")
     # As the bench ran: the prefill, decode and enrolment batches of many shapes fragment PyTorch's cached blocks.
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    run(parser.parse_args())
+    run(args)
 
 
 if __name__ == "__main__":

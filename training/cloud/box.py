@@ -6,6 +6,7 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
   python -m training.cloud.box segment RUN --hours H   # restore RUN from the Hub, run it for H hours, stop it
   python -m training.cloud.box grpo-profile START [-- PROFILE ARGS]  # GRPO's stages from START, anchored to it
   python -m training.cloud.box score MODEL... --out DIR --seed N  # recovery-repo models scored as a run validates
+  python -m training.cloud.box validate MODEL...       # their teacher-forced losses on the runs' validation caches
 
 `prepare` fetches what a run reads into weights/ and data/ (a step already done is skipped): upstream's files,
 the vi6k tokenizer and its init map from the recovery repo's weights/, the toggle's start built from them as
@@ -25,6 +26,10 @@ a GRPO run (a fresh run takes RUNS[RUN]'s or GRPO_RUNS[RUN]'s arguments, and wha
 first), SIGTERM after `--hours` (the launcher's final sync uploads the newest pair). A decay branch that ends there
 is averaged (`average`). Exit 0 when the run ended by itself, 3 when the hours ran out and the newest pair is on the
 Hub, 1 when it is not, else the launcher's status.
+
+`validate` runs `validate.py` on recovery-repo models over VALIDATION's caches as a run validates them (its batch
+frames and batch count, the toggle's config, bf16 as `--bf16-adamw` trains), a `VALIDATE` JSON line a model and
+cache: a run started before a validation cache changed is read on the new one this way.
 
 `grpo-profile` runs `grpo_profile.py` on GRPO's data (`GRPO_DATA`'s caches) from an SFT checkpoint, anchored to it as
 the run will be, with `nvidia-smi` sampled beside it, and prints its profile.json on one `PROFILE` line.
@@ -68,10 +73,15 @@ EVALS = [
         "fleurs-vi/dev", "fleurs-en/dev", "giga-heldout/short", "yodas-en/short")),
     "--eval-batch-size", "256", "--keep-checkpoints", "1",
 ]
-COMMON = SHARED + [
-    "--val-cache-dir", f"{H}/en-vi-grounded-v2/validation", f"{H}/en-vi/en-vi-grounded-v2/validation",
-    "--val-batches", "64",  # a fixed sample of each cache's ~170 batches: its loss moves in the third decimal
-] + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
+# The teacher-forced validation, a cache each way in the training rows' own form, real speech in and VieNeu out
+# (tranche-cache.md#the-validation-cache): VI→EN on GigaSpeech 2's held-out archives, EN→VI on the EN-VI dataset's
+# validation split; each one's pair (the other direction's rows, which time its targets) only as a pair.
+VALIDATION = [
+    "--val-cache-dir", f"{T}/giga-heldout", f"{H}/en-vi/en-vi-grounded-v2/validation",
+    "--pair-cache-dir", f"{T}/en-vi/giga-heldout", f"{H}/en-vi-grounded-v2/validation",
+    "--val-batches", "64",  # a fixed sample of each cache's batches: its loss moves in the third decimal
+]
+COMMON = SHARED + VALIDATION + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
 # restart.sh upstream-stable's data, the bench's.
 UPSTREAM_STABLE = [
     "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",
@@ -404,6 +414,24 @@ def score(weight: Path, out: Path, seed: str) -> None:
          "--seed", seed, "--no-write-audio", "--out-dir", str(out)])
 
 
+def validate(models: list[str]) -> None:
+    """Each model's teacher-forced losses on each of VALIDATION's caches, its pairs those of a run's validation."""
+    from huggingface_hub import hf_hub_download
+
+    caches = last_value(VALIDATION, "--val-cache-dir")
+    pairs = caches + last_value(VALIDATION, "--pair-cache-dir")
+    out = REPO_ROOT / "runs" / "validated"
+    for model in models:
+        weight = hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored")
+        for cache in caches:
+            result = out / re.sub(r"\W+", "_", f"{model}__{cache}").strip("_") / "metrics.json"
+            hub([PYTHON, "-m", "training.finetune.validate", "--cache-dir", cache, "--pair-cache-dir", *pairs,
+                 "--checkpoint", weight, "--config-path", TOGGLE_CONFIG, "--dtype", "bfloat16",
+                 "--batch-frames", *last_value(COMMON, "--batch-frames"),
+                 "--max-batches", *last_value(VALIDATION, "--val-batches"), "--out-json", str(result)])
+            print("VALIDATE " + json.dumps({"model": model, **json.loads(result.read_text())}), flush=True)
+
+
 def average(run: str) -> None:
     """A finished decay branch's last AVERAGED models averaged (`training.finetune.average`), it and the final model
     scored by `eval.py` as the run validates (its sets, batch size and seed), and both scores and the average put on
@@ -507,6 +535,8 @@ def main() -> None:
     scored.add_argument("models", nargs="+", help="models' paths in the recovery repo")
     scored.add_argument("--out", type=Path, required=True)
     scored.add_argument("--seed", required=True)
+    validated = commands.add_parser("validate")
+    validated.add_argument("models", nargs="+", help="models' paths in the recovery repo")
     profiled = commands.add_parser("grpo-profile")
     profiled.add_argument("start")
     profiled.add_argument("extra", nargs="*", help="grpo_profile.py arguments after --")
@@ -525,6 +555,8 @@ def main() -> None:
         for model in args.models:
             score(Path(hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored")),
                   args.out / model.replace("/", "__"), args.seed)
+    elif args.command == "validate":
+        validate(args.models)
     else:
         sys.exit(segment(args.run, args.hours))
 

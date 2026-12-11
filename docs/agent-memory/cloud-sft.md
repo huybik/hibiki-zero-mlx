@@ -25,8 +25,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layou
   `upstream_stable`'s 108,000 pair, `curation/*.parquet` and `eval/` from the cache repo, the noise bank), `bench`,
   `segment RUN --hours H` (restore the run from its recovery prefix as docs/finetune.md's replacement pod does,
   `h100.sh run`, or `h100.sh grpo` for a `GRPO_RUNS` name, SIGTERM after H hours so the final sync uploads the newest
-  pair; exit 3 then, 0 when the run ended) and `grpo-profile START` (`grpo_profile.py` on GRPO's data, anchored to
-  START, `nvidia-smi` beside it; one `PROFILE` line). A fresh run's start (`--model-weight`, `--optimizer-state`,
+  pair; exit 3 then, 0 when the run ended), `grpo-profile START` (`grpo_profile.py` on GRPO's data, anchored to
+  START, `nvidia-smi` beside it; one `PROFILE` line) and `validate MODEL...` (`validate.py` on `VALIDATION`'s caches
+  as a run validates; a `VALIDATE` line each, to read a run on a newer cache). A fresh run's start (`--model-weight`, `--optimizer-state`,
   `--teacher-weight`) comes from the recovery repo at its path under `weights/`.
 - A decay branch (`--schedule decay`) that ends in a segment is averaged there (`average`): its last 5 kept models
   (`--keep-checkpoints 5`, the plan's "last 3–5", 02_sft_recipe.md step 3), then `eval.py` scores the average and the

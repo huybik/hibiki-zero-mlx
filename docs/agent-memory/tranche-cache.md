@@ -5,7 +5,8 @@ row gates and their thresholds, and running the build on the box (CUDA) or the M
 build itself, on either device, and what its speed depends on are in [cache-build](cache-build.md);
 the tranche and its other steps in [real-vi-tranche](real-vi-tranche.md); the row layout in
 [sft-data-caches](sft-data-caches.md#row-layout).
-Back to [CONTEXT.md](../../CONTEXT.md) · [Gates](#gates) · [Running](#running) · [Scale-up](#scale-up)
+Back to [CONTEXT.md](../../CONTEXT.md) · [Gates](#gates) · [Running](#running) · [Scale-up](#scale-up) ·
+[The validation cache](#the-validation-cache)
 
 `training/tranche/cache.py build <sources>` turns each segments shard whose `text_en`, `en_audio`
 and `asr_vi` are on the Hub into `<root>/cache/<source>/shard_<shard>.pt`, pushed to `<source>/`
@@ -160,3 +161,30 @@ then "heavy optimize everything before full run"). In order:
   streams windows across shard ends with decodes a window ahead, aimed at the per-shard gaps
   above (small shards' fixed costs: viVoice's 3.8 h of Mimi audio ran ~1,100× against
   PhoAudiobook's ~1,400×); it is unprofiled on CUDA.
+
+## The validation cache
+
+The runs' teacher-forced VI→EN validation (`box.VALIDATION`) is `giga-heldout/` of the cache repo, its pair
+`en-vi/giga-heldout/`: rows in the training rows' own form (a real Vietnamese clip in, VieNeu's English out), from
+GigaSpeech 2's held-out archives, which nothing trains on. The EN-VI dataset's VI→EN validation split it replaced
+is VieNeu's Vietnamese in and real English out, which no run trains on, its target text a back-translation's
+source: `upstream_40k_rep` at 171,000 read 3.3843 on it against EN→VI's 2.1456, and it fell only 0.04 through the
+decay's first 30,000 updates (user, 2026-12-11: "why teacher force vien high?", then "ok fix it"). EN→VI keeps
+the dataset's split (`en-vi/en-vi-grounded-v2/validation`): real English in, VieNeu's Vietnamese out, as
+training's EN→VI.
+
+- Rows: `eval_sets.py --sets giga-heldout-validation` (gated, on the Mac) writes
+  `data/eval/giga-heldout/validation.jsonl` (`id`, `doc`, `duration_s`; to the restricted repo's `eval/`):
+  every row of archives 86 and 98 that `filters.vi_gate` keeps, by `giga-heldout/short`'s rules (no 13-syllable
+  run of any source's training text at `GIGA_SHORT_REVISION`, no text a training row says word for word), from
+  the recordings neither `test.jsonl` nor `short.jsonl` holds, so no reporting set shares a recording with it.
+  1,148 rows of the 44,038 the gate keeps (1.9 h, median 5.4 s, 250 recordings; 627 of the 1,007 recordings
+  report), in 16 min on the Mac, most of it reading the training text: the overlap rule drops most rows, since
+  GigaSpeech 2 and YODAS both crawled YouTube, and a row whose text trained elsewhere would read low.
+- Built by `training/cloud/hf_heldout.sh COMMIT giga` on HF Jobs (its docstring has the command): the tranche
+  box's envs, `voice.py run giga --heldout` (the listed rows alone voiced under the ASR check, the rest of the two
+  archives' `en_audio` null, to the tranche repo), then `cache.py build giga --heldout --direction both`, which
+  keeps only the listed rows and drops a row whose voiced clip failed its check (`en_broken`; 585 of 3,086 listed
+  gated rows on archive 85 in a dry run): no curation reads a validation cache.
+- A run's validation losses do not compare across the change of cache: `upstream_40k_decay` (launched before it)
+  keeps the dataset's split.

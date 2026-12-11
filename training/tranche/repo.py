@@ -26,6 +26,7 @@ a shard (`SCHEMA`):
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -112,6 +113,16 @@ def shard_files(name: str) -> list[str]:
     src = SOURCES[name]
     return sorted((f for f in HfApi().list_repo_files(src.repo, repo_type="dataset", revision=src.revision)
                    if re.fullmatch(src.pattern, f)), key=lambda f: [int(n) for n in re.findall(r"\d+", f)])
+
+
+def validation_rows(source: str) -> set[str]:
+    """The ids of the held-out rows a source's validation cache holds (`training.finetune.eval_sets`'
+    data/eval/<source>-heldout/validation.jsonl): with --heldout, voice.py voices only these and the cache build
+    keeps only these."""
+    from training.paths import REPO_ROOT
+
+    path = REPO_ROOT / "data" / "eval" / f"{source}-heldout" / "validation.jsonl"
+    return {json.loads(line)["id"] for line in path.open(encoding="utf-8")}
 
 
 def an_token() -> str:
