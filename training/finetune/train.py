@@ -26,11 +26,13 @@ training loss is its KL from that frozen bf16 teacher's distribution on the same
 from ([phone-student](../../docs/agent-memory/phone-student.md)). The teacher reads every codebook
 of the stream, the model its own cut. Validation is unchanged.
 
-With --palettize-bits (a parallel-heads student), each step trains against the Core ML export's
-palettization (`training.student.palettize`): the forward and backward run on the weights snapped
-to their k-means tables, the optimizer updates the full-precision ones, and validation scores the
-palettized model; saved checkpoints hold the full-precision weights, which `palettize` snaps for
-the export.
+With --palettize-bits (a parallel-heads or slices student), each step trains against the Core ML
+export's palettization (`training.student.palettize`): the forward and backward run on the weights
+snapped to their k-means tables, the optimizer updates the full-precision ones, and validation
+scores the palettized model; saved checkpoints hold the full-precision weights, which `palettize`
+snaps for the export. --palettize-audio-bits gives the audio part other bits than the trunk's (4-bit
+trunk, 6-bit slices); --palettize-freeze-after N refits the tables no more after step N, and every
+pair from N on holds them, which a resume and the snap read.
 
 With --freeze-trunk only the audio part trains (the depformer, its slices or heads, their inputs
 and the codebooks' output linears: `slices.AUDIO_PARTS`); the main transformer, its embeddings and
@@ -114,6 +116,7 @@ from training.finetune.checkpoints import (
     load_newest_pair,
     load_optimizer_state,
     open_run,
+    pair_entry,
     promote_best,
     run_revisions,
 )
@@ -147,8 +150,10 @@ RESUME_KEYS = (
     "teacher_weight",
     "optimizer_state",
     "palettize_bits",
+    "palettize_audio_bits",
     "freeze_trunk",
     "palettize_refit",
+    "palettize_freeze_after",
     "bf16_adamw",
     "fp8",
     "fp8_teacher",
@@ -227,8 +232,17 @@ def parse_args() -> argparse.Namespace:
         help="Train against the Core ML export's palettization at this many bits (a heads or slices student).",
     )
     parser.add_argument(
+        "--palettize-audio-bits", type=int, choices=(4, 6, 8),
+        help="The audio part's palettization bits (the depformer, its slices or heads), if not --palettize-bits.",
+    )
+    parser.add_argument(
         "--palettize-refit", type=int, default=100,
         help="Refit the palettization tables every this many steps; must divide --save-every.",
+    )
+    parser.add_argument(
+        "--palettize-freeze-after", type=int,
+        help="Refit the tables no more after this step (a multiple of --palettize-refit), so the weights "
+        "settle on fixed entries before the snap.",
     )
     parser.add_argument(
         "--freeze-trunk", action="store_true",
@@ -411,6 +425,12 @@ def validate_args(args: argparse.Namespace) -> None:
     if args.palettize_bits and (args.palettize_refit <= 0 or not args.save_every
                                 or args.save_every % args.palettize_refit):
         raise ValueError("--palettize-refit must be positive and divide a positive --save-every")
+    if (args.palettize_audio_bits or args.palettize_freeze_after is not None) and not args.palettize_bits:
+        raise ValueError("--palettize-audio-bits and --palettize-freeze-after need --palettize-bits")
+    # The freeze lands on a refit step, so every pair from it on holds the tables it fit.
+    if args.palettize_freeze_after is not None and (
+            args.palettize_freeze_after <= 0 or args.palettize_freeze_after % args.palettize_refit):
+        raise ValueError("--palettize-freeze-after must be a positive multiple of --palettize-refit")
     # Best-model promotion hard-links the checkpoint saved at the validation step.
     if args.val_every and (not args.save_every or args.val_every % args.save_every):
         raise ValueError("--val-every must be a multiple of a positive --save-every")
@@ -709,9 +729,23 @@ def main() -> None:
         print(f"AdamW continues from step {branched} of {repo_display_path(args.optimizer_state)}")
     palettizer = None
     if args.palettize_bits:
-        palettizer = palettize.Palettizer(lm, args.palettize_bits)
-        palettizer.refit()
-        print(f"Palettizing {len(palettizer.params)} weights at {args.palettize_bits} bits")
+        palettizer = palettize.Palettizer(lm, args.palettize_bits, args.palettize_audio_bits)
+        frozen = pair_entry(out_dir, global_step, "palettize_tables") if global_step else None
+        if frozen is None:
+            palettizer.refit()
+        else:
+            palettizer.load(frozen)
+        audio = sum(bits != args.palettize_bits for bits in palettizer.bits)
+        print(f"Palettizing {len(palettizer.params)} weights at {args.palettize_bits} bits"
+              + (f", the audio part's {audio} at {args.palettize_audio_bits}" if audio else "")
+              + (f", the tables frozen since step {args.palettize_freeze_after}" if frozen is not None else ""))
+
+    def frozen_tables(step: int) -> bool:
+        return args.palettize_freeze_after is not None and step >= args.palettize_freeze_after
+
+    def pair_extra(step: int) -> dict | None:
+        """What a pair saved at `step` holds besides AdamW: a frozen run's tables."""
+        return {"palettize_tables": palettizer.state()} if palettizer is not None and frozen_tables(step) else None
 
     def palettized():
         """The palettized weights in place for a forward and its backward, or a validation."""
@@ -924,9 +958,9 @@ def main() -> None:
                 optimizer.grad_scale = ((grad_norm + 1e-6) / args.grad_clip).clamp(min=1.0)
             optimizer.step()
         global_step += 1
-        # On the last step too: its validation and the snapped export then share one fit.
-        if palettizer is not None and (global_step % args.palettize_refit == 0
-                                       or global_step == total_steps):
+        # On the last step too: its validation and the snapped export then share one fit. Not past a freeze.
+        if palettizer is not None and (global_step % args.palettize_refit == 0 or global_step == total_steps) \
+                and (args.palettize_freeze_after is None or global_step <= args.palettize_freeze_after):
             palettizer.refit()
 
         # Summed on the GPU, as the losses are: checked and logged without a sync per step.
@@ -998,12 +1032,12 @@ def main() -> None:
 
         if args.save_every and global_step % args.save_every == 0:
             check_gradients(global_step)
-            writer.save(global_step)
+            writer.save(global_step, pair_extra(global_step))
         if args.val_every and global_step % args.val_every == 0:
             run_validation(global_step)
 
     check_gradients(global_step)
-    writer.save(global_step)
+    writer.save(global_step, pair_extra(global_step))
     if global_step not in validated:
         run_validation(global_step)
     writer.wait()

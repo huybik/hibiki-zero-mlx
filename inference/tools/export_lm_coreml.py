@@ -1,7 +1,7 @@
 """Export a Hibiki-Zero LM step (`lm_step.py`), a phone student's or the 3B's, as compiled Core ML
 models for the Apple Neural Engine: fp16, one frame per call, the KV cache as state (iOS 18).
 
-    python -m inference.tools.export_lm_coreml MODEL_DIR OUT_DIR [--bits 6]
+    python -m inference.tools.export_lm_coreml MODEL_DIR OUT_DIR [--bits 6] [--audio-bits 6]
 
 MODEL_DIR is the model staged by `convert_mlx.py` in bf16. OUT_DIR becomes a model directory for
 the Swift runtime (`NeuralLM`): the main transformer and the text head (`lm-trunk.mlmodelc`, or
@@ -17,7 +17,8 @@ layers of its own weights chunks of slices, `lm-depformer-0.mlmodelc`, ..., name
 passing the next its keys, values and input embedding) and slice 0's table in
 `lm-depformer-embeddings.bin`. Mimi's decoder comes from `export_mimi_coreml.py`, as for any model
 directory. `--bits N` palettizes every model's weights to N bits (k-means, one table per 16 output
-channels); without it weights stay fp16.
+channels), `--audio-bits M` the audio head's to M instead (a 4-bit trunk under 6-bit slices,
+`training.student.palettize`'s parts); without them weights stay fp16.
 """
 
 from __future__ import annotations
@@ -108,7 +109,11 @@ def main() -> None:
     parser.add_argument("model_dir", type=Path, help="the student staged in bf16")
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--bits", type=int, choices=(4, 6), help="palettize to this many bits")
+    parser.add_argument("--audio-bits", type=int, choices=(4, 6), help="the audio head's bits, if not --bits")
     args = parser.parse_args()
+    if args.audio_bits and not args.bits:
+        parser.error("--audio-bits needs --bits")
+    audio_bits = args.audio_bits or args.bits
     args.out_dir.mkdir(parents=True, exist_ok=True)
     torch.set_grad_enabled(False)
     cfg, w = ls.load(args.model_dir)
@@ -118,7 +123,7 @@ def main() -> None:
     for name in (config["tokenizer_name"], config["mimi_name"]):
         shutil.copy(args.model_dir / name, args.out_dir / name)
     del config["moshi_name"]
-    lm_coreml: dict = {"bits": args.bits}
+    lm_coreml: dict = {"bits": args.bits, "audio_bits": audio_bits}
     if cfg.directions:
         ls.direction_rows(cfg, w).tofile(args.out_dir / "lm-direction.bin")
         lm_coreml["direction"] = list(cfg.directions)
@@ -143,7 +148,7 @@ def main() -> None:
         save_compiled(palettize(trunk, args.bits) if args.bits else trunk, args.out_dir / f"{name}.mlmodelc")
         del trunk
     top_k = config.get("lm_gen_config", {}).get("top_k")
-    lm_coreml |= export_audio_head(cfg, w, args.out_dir, args.bits, top_k=top_k)
+    lm_coreml |= export_audio_head(cfg, w, args.out_dir, audio_bits, top_k=top_k)
     config["lm_coreml"] = lm_coreml
     # Last: a directory whose config names a Core ML LM holds one.
     (args.out_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n")

@@ -46,8 +46,8 @@ require_gpu() {
   gpu_names="$(nvidia-smi --query-gpu=name --format=csv,noheader)"
   [[ -n "$gpu_names" && "$gpu_names" != *$'\n'* ]] || die "exactly one GPU is required"
   [[ "${gpu_names^^}" == *H100* || "${gpu_names^^}" == *H200* || "${gpu_names^^}" == *"RTX PRO 6000"* \
-     || "${gpu_names^^}" == *"RTX 5090"* ]] \
-    || die "an H100, H200, RTX PRO 6000 or RTX 5090 is required, got $gpu_names"
+     || "${gpu_names^^}" == *"RTX 5090"* || "${gpu_names^^}" == *A100* ]] \
+    || die "an H100, H200, RTX PRO 6000, RTX 5090 or A100 is required, got $gpu_names"
 }
 
 require_empty_dir() {
@@ -209,11 +209,13 @@ if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
     raise RuntimeError("exactly one CUDA GPU is required")
 name = torch.cuda.get_device_name(0)
 # The GPUs the trainer was checked on: Hopper (sm_90), and Blackwell's GB202 (sm_120) in the RTX
-# PRO 6000 and the RTX 5090.
-supported = {"H100": (9, 0), "H200": (9, 0), "RTX PRO 6000": (12, 0), "RTX 5090": (12, 0)}
+# PRO 6000 and the RTX 5090; Ampere's A100 (sm_80: Colab's, cloud-sft.md#colab) for the phone
+# students, in bf16 (no FP8 there).
+supported = {"H100": (9, 0), "H200": (9, 0), "RTX PRO 6000": (12, 0), "RTX 5090": (12, 0), "A100": (8, 0)}
 if not any(gpu in name.upper() and torch.cuda.get_device_capability(0) == capability
            for gpu, capability in supported.items()):
-    raise RuntimeError(f"an H100 or H200 (compute capability 9.0) or an RTX PRO 6000 or RTX 5090 (12.0) is required, got {name}")
+    raise RuntimeError(f"an H100 or H200 (compute capability 9.0), an RTX PRO 6000 or RTX 5090 (12.0) or an A100 (8.0)"
+                       f" is required, got {name}")
 if not torch.cuda.is_bf16_supported():
     raise RuntimeError("CUDA bf16 support is required")
 memory_gib = torch.cuda.get_device_properties(0).total_memory / 2**30

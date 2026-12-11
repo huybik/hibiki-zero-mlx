@@ -148,7 +148,13 @@ the export's own tables (`training/student/palettize.py`).
   full-precision weights (straight-through), restored before AdamW steps. Validation scores the
   palettized model; checkpoints hold the full-precision weights. Tables are refit at the start,
   every refit and after the last step, so a resume and the snap get the run's tables. ~6–9% of a
-  step (estimated) and a 4.2 GB full-precision copy on the heads student.
+  step (estimated) and a 4.2 GB full-precision copy on the heads student. For 4-bit QAT
+  (04_phone_student.md §4): `--palettize-audio-bits M` (the trunk, `palettize.TRUNK`, at N and the
+  audio part at M, as `export_lm_coreml.py --bits N --audio-bits M` splits its models) and
+  `--palettize-freeze-after S` (a multiple of the refit: no refit after S, so the weights settle on
+  16 fixed entries before the snap; every pair from S on holds the tables, read on resume and by
+  the snap's `--tables`). Checked on CPU only (tables by name, wrong bits refused, frozen snap ≠
+  refit); a run's first resume past S is its first GPU check.
 - **The finish's recipe** (both students; `restart.sh student-slices-pal6-5090` is the slices'):
   from the on-policy best, distilled from its own bf16 weights (`--teacher-weight` and
   `--teacher-config` the start's), `--palettize-bits 6 --palettize-refit 100 --park-states
@@ -158,7 +164,8 @@ the export's own tables (`training/student/palettize.py`).
   rose above the start's; constant-rate probes, mean KL over updates 1,001–1,200: 2e-6 0.00257
   (rising), 1e-6 0.00209 (flat), 5e-7 0.00193 (still falling).
 - **Snap**: `python -m training.student.palettize --weight CKPT --bits 6 --out SNAPPED` (on CUDA, as
-  training fits), then [To the phone](#to-the-phone). A snapped student exports without loss: every
+  training fits; `--audio-bits`, and `--tables runs/RUN/trainer_stepNNNNNN.pt` after a freeze), then
+  [To the phone](#to-the-phone). A snapped student exports without loss: every
   palettized weight read back from the compiled models equals the snapped one bit for bit (72 of
   the heads finish's 73; one group stores −0.0 for +0.0).
 - At 6 bits neither student's test chrF moved past noise, so the Neural Engine's agreement ranks the

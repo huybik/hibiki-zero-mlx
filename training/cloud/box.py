@@ -160,11 +160,11 @@ GRPO_RUNS: dict[str, list[str]] = {}
 
 
 def fetch_start(arguments: list[str]) -> None:
-    """What a run's arguments start it from (`from_pair`'s pair, `anchored`'s model), from the recovery repo, unless
-    weights/ has it."""
+    """What a run's arguments start it from (`from_pair`'s pair, `anchored`'s model, a phone student's cut and its
+    config), from the recovery repo, unless weights/ has it."""
     from huggingface_hub import hf_hub_download
 
-    for flag in ("--model-weight", "--optimizer-state", "--teacher-weight"):
+    for flag in ("--model-weight", "--optimizer-state", "--teacher-weight", "--config-path"):
         if flag not in arguments:
             continue
         path = Path(last_value(arguments, flag)[0])
@@ -406,11 +406,11 @@ def restore(run: str) -> None:
     print(f"restored {run} at pair {pair}, best {best}, {len(wanted)} files")
 
 
-def score(weight: Path, out: Path, seed: str) -> None:
-    """`eval.py` on a model as a run validates it: EVALS's sets (their repeat sets too) and batch size, the toggle's
-    config, `seed`; its metrics.json and predictions.csv in `out`."""
+def score(weight: Path, out: Path, seed: str, config: str = TOGGLE_CONFIG) -> None:
+    """`eval.py` on a model as a run validates it: EVALS's sets (their repeat sets too) and batch size, its config
+    (the toggle's, or a phone student's), `seed`; its metrics.json and predictions.csv in `out`."""
     hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *last_value(EVALS, "--eval-pairs"), "--checkpoint",
-         str(weight), "--config-path", TOGGLE_CONFIG, "--batch-size", *last_value(EVALS, "--eval-batch-size"),
+         str(weight), "--config-path", config, "--batch-size", *last_value(EVALS, "--eval-batch-size"),
          "--seed", seed, "--no-write-audio", "--out-dir", str(out)])
 
 
@@ -462,7 +462,7 @@ def average(run: str) -> None:
         ]
         hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
         for name, weight in (("final", models[-1]), ("average", averaged)):
-            score(weight, out / name, *last_value(arguments, "--seed"))
+            score(weight, out / name, *last_value(arguments, "--seed"), *last_value(arguments, "--config-path"))
     HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"{run}/average",
                           allow_patterns=["*.safetensors", "*/metrics.json", "*/predictions.csv"],
                           commit_message=f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")
