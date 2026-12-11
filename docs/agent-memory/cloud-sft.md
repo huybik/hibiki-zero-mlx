@@ -28,8 +28,8 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   pair; exit 3 then, 0 when the run ended), `grpo-profile START` (`grpo_profile.py` on GRPO's data, anchored to
   START, `nvidia-smi` beside it; one `PROFILE` line) and `validate MODEL...` (`validate.py` on `VALIDATION`'s caches
   as a run validates; a `VALIDATE` line each, to read a run on a newer cache) and `test MODEL... --name NAME` (the ship
-  gates' `eval.py` at seed 43 on `TESTS` and LAAL on FLEURS test, each model under its run's config, to the recovery
-  repo's `tests/NAME/`; compared on the Mac by `bootstrap.py`, [sft-evaluation](sft-evaluation.md#side-tools)). A fresh run's start (`--model-weight`, `--optimizer-state`,
+  gates' `eval.py --laal` at seed 43 on `TESTS`, each model under its run's config, to the recovery repo's
+  `tests/NAME/` as each ends; compared on the Mac by `bootstrap.py`, [sft-evaluation](sft-evaluation.md#side-tools)). A fresh run's start (`--model-weight`, `--optimizer-state`,
   `--teacher-weight`) comes from the recovery repo at its path under `weights/`.
 - A decay branch (`--schedule decay`) that ends in a segment is averaged there (`average`): its last 5 kept models
   (`--keep-checkpoints 5`, the plan's "last 3–5", 02_sft_recipe.md step 3), then `eval.py` scores the average and the

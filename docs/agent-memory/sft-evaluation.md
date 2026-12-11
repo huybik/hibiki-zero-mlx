@@ -119,7 +119,8 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
 - `inference/tools/gate.py` scores an MLX model directory (quantized or BF16) on pairs files with this scoring
   (`metrics.score_sets`) and `translate_rows`' sampling and input, one row at a time, on the Mac ([mlx-inference](mlx-inference.md#gates)).
 - `bootstrap.py A B` pairs two `eval.py` predictions.csv (`box.py test`'s): 1,000 shared resamples (seed 43) of each
-  set's chrF, the 95% interval of B − A per set, the 11 test sets' mean, each direction and the gates' real speech.
+  set's chrF, the 95% interval of B − A per set, the 11 test sets' mean (grpo1400 → 1800: +0.20, [−0.12, +0.51]),
+  each direction and the gates' real speech.
 - `validate.py` reports teacher-forced losses with BF16 weights on the validation streams of one
   cache, planned as `train.py` plans them, so it takes the other direction's cache as
   `--pair-cache-dir` ([sft-training](sft-training.md#target-timing)).

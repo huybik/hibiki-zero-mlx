@@ -34,9 +34,9 @@ cache: a run started before a validation cache changed is read on the new one th
 `grpo-profile` runs `grpo_profile.py` on GRPO's data (`GRPO_DATA`'s caches) from an SFT checkpoint, anchored to it as
 the run will be, with `nvidia-smi` sampled beside it, and prints its profile.json on one `PROFILE` line.
 
-`test` scores recovery-repo models for the ship gates (03_grpo_and_eval.md section 3): `eval.py` at seed 43 on TESTS,
-then with `--laal` on FLEURS test, each model under its run's own config; their metrics and predictions go on the
-recovery repo under tests/NAME/, a `TEST` JSON line each, for the paired bootstrap that compares them.
+`test` scores recovery-repo models for the ship gates (03_grpo_and_eval.md section 3): `eval.py` with `--laal` at
+seed 43 on TESTS, each model under its run's own config; each one's metrics and predictions go on the recovery repo
+under tests/NAME/ as it ends, a `TEST` JSON line each, for the paired bootstrap that compares them.
 """
 from __future__ import annotations
 
@@ -86,12 +86,13 @@ VALIDATION = [
     "--val-batches", "64",  # a fixed sample of each cache's batches: its loss moves in the third decimal
 ]
 # The ship gates' sets (03_grpo_and_eval.md section 3): FLEURS dev each way first (their repeat sets are the toggle's
-# gate), the 11 two-way test sets (7,015 rows), GigaSpeech 2's held-out test rows and the short turns.
+# gate), the 11 two-way test sets grpo1400's 45.48 is the mean of (7,015 rows; bootstrap.py's TEST_SETS), the noisy
+# EN->VI sets and the short turns.
 TESTS = [f"{E}/{name}.jsonl" for name in (
-    "fleurs-vi/dev", "fleurs-en/dev", "fleurs-vi/test", "fleurs-en/test", "multimed-vi/final",
-    *(f"{kind}/{corpus}" for kind in ("en-vi-val", "en-vi-val-noisy", "en-vi-val-en", "en-vi-val-en-noisy")
-      for corpus in ("cv27", "libriheavy")),
-    "giga-heldout/test", "giga-heldout/short", "yodas-en/short")]
+    "fleurs-vi/dev", "fleurs-en/dev", "fleurs-vi/test", "fleurs-en/test", "multimed-vi/select", "multimed-vi/final",
+    "giga-heldout/test", *(f"{kind}/{corpus}" for kind in ("en-vi-val", "en-vi-val-noisy", "en-vi-val-en",
+                                                           "en-vi-val-en-noisy") for corpus in ("cv27", "libriheavy")),
+    "giga-heldout/short", "yodas-en/short")]
 TEST_SEED = "43"  # the test sets' seed since grpo1400's (grpo.md#running)
 COMMON = SHARED + VALIDATION + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
 # restart.sh upstream-stable's data, the bench's.
@@ -460,9 +461,9 @@ def run_config(model: str) -> str:
 
 
 def test(models: list[str], name: str) -> None:
-    """Each model's ship-gate scores: `eval.py` at TEST_SEED on TESTS (a toggle model's FLEURS dev repeat sets too) at
-    the validation's batch of 64, then with `--laal` on FLEURS test at 16, as grpo1400's were measured; their
-    metrics.json and predictions.csv on the recovery repo under tests/NAME/<model>/{sets,laal}/."""
+    """Each model's ship-gate scores: `eval.py --laal` at TEST_SEED and batch 64 on TESTS (a toggle model's FLEURS dev
+    repeat sets too), as grpo1400's test sets were scored; its metrics.json and predictions.csv on the recovery repo
+    under tests/NAME/<model>/ as soon as it ends, so a later model's failure keeps them."""
     from huggingface_hub import HfApi, hf_hub_download
 
     missing = [path for path in TESTS if not (REPO_ROOT / path).is_file()]
@@ -473,17 +474,15 @@ def test(models: list[str], name: str) -> None:
         weight = hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored")
         config = run_config(model)
         tag = re.sub(r"\W+", "_", model).strip("_")
-        for part, pairs, extra in (("sets", TESTS, ["--batch-size", "64"]),
-                                   ("laal", TESTS[2:4], ["--batch-size", "16", "--laal"])):
-            result = out / tag / part
-            hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *pairs, "--checkpoint", weight,
-                 "--config-path", config, "--seed", TEST_SEED, "--no-write-audio", "--out-dir", str(result), *extra])
-            print("TEST " + json.dumps({"model": model, "config": config, "part": part,
-                                        "metrics": json.loads((result / "metrics.json").read_text())}), flush=True)
-    HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"tests/{name}",
-                          allow_patterns=["*/metrics.json", "*/predictions.csv"],
-                          commit_message=f"tests/{name}: the ship gates' scores of {len(models)} models")
-    print(f"test: {len(models)} models' scores on {RUN_REPO}/tests/{name}", flush=True)
+        result = out / tag
+        hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *TESTS, "--checkpoint", weight, "--config-path", config,
+             "--batch-size", "64", "--seed", TEST_SEED, "--laal", "--no-write-audio", "--out-dir", str(result)])
+        print("TEST " + json.dumps({"model": model, "config": config,
+                                    "metrics": json.loads((result / "metrics.json").read_text())}), flush=True)
+        HfApi().upload_folder(repo_id=RUN_REPO, folder_path=result, path_in_repo=f"tests/{name}/{tag}",
+                              allow_patterns=["metrics.json", "predictions.csv"],
+                              commit_message=f"tests/{name}: {model}'s ship-gate scores")
+        print(f"test: {model}'s scores on {RUN_REPO}/tests/{name}/{tag}", flush=True)
 
 
 def average(run: str) -> None:
