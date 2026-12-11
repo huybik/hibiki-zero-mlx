@@ -133,21 +133,26 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   | 135,000 | 41.04 | 41.49 / 44.10 | 67.64 / 63.36 | 3.374 / 2.158 | 4.7 / 3.0 s | 0.59 / 6.9 dB |
   | 144,000 | 41.62 | 41.90 / 45.12 | 63.07 / 64.40 | 3.379 / 2.149 | 4.3 / 1.7 s | 0.59 / 7.7 dB |
   | 153,000 | 41.49 | 42.20 / 44.96 | 62.06 / 67.02 | 3.393 / 2.154 | 4.3 / 2.5 s | 0.59 / 7.8 dB |
+  | 162,000 | 41.35 | 41.91 / 44.46 | 60.20 / 65.19 | 3.354 / 2.148 | 3.9 / 2.1 s | 0.60 / 7.6 dB |
+  | 171,000 | 41.20 | 42.09 / 43.45 | 67.69 / 64.58 | 3.384 / 2.146 | 3.9 / 2.9 s | 0.62 / 7.3 dB |
 
   The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3 at 81,000), then swings between 57.9 and 68.2; the mean,
   flat near 40.4 to 54,000, rises from 63,000 (41.62 at 144,000; the FLEURS pair 43.58 at 153,000), the teacher-forced
   EN→VI loss falling with it (2.149 at 144,000). The Vietnamese repeat output's HNR (its new targets are YouTube's, under `clean` alone; Tier 2 gates
-  them for the decay) moves between 6.9 and 8.5 dB.
+  them for the decay) moves between 6.9 and 8.5 dB. From 144,000 the mean stays within 41.2–41.6, and the epoch
+  stopped at 171,000 of 271,749 (user, 2026-12-11: "start decay now on it as the current run plateau"): its app
+  stopped after that validation (309 s) at 08:41 +07, the 162,000 and 171,000 pairs left on the Hub.
   Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
-  decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
-  - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749
-    constant updates since upstream's model), seed 55, on the plan's Tier 2 (`curation_anneal.parquet`,
-    [curation](curation.md)), a 0.3 single-row share ([short-turns](short-turns.md)), pairs every 5,000, validations
-    every 10,000, then averaged (above). Its rows, loaded from the manifests on the Mac as `train.py` loads them
-    (2026-12-11): 2,396,009, 5,083 source h (EN→VI 2,480 + 124 repeat, VI→EN 2,362 + 118), ~1 epoch at the 40k
-    run's 57 rows an update.
+  decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"):
+  - `upstream_40k_decay`: the 171,000 pair to 0 as 1 − sqrt over one pass of `curation_decay.parquet` (Tier 2, and
+    the rows the epoch had not reached and every short turn that Tier 2's gates keep but its quota: [decay-data](decay-data.md)),
+    6,682,451 rows, 13,057 source h, ~100,000–117,000 updates; seed 55, a 0.3 single-row share
+    ([short-turns](short-turns.md)), pairs and validations every 5,000 on the
+    essentials ([sft-evaluation](sft-evaluation.md)), then averaged (above). Its start, scored as it validates, by
+    `modal_app.py::score` ([decay-data](decay-data.md#state)). It launches on the user's word alone (2026-12-11:
+    "dont launch the full decay run until i approve").
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
-    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, the 11 sets and the short two, a 0.3 single-row share:
+    `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, `EVALS`' four sets, a 0.3 single-row share:
     [short-turns](short-turns.md)), sized by a `grpo-profile` on the H200 with that data (`GRPO_SIZES`' profile
     planned a 0.1 share; `grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
 ## State

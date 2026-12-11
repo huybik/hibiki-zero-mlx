@@ -55,8 +55,9 @@ evaluation had missed a phone student speaking in a voice unlike the speaker's
   ([curation](curation.md#audio)) and, since 2026-12-11, `score`, a batch of translations at once with their HNR on
   the GPU (`hnr_db_batch`): against one clip at a time in float32 on 48 rows, `speaker_sim` |diff| median 0.0006, max
   0.011, HNR the same; the sources' embeddings stay float32, one clip each, cached.
-- Cost: scoring takes ~0.08 s a row on the M4 Pro's GPU; source embeddings are cached for the
-  process. The validation also decodes every row's speech up to its end frame (`decode_wavs`):
+- Cost: scoring took ~0.08 s a row on the M4 Pro's GPU one at a time; batched, 48 rows with their sources' first
+  embeddings take 5.1 s on MPS (6.2 one at a time) and 11.4 s on the CPU (8.2), not timed alone on CUDA. Source
+  embeddings are cached for the process. The validation also decodes every row's speech up to its end frame (`decode_wavs`):
   on CUDA in length-sorted batches of 8 rows (`generation.MIMI_DECODE_CHUNK_CUDA`), each
   padded only to its group's longest, the same audio as each row alone (Mimi is causal; 8 rows
   of a validation batch 857 → 244 ms on the RTX 5090, [sft-speed](sft-speed.md#fast-path));
