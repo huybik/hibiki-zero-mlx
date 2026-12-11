@@ -49,7 +49,9 @@ listed() {
 # gone, the CLI's first print would fail before the stop.
 release() {
   trap '' INT TERM HUP PIPE
-  pkill -P $$ 2> /dev/null || true
+  local children
+  children=$(pgrep -P $$ || true)
+  [[ -z $children ]] || kill $children 2> /dev/null || true
   rm -f "$secrets" "$output"
   [[ -n $asked ]] || return 0
   local try state warning
@@ -129,15 +131,15 @@ with open("/root/job.log", "ab") as log:
     log.write(end.encode())
 print(end, end="", flush=True)
 PY
-exec_pid=$!
 overdue() {
   if ((SECONDS > limit + 1800)); then
     echo "colab session $session: no end of the job $((SECONDS / 60)) min on; see /root/job.log" >&2
     exit 1
   fi
 }
-# tee's end (all of the output is in $output); `wait` on it would wait for the exec too, past the deadline
-while kill -0 "$exec_pid" 2> /dev/null; do
+# The exec's and tee's end (the script's one running job: no pause runs here), checked against the deadline: `wait` would
+# wait for a silent exec past it, and tee alone ends with a gone reader before the exec does.
+while [[ -n $(jobs -rp) ]]; do
   overdue
   pause 10
 done
