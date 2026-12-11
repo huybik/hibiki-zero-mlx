@@ -36,7 +36,8 @@ the run will be, with `nvidia-smi` sampled beside it, and prints its profile.jso
 
 `test` scores recovery-repo models for the ship gates (03_grpo_and_eval.md section 3): `eval.py` with `--laal` at
 seed 43 on TESTS, each model under its run's own config; each one's metrics and predictions go on the recovery repo
-under tests/NAME/ as it ends, a `TEST` JSON line each, for the paired bootstrap that compares them.
+under tests/NAME/ as it ends (predictions on the restricted repo), a `TEST` JSON line each, for the paired bootstrap
+that compares them.
 """
 from __future__ import annotations
 
@@ -448,6 +449,19 @@ def validate(models: list[str]) -> None:
             print("VALIDATE " + json.dumps({"model": model, **json.loads(result.read_text())}), flush=True)
 
 
+def put_scores(folder: Path, path: str, models: list[str], message: str) -> None:
+    """A scored folder to PATH: its `models` patterns and metrics.json on the public recovery repo, its
+    predictions.csv on the restricted one, since they hold giga-heldout's rows, whose text GigaSpeech 2's terms keep
+    private (short-turns.md#evaluation)."""
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    api.upload_folder(repo_id=RUN_REPO, folder_path=folder, path_in_repo=path,
+                      allow_patterns=[*models, "metrics.json", "*/metrics.json"], commit_message=message)
+    api.upload_folder(repo_id=RESTRICTED_REPO, repo_type="dataset", folder_path=folder, path_in_repo=path,
+                      allow_patterns=["predictions.csv", "*/predictions.csv"], commit_message=message)
+
+
 def run_config(model: str) -> str:
     """The config a recovery-repo model's run trained with: its arguments' last `--config-path`, else the trainer's
     default (upstream's config.json), under this repo's weights/."""
@@ -461,36 +475,36 @@ def run_config(model: str) -> str:
 
 
 def test(models: list[str], name: str) -> None:
-    """Each model's ship-gate scores: `eval.py --laal` at TEST_SEED and batch 64 on TESTS (a toggle model's FLEURS dev
-    repeat sets too), as grpo1400's test sets were scored; its metrics.json and predictions.csv on the recovery repo
-    under tests/NAME/<model>/ as soon as it ends, so a later model's failure keeps them."""
-    from huggingface_hub import HfApi, hf_hub_download
+    """Each model's ship-gate scores: `eval.py --laal` on TESTS (a toggle model's FLEURS dev repeat sets too) at
+    grpo1400's test seed and batch of 64, so grpo1400 scored in the same call is the reference; its scores under
+    tests/NAME/<model>/ (`put_scores`) as soon as it ends, so a later model's failure keeps them. Every model and
+    config is fetched first: a wrong path fails before the first hour of scoring."""
+    from huggingface_hub import hf_hub_download
 
     missing = [path for path in TESTS if not (REPO_ROOT / path).is_file()]
     if missing:
         raise RuntimeError(f"no {', '.join(missing)}: box.py prepare fetches them")
     out = REPO_ROOT / "runs" / "tests" / name
-    for model in models:
-        weight = hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored")
-        config = run_config(model)
+    scored = [(model, hf_hub_download(RUN_REPO, model, local_dir=REPO_ROOT / "runs" / "scored"), run_config(model))
+              for model in models]
+    for model, weight, config in scored:
         tag = re.sub(r"\W+", "_", model).strip("_")
         result = out / tag
         hub([PYTHON, "-m", "training.finetune.eval", "--pairs", *TESTS, "--checkpoint", weight, "--config-path", config,
              "--batch-size", "64", "--seed", TEST_SEED, "--laal", "--no-write-audio", "--out-dir", str(result)])
         print("TEST " + json.dumps({"model": model, "config": config,
                                     "metrics": json.loads((result / "metrics.json").read_text())}), flush=True)
-        HfApi().upload_folder(repo_id=RUN_REPO, folder_path=result, path_in_repo=f"tests/{name}/{tag}",
-                              allow_patterns=["metrics.json", "predictions.csv"],
-                              commit_message=f"tests/{name}: {model}'s ship-gate scores")
-        print(f"test: {model}'s scores on {RUN_REPO}/tests/{name}/{tag}", flush=True)
+        put_scores(result, f"tests/{name}/{tag}", [], f"tests/{name}: {model}'s ship-gate scores")
+        print(f"test: {model}'s scores under tests/{name}/{tag} (predictions on {RESTRICTED_REPO})", flush=True)
 
 
 def average(run: str) -> None:
     """A finished decay branch's last AVERAGED models averaged (`training.finetune.average`), it and the final model
     scored by `eval.py` as the run validates (its sets, batch size and seed), and both scores and the average put on
-    the recovery repo under RUN/average/ (02_sft_recipe.md step 3): the better one goes on to GRPO. Models missing
-    locally (after a preemption in the last saves) are fetched from the recovery repo's checkpoints/."""
-    from huggingface_hub import HfApi, hf_hub_download
+    the recovery repo under RUN/average/ (`put_scores`: predictions on the restricted one; 02_sft_recipe.md step 3): the
+    better one goes on to GRPO. Models missing locally (after a preemption in the last saves) are fetched from the
+    recovery repo's checkpoints/."""
+    from huggingface_hub import hf_hub_download
 
     files = hub_files(run)
     if any(path.startswith("average/") for path in files):
@@ -516,10 +530,10 @@ def average(run: str) -> None:
         hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
         for name, weight in (("final", models[-1]), ("average", averaged)):
             score(weight, out / name, *last_value(arguments, "--seed"), *last_value(arguments, "--config-path"))
-    HfApi().upload_folder(repo_id=RUN_REPO, folder_path=out, path_in_repo=f"{run}/average",
-                          allow_patterns=["*.safetensors", "*/metrics.json", "*/predictions.csv"],
-                          commit_message=f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")
-    print(f"average: {averaged.name} and its scores on {RUN_REPO}/{run}/average", flush=True)
+    put_scores(out, f"{run}/average", ["*.safetensors"],
+               f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")
+    print(f"average: {averaged.name} and its scores on {RUN_REPO}/{run}/average (predictions on {RESTRICTED_REPO})",
+          flush=True)
 
 
 def segment(run: str, hours: float) -> int:

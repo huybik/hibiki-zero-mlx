@@ -33,8 +33,9 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   `--teacher-weight`) comes from the recovery repo at its path under `weights/`.
 - A decay branch (`--schedule decay`) that ends in a segment is averaged there (`average`): its last 5 kept models
   (`--keep-checkpoints 5`, the plan's "last 3–5", 02_sft_recipe.md step 3), then `eval.py` scores the average and the
-  final model as the run validates (its sets with their repeat sets, batch 256, its seed), and the average, both
-  `metrics.json` and `predictions.csv` go up to `RUN/average/`. `hf_sync` keeps `max(2, keep_checkpoints)` completed
+  final model as the run validates (its sets with their repeat sets, batch 256, its seed), and the average and both
+  `metrics.json` go up to `RUN/average/`, both `predictions.csv` to the restricted repo's (`put_scores`: they hold
+  `giga-heldout/short`'s rows, private by GigaSpeech 2's terms). `hf_sync` keeps `max(2, keep_checkpoints)` completed
   models on the Hub (2 trainers), and `average` fetches any missing locally, so preemptions in the last saves still average.
 - `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
   `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`

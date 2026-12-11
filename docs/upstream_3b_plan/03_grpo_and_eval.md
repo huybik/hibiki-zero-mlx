@@ -87,8 +87,8 @@ Score the winning GRPO checkpoint alongside the current shipping baseline (`rele
 1,000 resamples; each clip evaluated under its explicit direction toggle), and archive raw outputs
 to `/Volumes/data/hibiki-zero-evals/` before releasing the machine: `box.py test <GRPO best>
 grpo_twoway/best/best_step001400.safetensors --name NAME` on an HF Jobs H200 (each under its run's config; `grpo1400` as
-its run saved it), then `python -m training.finetune.bootstrap` on the two
-`tests/NAME/<model>/predictions.csv` on the Mac.
+its run saved it), then `python -m training.finetune.bootstrap <grpo1400's> <the GRPO best's>`
+on their `tests/NAME/<model>/predictions.csv` (on the restricted repo: GigaSpeech 2's rows) on the Mac.
 
 | Gate | Benchmark / set | Reference (`grpo1400` / `40k_rep` 171k) | Pass criterion |
 |---|---|---:|---|

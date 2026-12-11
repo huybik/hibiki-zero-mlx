@@ -6,6 +6,8 @@ where the interval's low end is above 0.
 
   python -m training.finetune.bootstrap A/predictions.csv B/predictions.csv [--out-json PATH]
 
+A is the reference (grpo1400), B the candidate: the gates read B - A.
+
 Runs on the Mac (numpy and sacrebleu, seconds): `box.py test` puts the predictions on the recovery repo.
 """
 from __future__ import annotations
@@ -97,6 +99,7 @@ def main() -> None:
     parser.add_argument("b", type=Path, help="the candidate's predictions.csv")
     parser.add_argument("--out-json", type=Path)
     args = parser.parse_args()
+    print(f"A (reference): {args.a}\nB (candidate): {args.b}")
     result = compare(read(args.a), read(args.b))
     print(f"{'':32} {'A':>7} {'B':>7} {'B-A':>7}  95% interval     B-A<=0")
     for line in result:
