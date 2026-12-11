@@ -17,12 +17,14 @@
 # killed by signal N: 256 - N).
 #
 #   training/cloud/colab_job.sh GPUS COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL...
+#     | test MODEL... --name NAME
 #
 # HOURS is hf_job.sh's TIMEOUT_HOURS, the hours a segment gets with its setup and final sync: at least 2 (hf_job.sh
 # keeps 1 h back and its setup takes ~25 min), at most 23, so its final upload is done before Colab's 24 h.
 set -euo pipefail
 if [[ $# -lt 5 ]] || ! awk -v h="$3" 'BEGIN { exit !(h + 0 >= 2 && h + 0 <= 23) }'; then
   echo "usage: colab_job.sh GPUS COMMIT HOURS segment RUN | grpo-profile START [-- ARGS] | validate MODEL..." \
+    "| test MODEL... --name NAME" \
     "(HOURS in [2, 23])" >&2
   exit 2
 fi

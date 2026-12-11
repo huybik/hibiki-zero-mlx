@@ -85,7 +85,10 @@ GRPO_DATA (40k Tier 1 + REPEAT_40K + --room-share 0.5 + --single-row-share 0.3 +
 Score the winning GRPO checkpoint alongside the current shipping baseline (`release/twoway_grpo1400/`)
 **in one evaluation protocol and one input-level stage** (`eval.py`, seed 43, paired bootstrap with
 1,000 resamples; each clip evaluated under its explicit direction toggle), and archive raw outputs
-to `/Volumes/data/hibiki-zero-evals/` before releasing the machine.
+to `/Volumes/data/hibiki-zero-evals/` before releasing the machine: `box.py test <GRPO best>
+grpo_twoway/best/best_step001400.safetensors --name NAME` on an HF Jobs H200 (each under its run's config; `grpo1400` as
+its run saved it), then `python -m training.finetune.bootstrap <grpo1400's> <the GRPO best's>`
+on their `tests/NAME/<model>/predictions.csv` on the Mac (on the restricted repo, a dataset: GigaSpeech 2's rows).
 
 | Gate | Benchmark / set | Reference (`grpo1400` / `40k_rep` 171k) | Pass criterion |
 |---|---|---:|---|
