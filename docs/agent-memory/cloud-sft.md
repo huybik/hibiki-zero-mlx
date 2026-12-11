@@ -146,11 +146,23 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"):
   - `upstream_40k_decay`: the 171,000 pair to 0 as 1 − sqrt over one pass of `curation_decay.parquet` (Tier 2, and
     the rows the epoch had not reached and every short turn that Tier 2's gates keep but its quota: [decay-data](decay-data.md)),
-    6,682,451 rows, 13,057 source h, ~100,000–117,000 updates; seed 55, a 0.3 single-row share
+    6,682,451 rows, 13,057 source h, 1,193,314 streams in 103,198 updates; seed 55, a 0.3 single-row share
     ([short-turns](short-turns.md)), pairs and validations every 5,000 on the
     essentials ([sft-evaluation](sft-evaluation.md)), then averaged (above). Its start, scored as it validates, by
-    `modal_app.py::score` ([decay-data](decay-data.md#state)). It launches on the user's word alone (2026-12-11:
-    "dont launch the full decay run until i approve").
+    `modal_app.py::score` ([decay-data](decay-data.md#state)). Launched on the user's word (2026-12-11: "i updated
+    main, launch the job from it") at main's `c609c987` (#294's loading and averaging) on HF Jobs `h200`, job
+    `6b1b6ac37e960a4a63364810`, `--timeout 16h`, at 10:15 +07; it trained from 10:48 at 0.353 s an update (the
+    epoch's last on Modal's H100: 0.367), its first losses and gradient norms the epoch's last (2.07–2.19 against
+    2.185, 6.0–6.4 against 6.32). A validation takes 149 s. Its validations (FLEURS dev, the short sets, the repeat
+    sets; chrF / end offset, empty turns where any; the teacher-forced loss on 64 batches of each cache, the start's
+    on the epoch's batches):
+
+    | Update | FLEURS-vi | FLEURS-en | `giga-heldout/short` | `yodas-en/short` | Repeat VI / EN | Teacher-forced VI→EN / EN→VI |
+    |---|---|---|---|---|---|---|
+    | 0 (the 171,000 pair) | 41.96 / 4.2 s | 43.94 / 3.3 s | 62.59 / 3.1 s, 1 | 40.00 / 4.2 s, 7 | 65.21 / 65.22 | 3.3843 / 2.1456 |
+    | 5,000 | 42.05 / 3.5 s | 44.74 / 2.8 s | 60.72 / 2.5 s, 1 | 42.03 / 2.6 s, 1 | 60.06 / 67.26 | 3.4031 / 2.1489 |
+
+    Raw lines in `/Volumes/data/hibiki-zero-evals/hf-upstream_40k_decay-2026-12-11/`.
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
     `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, `EVALS`' four sets, a 0.3 single-row share:
     [short-turns](short-turns.md)), sized by a `grpo-profile` on the H200 with that data (`GRPO_SIZES`' profile
