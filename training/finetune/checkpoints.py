@@ -205,7 +205,8 @@ class CheckpointWriter:
             return [self._host(item, (*key, index)) for index, item in enumerate(value)]
         return value
 
-    def save(self, step: int) -> None:
+    def save(self, step: int, extra: dict[str, Any] | None = None) -> None:
+        """The model and AdamW at `step` (and `extra`'s entries in the trainer file), written in the background."""
         self.wait()
         model_path = self.out_dir / f"model_step{step:06d}.safetensors"
         trainer_path = self.out_dir / f"trainer_step{step:06d}.pt"
@@ -219,6 +220,7 @@ class CheckpointWriter:
             "step": step,
             "optimizer": optimizer_state,
             "model": model_path.name,
+            **(extra or {}),
             "args": {
                 key: str(value) if isinstance(value, Path) else value
                 for key, value in vars(self.args).items()
@@ -268,6 +270,12 @@ def load_newest_pair(model: Any, optimizer: Any, out_dir: Path, device: torch.de
     _states_to(optimizer, device)
     print(f"Resumed step {step} from {repo_display_path(trainer_path)}")
     return step
+
+
+def pair_entry(out_dir: Path, step: int, key: str) -> Any:
+    """Entry `key` of the trainer file of `out_dir`'s pair at `step` (its AdamW states not read), or None."""
+    checkpoint = torch.load(out_dir / f"trainer_step{step:06d}.pt", map_location="cpu", mmap=True, weights_only=False)
+    return checkpoint.get(key)
 
 
 def load_optimizer_state(optimizer: Any, trainer_path: Path, model_weight: Path, device: torch.device) -> int:

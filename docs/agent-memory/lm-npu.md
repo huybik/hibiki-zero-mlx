@@ -65,7 +65,7 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
   `lm-depformer.mlmodelc` (`DepformerStep`, `depformer_top_k` recorded in `lm_coreml`) and slice
   0's table in `lm-depformer-embeddings.bin`; past 24 layers of distinct weight sets, chunks of
   slices named in `lm_coreml.depformer`, each passing the next its keys, values and input
-  embedding ([The 3B](#the-3b)). `--bits` (4 or 6) palettizes weights over
+  embedding ([The 3B](#the-3b)). `--bits` (4 or 6; `--audio-bits` the audio head's apart) palettizes weights over
   65,536 elements by k-means (every heads-student weight is over 1M; a 512-wide slice's are not, so
   the threshold was 1M until 2026-11-27), one table of 2^N entries per 16 output channels: trunk
   1,958 → 738 MB (491 MB at 4 bits), heads 134 → 51 MB. It takes ~15 min on one core. Compute plan
@@ -291,6 +291,6 @@ release `weights/release/twoway_grpo1400/`). Records: `/Volumes/data/hibiki-zero
   ([swift-runtime](swift-runtime.md#mimis-encoder)); the LM's host part beside the GPU encode
   (5–6 ms; CPU clock bound, 2026-11-26).
 - 4-bit trunk (~491 MB on 14L, ~881 MB on 28L) needs QAT (`--palettize-bits 4`; plain 4-bit PTQ lost −4.1 chrF and
-  −9.6% All-16 NPU agreement, [student-heads](student-heads.md#neural-engine-agreement)): add `--trunk-bits` /
-  `--depformer-bits` to `export_lm_coreml.py` (and `palettize.py`) and follow [04_phone_student](../upstream_3b_plan/04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)
+  −9.6% All-16 NPU agreement, [student-heads](student-heads.md#neural-engine-agreement)): `--audio-bits` here and
+  `--palettize-audio-bits` / `--palettize-freeze-after` in training ([phone-student](phone-student.md#palettization)); follow [04_phone_student](../upstream_3b_plan/04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)
   / [05_3b_on_phone](../upstream_3b_plan/05_3b_on_phone.md) (9-step depformer fusion + 4-bit QAT for direct 3B).

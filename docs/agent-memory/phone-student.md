@@ -139,7 +139,9 @@ the export's own tables (`training/student/palettize.py`).
 
 - **The export**: every weight over 2^16 elements gets one k-means table of 2^N entries per 16
   output channels (rows of the torch weight; `convert_mlx.py` keeps the rows in order). A weight
-  whose every 16 rows hold at most 2^N values comes back exact.
+  whose every 16 rows hold at most 2^N values comes back exact. It also palettizes the slices' input
+  tables in the depformer graph (`depformer_emb.K` as [dim, card], `palettize.exported`), which
+  training left out until 2026-12-11: the slices releases met those 6-bit tables untrained.
 - **`fit`**: entries spread as the density's cube root over 1,024 equal-count bins, then 10 Lloyd
   iterations on each group's sorted values (float64 prefix sums: deterministic on a device). Its
   error is 0.94–1.07 times the export's k-means at 6 bits and 0.93–0.97 at 4.
@@ -148,7 +150,12 @@ the export's own tables (`training/student/palettize.py`).
   full-precision weights (straight-through), restored before AdamW steps. Validation scores the
   palettized model; checkpoints hold the full-precision weights. Tables are refit at the start,
   every refit and after the last step, so a resume and the snap get the run's tables. ~6–9% of a
-  step (estimated) and a 4.2 GB full-precision copy on the heads student.
+  step (estimated) and a 4.2 GB full-precision copy on the heads student. For 4-bit QAT
+  (04_phone_student.md §4): `--palettize-audio-bits M` (the trunk, `palettize.TRUNK`, at N and the
+  audio part at M, as `export_lm_coreml.py --bits N --audio-bits M` splits its models) and
+  `--palettize-freeze-after S` (a multiple of the refit: no refit after S, so the weights settle on
+  16 fixed entries before the snap; every pair from S on holds the tables, read on resume and by
+  the snap's `--tables`, which refuses a checkpoint named before S). CPU-checked; a run's first resume past S is its first GPU check.
 - **The finish's recipe** (both students; `restart.sh student-slices-pal6-5090` is the slices'):
   from the on-policy best, distilled from its own bf16 weights (`--teacher-weight` and
   `--teacher-config` the start's), `--palettize-bits 6 --palettize-refit 100 --park-states
@@ -158,7 +165,8 @@ the export's own tables (`training/student/palettize.py`).
   rose above the start's; constant-rate probes, mean KL over updates 1,001–1,200: 2e-6 0.00257
   (rising), 1e-6 0.00209 (flat), 5e-7 0.00193 (still falling).
 - **Snap**: `python -m training.student.palettize --weight CKPT --bits 6 --out SNAPPED` (on CUDA, as
-  training fits), then [To the phone](#to-the-phone). A snapped student exports without loss: every
+  training fits; `--audio-bits`, and `--tables runs/RUN/trainer_stepNNNNNN.pt` after a freeze), then
+  [To the phone](#to-the-phone). A snapped student exports without loss: every
   palettized weight read back from the compiled models equals the snapped one bit for bit (72 of
   the heads finish's 73; one group stores −0.0 for +0.0).
 - At 6 bits neither student's test chrF moved past noise, so the Neural Engine's agreement ranks the
