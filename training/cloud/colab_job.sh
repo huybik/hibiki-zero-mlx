@@ -82,8 +82,9 @@ allocate() {
   local gpu reply
   for gpu in ${gpus//,/ }; do
     asked=1
-    # deaf to the terminal's signals: one in mid-request would leave a VM assigned and not yet named
-    if reply=$( (trap '' INT HUP; exec colab new -s "$session" --gpu "$gpu" < /dev/null) 2>&1); then
+    # deaf to the signals a terminal or `kill %1` sends the whole group: one in mid-request would leave a VM assigned
+    # and not yet named
+    if reply=$( (trap '' INT HUP TERM; exec colab new -s "$session" --gpu "$gpu" < /dev/null) 2>&1); then
       allocated=$gpu
       return 0
     fi
@@ -98,7 +99,7 @@ allocate() {
 until allocate; do
   pause 120
 done
-# from the CLI's own record of the session (its listing may lag the assignment)
+# from the CLI's own record of the session, written by `colab new`
 endpoint=$(python3 -c 'import json, os, sys
 print(json.load(open(os.path.expanduser("~/.config/colab-cli/sessions.json")))[sys.argv[1]]["endpoint"])' "$session" \
   2> /dev/null || true)
@@ -135,11 +136,11 @@ overdue() {
     exit 1
   fi
 }
+# tee's end (all of the output is in $output); `wait` on it would wait for the exec too, past the deadline
 while kill -0 "$exec_pid" 2> /dev/null; do
   overdue
   pause 10
 done
-wait "$exec_pid" || true
 
 # The job's end, from the exec's output, else from the VM: its log's last line, RUNNING while the job's shell is
 # there ([b]: not this probe's own), IDLE when neither is.
@@ -172,5 +173,6 @@ while [[ -z $end ]]; do
       pause 60 ;;
   esac
 done
-echo "$end"
+trap '' PIPE  # the job's status, not 143, when the output's reader is gone
+echo "$end" || true
 exit "${end##* }"
