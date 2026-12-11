@@ -9,6 +9,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
 - The user (2026-12-09): "optimize ... training on h100, can use credits here if need
   https://research-crafter.com/p/connect/credits. then start full training on new data on hugging face and modal
   with best config"; spend approved for the speed loop (≤ $45), the manifest pass and the full run on the rest.
+  2026-12-11: "help me optimize grpo then do full grpo run", up to $25 of Modal for GRPO's speed loop (it took ~$13).
 - Research Crafter's `connect` project shares two compute accounts (`CRAFTER_PROJECT=connect crafter credits`):
   Modal, $230 (`~/.modal.toml` profile `connect`, workspace bik-huynguyen; ~35 H100-h at list price) and HF Jobs,
   $150 (huybik's token, `.env`'s `HF_TOKEN`; H200 $5/h, ~30 h). Launches outside Crafter's Lush spend the same
@@ -26,7 +27,8 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   `segment RUN --hours H` (restore the run from its recovery prefix as docs/finetune.md's replacement pod does,
   `h100.sh run`, or `h100.sh grpo` for a `GRPO_RUNS` name, SIGTERM after H hours so the final sync uploads the newest
   pair; exit 3 then, 0 when the run ended), `grpo-profile START` (`grpo_profile.py` on GRPO's data, anchored to
-  START, `nvidia-smi` beside it; one `PROFILE` line) and `validate MODEL...` (`validate.py` on `VALIDATION`'s caches
+  START, `nvidia-smi` beside it; one `PROFILE` line), `grpo-bench RUN` (a `GRPO_RUNS` run's command for two windows,
+  one `GRPO_BENCH` line: [grpo-speed](grpo-speed.md#the-bench)) and `validate MODEL...` (`validate.py` on `VALIDATION`'s caches
   as a run validates; a `VALIDATE` line each, to read a run on a newer cache) and `test MODEL... --name NAME` (the ship
   gates' `eval.py --laal` at seed 43 on `TESTS`, each model under its run's config, to the recovery repo's
   `tests/NAME/` as each ends; compared on the Mac by `bootstrap.py`, [sft-evaluation](sft-evaluation.md#side-tools)). A fresh run's start (`--model-weight`, `--optimizer-state`,
@@ -35,12 +37,11 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   (`--keep-checkpoints 5`, the plan's "last 3–5", 02_sft_recipe.md step 3), then `eval.py` scores the average and the
   final model as the run validates (its sets with their repeat sets, batch 256, its seed), and the average and both
   `metrics.json` go up to `RUN/average/`, both `predictions.csv` to the restricted repo's (`put_scores`: they hold
-  `giga-heldout/short`'s rows, private by GigaSpeech 2's terms). `upstream_40k_decay` runs `c609c987`, from before:
-  its average's predictions land on the public repo, to be moved by hand. `hf_sync` keeps `max(2, keep_checkpoints)` completed
+  `giga-heldout/short`'s rows, private by GigaSpeech 2's terms). `hf_sync` keeps `max(2, keep_checkpoints)` completed
   models on the Hub (2 trainers), and `average` fetches any missing locally, so preemptions in the last saves still average.
 - `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
   `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`
-  (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code)
+  (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code), `grpo_bench_run` (`H200`, the same code)
   and `segment` (`H100!`, a clone of the run's commit, its codes on an 800 GiB local disk). `train --hours H` sets a
   deadline H hours on, the budget's: a segment runs to 22.5 h or the deadline and spawns the next while an hour is
   left, and a preempted one (Modal restarts it on the same input) keeps the deadline. Its CPU and memory are
@@ -184,20 +185,25 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
     main, launch the job from it") at main's `c609c987` (#294's loading and averaging) on HF Jobs `h200`, job
     `6b1b6ac37e960a4a63364810`, `--timeout 16h`, at 10:15 +07; it trained from 10:48 at 0.353 s an update (the
     epoch's last on Modal's H100: 0.367), its first losses and gradient norms the epoch's last (2.07–2.19 against
-    2.185, 6.0–6.4 against 6.32). A validation takes 149 s. Its validations (FLEURS dev, the short sets, the repeat
-    sets; chrF / end offset, empty turns where any; the teacher-forced loss on 64 batches of each cache, the start's
-    on the epoch's batches):
+    2.185, 6.0–6.4 against 6.32). It ended at 21:37 (0.339–0.360 s an update), averaged and scored by 21:43.
+    Its validations are in Connect's T83: the FLEURS pair 42.95 at the start, 44.0–44.9 from 60,000 (best 44.87 at
+    100,000), end offsets down on every set, `fleurs-vi/dev/repeat` 65.21 → 56.8–64.5 (under the gate's 60 at
+    the end), `fleurs-en/dev/repeat` held. `average`'s scores of the final and the average of its last 5 (T84;
+    chrF / end offset, empty turns where any):
 
-    | Update | FLEURS-vi | FLEURS-en | `giga-heldout/short` | `yodas-en/short` | Repeat VI / EN | Teacher-forced VI→EN / EN→VI |
-    |---|---|---|---|---|---|---|
-    | 0 (the 171,000 pair) | 41.96 / 4.2 s | 43.94 / 3.3 s | 62.59 / 3.1 s, 1 | 40.00 / 4.2 s, 7 | 65.21 / 65.22 | 3.3843 / 2.1456 |
-    | 5,000 | 42.05 / 3.5 s | 44.74 / 2.8 s | 60.72 / 2.5 s, 1 | 42.03 / 2.6 s, 1 | 60.06 / 67.26 | 3.4031 / 2.1489 |
+    | Model | FLEURS-vi | FLEURS-en | `giga-heldout/short` | `yodas-en/short` | Repeat VI / EN |
+    |---|---|---|---|---|---|
+    | Final, 103,198 | 43.44 / 3.2 s | 46.14 / 2.0 s | 67.04 / 2.6 s, 2 | 42.50 / 3.2 s, 3 | 59.11 / 68.29 |
+    | Average of 85,000–103,198 | 43.60 / 3.6 s | 44.88 / 2.0 s | 67.01 / 2.6 s, 2 | 43.48 / 3.2 s, 3 | 59.46 / 66.38 |
 
-    Raw lines in `/Volumes/data/hibiki-zero-evals/hf-upstream_40k_decay-2026-12-11/`.
+    The final won the FLEURS pair, 44.79 against 44.24 (FLEURS-en +1.25, [+0.54, +2.03] by `bootstrap.py`; the rest
+    within noise): GRPO starts from `upstream_40k_decay/checkpoints/model_step103198.safetensors`. Under `c609c987`
+    their predictions went up to the public repo; moved to the restricted repo by hand (2026-12-11). Raw lines, the
+    job's log and the scores in `/Volumes/data/hibiki-zero-evals/hf-upstream_40k_decay-2026-12-11/`.
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
     `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, `EVALS`' four sets, a 0.3 single-row share:
-    [short-turns](short-turns.md)), sized by a `grpo-profile` on the H200 with that data (`GRPO_SIZES`' profile
-    planned a 0.1 share; `grpo.md` has the H100's). Its arguments go into `GRPO_RUNS` once the decay names its start.
+    [short-turns](short-turns.md)): `GRPO_RUNS["grpo_40k"]`, from the decay's final, sized by `grpo-profile` and
+    sped up on the bench ([grpo-speed](grpo-speed.md#the-h200), ~16.2 s an update: 2,000 updates ~9 h).
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN

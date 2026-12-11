@@ -204,7 +204,7 @@ def fused_adamw(params: list[Any], args: argparse.Namespace) -> torch.optim.Adam
 class HostOffload:
     """GPU storages parked in pinned host memory while a phase that never reads them runs: GRPO's
     window generates on a bf16 copy, so the fp32 policy and AdamW's states (37.5 GB on the 3.1B
-    model) wait on the host and the generation batches get the GPU's memory (grpo.md#running);
+    model) wait on the host and the generation batches get the GPU's memory (grpo-speed.md);
     SFT's free-running validation, with --park-states, parks AdamW's states and the teacher.
     `to_host` copies each storage out and shrinks it to nothing, so nothing may read those tensors
     until `to_device` restores them exactly; the tensors, the optimizer's and the compiled

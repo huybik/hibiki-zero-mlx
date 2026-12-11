@@ -166,17 +166,30 @@ def micro_frames(spans: torch.Tensor, start: int, end: int, limit: int) -> int:
     return min(math.ceil(int(spans[start:end].max()) / bucket) * bucket, limit)
 
 
+def longest_first(spans: torch.Tensor, per_update: int) -> torch.Tensor:
+    """The window's rows in the order its updates take them: each update's own rows (a block of
+    `per_update`), by forward length (`forward_frames`), longest first."""
+    order = torch.sort(spans.view(-1, per_update), dim=1, descending=True, stable=True).indices
+    return (order + torch.arange(0, len(spans), per_update)[:, None]).flatten()
+
+
 def micro_batches(
-    window: int, per_update: int, size: int, update: int | None = None
+    spans: torch.Tensor, per_update: int, budget: int, limit: int, updates: range
 ) -> list[tuple[int, int]]:
-    """Row ranges of the micro-batches of one update (`update`) or of every update in the
-    window, cut within each update's rows."""
-    updates = range(window) if update is None else [update]
-    return [
-        (start, min(start + size, (index + 1) * per_update))
-        for index in updates
-        for start in range(index * per_update, (index + 1) * per_update, size)
-    ]
+    """Row ranges of the micro-batches of `updates`, cut within each update's rows, which
+    `longest_first` ordered: a micro-batch takes as many rows as fit `budget` frames at its forward
+    length (its first row's `micro_frames`), rounded down to a power of two, so short rollouts
+    share a forward many at a time, a forward pads little, and the compiled forwards meet a few
+    batch sizes (an update's rows a multiple of the smallest leave no odd remainder)."""
+    ranges = []
+    for index in updates:
+        start, stop = index * per_update, (index + 1) * per_update
+        while start < stop:
+            fit = min(stop - start, max(1, budget // micro_frames(spans, start, start + 1, limit)))
+            end = start + (1 << (fit.bit_length() - 1))
+            ranges.append((start, end))
+            start = end
+    return ranges
 
 
 def add_objective_args(parser: argparse.ArgumentParser) -> None:

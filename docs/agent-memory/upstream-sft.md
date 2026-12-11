@@ -98,7 +98,7 @@ uploading), hard-links the run's promoted best into `weights/upstream_stable_ste
   0.02 led 0.1 at 200 updates from `twoway_final` ([exposure-bias](exposure-bias.md#experiments)).
 - Its rollouts are the SFT's data (`grpo_launch.sh` since 2026-12-05): real speech in both ways under the
   curation, timed by the pair caches, plus the repeat rows (`--repeat-cache-dir`, as the SFT's).
-- The shipped run's H100 sizes (`--gen-frames 614400 --micro-batch 2`, [grpo](grpo.md#running)), `--eval-batch-size
+- The shipped run's H100 sizes (`--gen-frames 614400 --micro-batch 2`, [grpo-speed](grpo-speed.md#the-h100)), `--eval-batch-size
   256`, `--keep-checkpoints 1`, 2,000 updates (~12 h; the anchored probe peaked at 74.9 GiB, ~22 s an update). Not
   profiled first: the SFT holds the GPU until GRPO starts. Its 10 sets plus the 2 repeat sets every 200 updates;
   stopped by hand after two evaluations without a new best while the mean of all sets stops rising (the plan's rule).

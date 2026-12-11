@@ -5,6 +5,7 @@ the repo root with `h100.sh install`'s .venv ([cloud-sft](../../docs/agent-memor
   python -m training.cloud.box bench [--steps N] [--warm N] [--profile N] [-- TRAINER ARGS]
   python -m training.cloud.box segment RUN --hours H   # restore RUN from the Hub, run it for H hours, stop it
   python -m training.cloud.box grpo-profile START [-- PROFILE ARGS]  # GRPO's stages from START, anchored to it
+  python -m training.cloud.box grpo-bench RUN [--profile] [-- GRPO ARGS]  # GRPO_RUNS[RUN] for two windows
   python -m training.cloud.box score MODEL... --out DIR --seed N  # recovery-repo models scored as a run validates
   python -m training.cloud.box validate MODEL...       # their teacher-forced losses on the runs' validation caches
 
@@ -33,6 +34,11 @@ cache: a run started before a validation cache changed is read on the new one th
 
 `grpo-profile` runs `grpo_profile.py` on GRPO's data (`GRPO_DATA`'s caches) from an SFT checkpoint, anchored to it as
 the run will be, with `nvidia-smi` sampled beside it, and prints its profile.json on one `PROFILE` line.
+
+`grpo-bench` runs a GRPO run's own command (`GRPO_RUNS`) for two windows from its start, with no Hub sync, and prints
+one `GRPO_BENCH` JSON line: the second window's seconds an update plus an evaluation's share of the run's, the window's
+stages, `nvidia-smi`'s peak and means, and every update's and evaluation's log for the checks
+([grpo-speed](../../docs/agent-memory/grpo-speed.md#the-bench)).
 
 `test` scores recovery-repo models for the ship gates (03_grpo_and_eval.md section 3): `eval.py` with `--laal` at
 seed 43 on TESTS, each model under its run's own config; each one's metrics and predictions go on the recovery repo
@@ -167,10 +173,18 @@ def anchored(model: str) -> list[str]:
     return ["--model-weight", model, "--teacher-weight", model, "--teacher-config", TOGGLE_CONFIG, "--kl-coef", "0.02"]
 
 
-# The H200's sizes by its profile (grpo.md#running): 768 rollouts of 1,200 frames a generation batch, 4 a micro-batch.
+# The H200's sizes by its profile (grpo-speed.md#the-h200): 768 rollouts of 1,200 frames a generation batch, 4 × 1,200
+# frames a micro-batch (shorter rollouts packed more to one).
 GRPO_SIZES = ["--gen-frames", "921600", "--micro-batch", "4"]
 # A GRPO run's arguments for its fresh start, by name: `segment` runs it with `h100.sh grpo`.
-GRPO_RUNS: dict[str, list[str]] = {}
+GRPO_RUNS: dict[str, list[str]] = {
+    # Anchored GRPO (03_grpo_and_eval.md sections 1-2) from the decay's final model, which beat the average of its last
+    # 5 on FLEURS EN->VI (cloud-sft.md#runs). grpo.py's defaults are the plan's: rate 2e-7, 32 streams of 4 rollouts,
+    # τ 20, a pair every 20 updates and an evaluation every 200, 2,000 updates.
+    "grpo_40k": GRPO_DATA + anchored("weights/upstream_40k_decay/checkpoints/model_step103198.safetensors")
+    + GRPO_SIZES,
+}
+GRPO_BENCH_WINDOW = 20  # grpo.py's τ: the bench runs two windows, the first compiling, the second timed
 
 
 def fetch_start(arguments: list[str], resumed: bool = False) -> None:
@@ -538,6 +552,74 @@ def average(run: str) -> None:
           flush=True)
 
 
+# GRPO under torch.profiler in its first window, which the bench does not time: `count` generation steps from the
+# window's step `start` (moshi's LMGen.step, its CUDA graphs' kernels each shown) and update `update` (its
+# micro-batches with the teacher's forwards, the clipping and AdamW's step): each range's kernels by kind and the
+# largest, in ms a step or an update, beside its wall time under the profiler.
+GRPO_PROFILER = r"""
+import re, runpy, sys, time, torch
+from moshi.models.lm import LMGen
+from torch.autograd import DeviceType
+from torch.optim.optimizer import register_optimizer_step_post_hook
+from training.finetune import grpo_rollout
+start, count, update, path = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+sys.argv = ["grpo"] + sys.argv[5:]
+KINDS = [("attention", "flash|fmha|cudnn|attention|sdpa"), ("matmul", "gemm|nvjet|xmma|cutlass|sm90_|wgmma|matmul"),
+         ("optimizer", "adam|multi_tensor"), ("compiled", "triton"), ("copy", "copy|memcpy|memset|cat"), ("other", ".")]
+state = {"windows": 0, "steps": 0, "updates": 0, "prof": None, "started": 0.0, "lines": []}
+def begin():
+    torch.cuda.synchronize()
+    state["started"] = time.time()
+    state["prof"] = torch.profiler.profile(
+        activities=[torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA])
+    state["prof"].__enter__()
+def end(title, per):
+    torch.cuda.synchronize()
+    wall = (time.time() - state["started"]) * 1e3 / per
+    prof, state["prof"] = state["prof"], None
+    prof.__exit__(None, None, None)
+    kernels = [e for e in prof.key_averages() if e.device_type == DeviceType.CUDA and e.self_device_time_total > 0
+               and not e.key.startswith(("##", "Optimizer."))]
+    sums = {}
+    for e in kernels:
+        kind = next(k for k, pattern in KINDS if re.search(pattern, e.key, re.I))
+        sums[kind] = sums.get(kind, 0) + e.self_device_time_total / 1e3 / per
+    lines = [f"{title}: kernels {sum(sums.values()):.2f} ms of {wall:.2f} ms wall, over {per}"]
+    lines += [f"  {k:10s} {v:9.2f} ms" for k, v in sorted(sums.items(), key=lambda kv: -kv[1])]
+    for e in sorted(kernels, key=lambda e: -e.self_device_time_total)[:40]:
+        lines.append(f"{e.self_device_time_total / 1e3 / per:9.3f} ms {e.count / per:7.1f}x  {e.key[:140]}")
+    state["lines"] += lines
+    open(path, "w").write("\n".join(state["lines"]) + "\n")
+    print(f"profiled {title}", flush=True)
+sample_window = grpo_rollout.sample_window
+def windowed(*args, **kwargs):
+    state["windows"] += 1
+    return sample_window(*args, **kwargs)
+grpo_rollout.sample_window = windowed
+step = LMGen.step
+def stepped(self, *args, **kwargs):
+    if state["windows"] != 1 or state["updates"]:
+        return step(self, *args, **kwargs)
+    state["steps"] += 1
+    if state["steps"] == start:
+        begin()
+    out = step(self, *args, **kwargs)
+    if state["steps"] == start + count - 1:
+        end("generation", count)
+    return out
+LMGen.step = stepped
+def hook(optimizer, args, kwargs):
+    state["updates"] += 1
+    if state["updates"] == update - 1:
+        begin()
+    elif state["updates"] == update:
+        end("update", 1)
+register_optimizer_step_post_hook(hook)
+runpy.run_module("training.finetune.grpo", run_name="__main__", alter_sys=True)
+"""
+GRPO_PROFILED = ("600", "50", "10")  # generation steps 600-649 of the first window, its 10th update
+
+
 def segment(run: str, hours: float) -> int:
     restore(run)
     fresh = not (REPO_ROOT / "runs" / run / "run_id.json").is_file()
@@ -593,6 +675,68 @@ def grpo_profile(start: str, extra: list[str]) -> None:
         "gpu_util": sum(row[2] for row in sampler.rows) / max(1, len(sampler.rows))}), flush=True)
 
 
+def grpo_bench(run: str, extra: list[str], profile: bool) -> dict:
+    """GRPO_RUNS[run] for two windows from its start (its evaluations at the start and the end, a pair saved after
+    each window, as the run saves them), its output stamped as it comes, `nvidia-smi` beside it: the second window's
+    seconds an update plus an evaluation's share of the run's (one every --eval-every updates), and what checks that
+    a variant keeps the run's math (the windows' first ratios, the KL to the anchor, rewards, evaluations). With
+    `profile`, the first window runs under GRPO_PROFILER at GRPO_PROFILED."""
+    arguments = GRPO_RUNS[run] + ["--tau", str(GRPO_BENCH_WINDOW), "--updates", str(2 * GRPO_BENCH_WINDOW), *extra]
+    fetch_start(arguments)
+    gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,power.limit", "--format=csv,noheader"],
+                         capture_output=True, text=True).stdout.strip()
+    out = Path(tempfile.mkdtemp(prefix="grpo-bench-"))
+    profiled = out / "profile.txt"
+    entry = ["-c", GRPO_PROFILER, *GRPO_PROFILED, str(profiled)] if profile else ["-m", "training.finetune.grpo"]
+    sampler = Sampler()
+    sampler.start()
+    started, stamps, evaluated = time.time(), {}, {}
+    with (out / "bench.log").open("w") as log:
+        trainer = subprocess.Popen([PYTHON, *entry, "--out-dir", str(out / "run"), *arguments],
+                                   cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   errors="replace", env={**os.environ, "TORCH_LOGS": "recompiles"})
+        for line in trainer.stdout:
+            log.write(line)
+            if match := re.match(r"update=(\d+) ", line):
+                stamps[int(match[1])] = time.time()
+            elif match := re.match(r"val step=(\d+) took", line):
+                evaluated[int(match[1])] = time.time()
+        code = trainer.wait()
+    sampler.stopped.set()
+    tail = (out / "bench.log").read_text().splitlines()[-40:]
+    first, last = GRPO_BENCH_WINDOW, 2 * GRPO_BENCH_WINDOW
+    if code != 0 or first not in stamps or last not in stamps:
+        return {"ok": False, "gpu": gpu, "exit": code, "tail": tail}
+    updates = [json.loads(line) for line in (out / "run" / "train_log.jsonl").read_text().splitlines()]
+    evaluations = [json.loads(line) for line in (out / "run" / "val_log.jsonl").read_text().splitlines()]
+    timed = [item for item in updates if first < item["step"] <= last]
+    window = stamps[last] - stamps[first]
+    eval_s = sum(item["seconds"] for item in evaluations) / len(evaluations)
+    eval_every = json.loads((out / "run" / "run_config.json").read_text())["eval_every"]
+    samples = [row for row in sampler.rows if stamps[first] <= row[0] <= stamps[last]]
+    return {
+        "ok": True, "gpu": gpu,
+        "s_per_update": window / GRPO_BENCH_WINDOW + eval_s / eval_every,
+        "window_s": window, "first_window_s": stamps[first] - evaluated[0], "eval_s": eval_s,
+        "startup_s": evaluated[0] - evaluations[0]["seconds"] - started,
+        "generate_s": timed[0]["window_generate_s"], "move_s": timed[0]["window_move_s"],
+        "reward_wait_s": timed[0]["window_reward_wait_s"], "old_logprob_s": timed[0]["window_old_logprob_s"],
+        "update_s": sum(item["sec_per_update"] for item in timed) / len(timed),
+        "peak_gib": max(row[1] for row in sampler.rows) / 1024,
+        "gpu_util": sum(row[2] for row in samples) / len(samples),
+        "power_w": sum(row[3] for row in samples) / len(samples),
+        "sm_mhz": sum(row[4] for row in samples) / len(samples),
+        "updates": updates,
+        "evaluations": [{"step": item["step"], "seconds": item["seconds"], **{
+            name: {key: metrics[key] for key in ("chrf", "bleu", "mean_length_ratio", "median_end_offset_s",
+                                                 "health_eligible")}
+            for name, metrics in item["free_running"].items()}} for item in evaluations],
+        "tail": tail[-8:],
+        "profile": profiled.read_text() if profiled.is_file() else "",
+        "recompiles": [line for line in (out / "bench.log").read_text().splitlines() if "Recompiling" in line],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -617,6 +761,10 @@ def main() -> None:
     profiled = commands.add_parser("grpo-profile")
     profiled.add_argument("start")
     profiled.add_argument("extra", nargs="*", help="grpo_profile.py arguments after --")
+    grpo_timed = commands.add_parser("grpo-bench")
+    grpo_timed.add_argument("run", choices=sorted(GRPO_RUNS))
+    grpo_timed.add_argument("--profile", action="store_true", help="the first window under torch.profiler")
+    grpo_timed.add_argument("extra", nargs="*", help="grpo.py arguments after --")
     args = parser.parse_args()
     if args.command == "bench" and not BENCH_LOG_EVERY <= args.warm < args.steps:
         parser.error(f"--warm must be at least {BENCH_LOG_EVERY} (the first logged update) and below --steps")
@@ -626,6 +774,8 @@ def main() -> None:
         print("BENCH " + json.dumps(bench(args.steps, args.warm, args.profile, args.extra)), flush=True)
     elif args.command == "grpo-profile":
         grpo_profile(args.start, args.extra)
+    elif args.command == "grpo-bench":
+        print("GRPO_BENCH " + json.dumps(grpo_bench(args.run, args.extra, args.profile)), flush=True)
     elif args.command == "score":
         from huggingface_hub import hf_hub_download
 

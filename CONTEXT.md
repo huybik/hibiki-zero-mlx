@@ -1,6 +1,6 @@
 # Hibiki MLX — project context
 
-Last verified: 2026-12-11
+Last verified: 2026-12-12
 
 ## Purpose
 
@@ -55,7 +55,8 @@ inference/ (Apple Silicon)
   [data-40k](docs/agent-memory/data-40k.md#state)) and Tier 1 (`curation-40k.parquet`,
   [curation](docs/agent-memory/curation.md#the-40k-caches)) trained `upstream_40k_rep` to its plateau at step 171,000
   ([cloud-sft](docs/agent-memory/cloud-sft.md#runs)); `curation_decay.parquet` is built ([decay-data](docs/agent-memory/decay-data.md))
-  and `upstream_40k_decay` runs on HF Jobs from it (2026-12-11), followed by anchored GRPO and the clean-start phone student + 4-bit QAT
+  and `upstream_40k_decay` trained from it (2026-12-11); its final model (103,198) starts anchored GRPO, followed by the
+  clean-start phone student + 4-bit QAT
   ([04_phone_student](docs/upstream_3b_plan/04_phone_student.md), [05_3b_on_phone](docs/upstream_3b_plan/05_3b_on_phone.md)).
 
 ## Essential invariants
@@ -68,7 +69,7 @@ inference/ (Apple Silicon)
   variants on the same rows by throughput per GPU-hour beside the box's other jobs. A busy GPU is
   no proof: voicing read ~94% busy while changes still sped it up (user, 2026-11-08: "we didn't
   optimize voicing enough and wasted lot's of time and money") →
-  [grpo](docs/agent-memory/grpo.md#running),
+  [grpo-speed](docs/agent-memory/grpo-speed.md),
   [cache-speed-cuda](docs/agent-memory/cache-speed-cuda.md#judging-a-lever).
 - One implementation per job: every grounded cache runs Mimi and wav2vec2 through
   `training/cache/build.py`. Before adding a device, model or speed lever, find where that model
@@ -126,6 +127,7 @@ inference/ (Apple Silicon)
 | Evaluation, checkpoint choice, eval sets, the level stage | [sft-evaluation](docs/agent-memory/sft-evaluation.md) | `finetune/{eval,validate,eval_rows,generation,metrics,eval_sets}.py` |
 | Voice scores of decoded translations | [voice-scores](docs/agent-memory/voice-scores.md) | `finetune/voice_scores.py`, `audio/{kaldi,hnr}.py` |
 | GRPO: rollouts, rewards, update, launcher | [grpo](docs/agent-memory/grpo.md) | `finetune/grpo*.py`, `rewards.py` |
+| GRPO's speed: sizes, profiles, the bench on Modal's H200 | [grpo-speed](docs/agent-memory/grpo-speed.md) | `grpo_profile.py`, `box.py grpo-bench` |
 | On-policy distillation in GRPO | [on-policy-distillation](docs/agent-memory/on-policy-distillation.md) | `finetune/grpo_objective.py` |
 | Exposure bias, scheduled sampling, anchored GRPO | [exposure-bias](docs/agent-memory/exposure-bias.md), [exposure-bias-runs](docs/agent-memory/exposure-bias-runs.md) | `grpo.py --teacher-weight` |
 | SFT speed on the H100, choosing a pod | [sft-speed](docs/agent-memory/sft-speed.md) | `finetune/lm_training.py` |
