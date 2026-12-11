@@ -178,9 +178,13 @@ training's EN→VI.
   every row of archives 86 and 98 that `filters.vi_gate` keeps, by `giga-heldout/short`'s rules (no 13-syllable
   run of any source's training text at `GIGA_SHORT_REVISION`, no text a training row says word for word), from
   the recordings neither `test.jsonl` nor `short.jsonl` holds, so no reporting set shares a recording with it.
+  1,148 rows of the 44,038 the gate keeps (1.9 h, median 5.4 s, 250 recordings; 627 of the 1,007 recordings
+  report), in 16 min on the Mac, most of it reading the training text: the overlap rule drops most rows, since
+  GigaSpeech 2 and YODAS both crawled YouTube, and a row whose text trained elsewhere would read low.
 - Built by `training/cloud/hf_heldout.sh COMMIT giga` on HF Jobs (its docstring has the command): the tranche
-  box's envs, `voice.py run giga --heldout` (both archives voiced under the ASR check, their `en_audio` to the
-  tranche repo), then `cache.py build giga --heldout --direction both`, which keeps only the listed rows and drops
-  a row whose voiced clip failed its check (`en_broken`): no curation reads a validation cache.
+  box's envs, `voice.py run giga --heldout` (the listed rows alone voiced under the ASR check, the rest of the two
+  archives' `en_audio` null, to the tranche repo), then `cache.py build giga --heldout --direction both`, which
+  keeps only the listed rows and drops a row whose voiced clip failed its check (`en_broken`; 585 of 3,086 listed
+  gated rows on archive 85 in a dry run): no curation reads a validation cache.
 - A run's validation losses do not compare across the change of cache: `upstream_40k_decay` (launched before it)
   keeps the dataset's split.

@@ -59,7 +59,6 @@ on the Mac (MLX; nice, since the user games on it), into a local root:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -70,10 +69,10 @@ from training.cache.build import MODELS, Builder, DualBuilder, default_workers, 
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
 from training.finetune import manifest
 from training.finetune.manifest import CacheFolder
-from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, REPO_ROOT, exclusive
+from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, exclusive
 from training.tranche.clean import dropped
 from training.tranche.filters import GATES, eval_grams, overlaps
-from training.tranche.repo import CACHE_REPO, REPO, ROOT, SOURCES, Pushes, an_token, log, part_file
+from training.tranche.repo import CACHE_REPO, REPO, ROOT, SOURCES, Pushes, an_token, log, part_file, validation_rows
 
 SPLIT = "train"  # the delay draw's key
 PUSH_S = 1800
@@ -252,12 +251,6 @@ def cache_key(direction: str, source: str, heldout: bool = False) -> str:
     shards' validation cache), under en-vi/ for that direction."""
     folder = f"{source}-heldout" if heldout else source
     return folder if direction == DEFAULT_DIRECTION else f"{direction}/{folder}"
-
-
-def validation_rows(source: str) -> set[str]:
-    """The ids of the rows a source's held-out validation cache holds (`eval_sets`' <source>-heldout/validation)."""
-    path = REPO_ROOT / "data" / "eval" / f"{source}-heldout" / "validation.jsonl"
-    return {json.loads(line)["id"] for line in path.open(encoding="utf-8")}
 
 
 def cache_dir(root: Path, key: str) -> Path:
