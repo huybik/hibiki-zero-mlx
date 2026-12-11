@@ -59,7 +59,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   grant expiring after 90 days); a busy kernel keeps its VM up to 24 h with no browser open.
 - `training/cloud/colab_job.sh GPU COMMIT HOURS segment RUN` (or `grpo-profile`, `validate`) from the Mac: the
   Colab CLI (`colab`, `uv tool install google-colab-cli`, signed in with the Colab scope alone) starts a VM, copies
-  the .env's HF tokens to it, runs hf_job.sh in its kernel (output here and in the VM's `/root/job.log`) and stops
+  the HF tokens (the .env loaded in the shell, as for `hf jobs`) to it, runs hf_job.sh in its kernel (output here and in the VM's `/root/job.log`) and stops
   the VM when the job ends; HOURS 23 at most. Run it in the background and watch its output as an HF job's.
 - GPUs: G4 (the RTX PRO 6000, 96 GB, sm_120, as HF's `rtx-pro-6000`) or A100 (sm_80: in `h100.sh`'s checks for
   Colab, bf16 only, its first run its check). A T4 VM read driver 580.82.07 (CUDA 13.4 needs 580), Ubuntu 24.04,
