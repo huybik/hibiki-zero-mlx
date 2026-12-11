@@ -68,10 +68,15 @@ EVALS = [
         "fleurs-vi/dev", "fleurs-en/dev", "giga-heldout/short", "yodas-en/short")),
     "--eval-batch-size", "256", "--keep-checkpoints", "1",
 ]
-COMMON = SHARED + [
-    "--val-cache-dir", f"{H}/en-vi-grounded-v2/validation", f"{H}/en-vi/en-vi-grounded-v2/validation",
-    "--val-batches", "64",  # a fixed sample of each cache's ~170 batches: its loss moves in the third decimal
-] + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
+# The teacher-forced validation, a cache each way in the training rows' own form, real speech in and VieNeu out
+# (tranche-cache.md#the-validation-cache): VI→EN on GigaSpeech 2's held-out archives, EN→VI on the EN-VI dataset's
+# validation split; each one's pair (the other direction's rows, which time its targets) only as a pair.
+VALIDATION = [
+    "--val-cache-dir", f"{T}/giga-heldout", f"{H}/en-vi/en-vi-grounded-v2/validation",
+    "--pair-cache-dir", f"{T}/en-vi/giga-heldout", f"{H}/en-vi-grounded-v2/validation",
+    "--val-batches", "64",  # a fixed sample of each cache's batches: its loss moves in the third decimal
+]
+COMMON = SHARED + VALIDATION + EVALS + ["--bf16-adamw", "--batch-frames", "8192", "--lr", "3e-6", "--schedule", "constant"]
 # restart.sh upstream-stable's data, the bench's.
 UPSTREAM_STABLE = [
     "--cache-dir", f"{T}/giga", f"{T}/pho", f"{T}/vivoice", f"{H}/en-vi/en-vi-grounded-v2-noisy/train",

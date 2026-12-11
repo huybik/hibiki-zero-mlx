@@ -33,6 +33,13 @@ Writes, under --out-dir (default data/eval):
                                    training text of every source (the 40k ones too), also without
                                    a text a training row says word for word (its machine English
                                    trained). Built after test.jsonl, kept off public repos alike.
+  giga-heldout/validation.jsonl    not an eval.py pair file: the rows of the teacher-forced
+                                   validation cache (`training.tranche.cache build giga --heldout`),
+                                   every row of the held-out archives the Vietnamese-side gate keeps,
+                                   by short.jsonl's rules (no run of any source's training text, no
+                                   text a training row says), from the recordings neither test.jsonl
+                                   nor short.jsonl holds; `id` is the segments row's, no audio.
+                                   Built after both, kept off public repos alike.
   yodas-en/short.jsonl             short English turns, the other way: whole caption runs of 1-5 s
                                    from a YODAS3 tar the ingest never took, heard by Qwen3-ASR in
                                    MLX, their Vietnamese a reference no training row was made with
@@ -50,6 +57,7 @@ clean ones, and the first downloads the noise bank (1.3 GB) into --bank-dir:
   python -m training.finetune.eval_sets --sets en-vi-val-en en-vi-val-en-noisy  # English to Vietnamese
   python -m training.finetune.eval_sets --sets giga-heldout  # gated: an HF_TOKEN granted access
   python -m training.finetune.eval_sets --sets giga-heldout-short yodas-en-short  # on the Mac, the short turns
+  python -m training.finetune.eval_sets --sets giga-heldout-validation  # gated, after giga-heldout and its short
 """
 
 from __future__ import annotations
@@ -122,7 +130,7 @@ def parse_args() -> argparse.Namespace:
         nargs="+",
         choices=(
             "fleurs", "fleurs-en", "multimed", "en-vi-val", "en-vi-val-en", "en-vi-val-noisy",
-            "en-vi-val-en-noisy", "giga-heldout", "giga-heldout-short", "yodas-en-short",
+            "en-vi-val-en-noisy", "giga-heldout", "giga-heldout-short", "giga-heldout-validation", "yodas-en-short",
         ),
         default=["fleurs", "multimed", "en-vi-val"],
     )
@@ -459,6 +467,26 @@ def build_giga_short(out_dir: Path) -> None:
     write_giga(out_dir, "short", shards, sorted(picked))
 
 
+def build_giga_validation(out_dir: Path) -> None:
+    """giga-heldout/validation: the held-out archives' rows that the Vietnamese-side gate keeps, by the short set's
+    rules (read at GIGA_SHORT_REVISION: no run of any source's training text, no text a training row says word for
+    word), from the recordings neither test.jsonl nor short.jsonl holds, so the validation cache built from them
+    shares no recording with a set that reports. Each row is a segments row's id, its doc and duration."""
+    from training.tranche.filters import runs, spoken
+
+    sets = [out_dir / "giga-heldout" / f"{name}.jsonl" for name in ("test", "short")]
+    if missing := [path for path in sets if not path.is_file()]:
+        raise RuntimeError(f"{missing[0]} is missing: the validation rows leave out its recordings, so build it first")
+    reported = {json.loads(line)["doc"] for path in sets for line in path.open(encoding="utf-8")}
+    shards, kept, seen, said = giga_heldout_rows(GIGA_SHORT_REVISION)
+    rows = [shards[name][1][i] for name, i, text in kept
+            if shards[name][1][i]["doc"] not in reported and not runs(spoken(text)) & seen and words(text) not in said]
+    print(f"giga-heldout/validation: {len(rows)} of {len(kept)} gated rows, {len({row['doc'] for row in rows})} "
+          f"recordings, {sum(row['duration_s'] for row in rows) / 3600:.1f} h; {len(reported)} recordings report")
+    write_rows(out_dir / "giga-heldout" / "validation.jsonl",
+               [{"id": row["id"], "doc": row["doc"], "duration_s": row["duration_s"]} for row in rows])
+
+
 def short_turns(meta: dict, webm: bytes) -> list[dict[str, Any]]:
     """A YODAS3 video's whole caption runs of SHORT_S and SHORT_MIN_WORDS (a turn: TURN_GAP_S), each cut as the
     ingest cuts a run (`yodas.cut_run`), at most SHORT_PER_RECORDING, tried in an order drawn from the video's id."""
@@ -621,6 +649,8 @@ def main() -> None:
         build_giga_heldout(out_dir)
     if "giga-heldout-short" in args.sets:
         build_giga_short(out_dir)
+    if "giga-heldout-validation" in args.sets:
+        build_giga_validation(out_dir)
     if "yodas-en-short" in args.sets:
         build_yodas_en_short(out_dir)
 

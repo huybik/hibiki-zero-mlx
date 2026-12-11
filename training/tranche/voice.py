@@ -21,6 +21,9 @@ ASR server up (`restart.sh asr`):
       Opus from 24 kHz, decoded at 48 kHz, en_duration_s, en_asr, en_wer, en_tries, en_broken). Rows the cache build
       drops on the Vietnamese side (`filters.vi_gate` on asr_vi, at the source's max_cer), and those whose text_en is missing or has nothing
       speakable, are not voiced: en_tries 0, the other columns null.
+  /workspace/envs/vieneu/bin/python -m training.tranche.voice run giga --heldout
+      the same of only the shards held out for evaluation, for the teacher-forced validation cache built from them
+      (`training.tranche.cache build giga --heldout`); never trained on.
   /workspace/envs/vieneu/bin/python -m training.tranche.voice run yodas_en
       the same for an English source (`repo.Source.lang`): its text_vi, gated on its asr_en (`filters.en_gate`),
       into <root>/<source>/vi_audio/<shard> (vi_audio as Ogg Opus from 48 kHz, vi_duration_s, vi_asr, vi_cer,
@@ -369,8 +372,8 @@ def out_part(source: str) -> str:
 
 def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[str, str]]:
     """(source, name) of every shard on the Hub to voice that neither the Hub nor <root> has the voicing of: for the
-    tranche's sources, their segments shards but those held out for evaluation, once translated and heard (a later
-    run takes the others); for en_speech, its train shards."""
+    tranche's sources, their segments shards but those held out for evaluation (with --heldout, those only), once
+    translated and heard (a later run takes the others); for en_speech, its train shards."""
     from training.tranche import repo
 
     todo = []
@@ -395,8 +398,8 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
         waiting = 0
         for f in sorted(f for f in files if f.startswith(f"{source}/segments/")):
             name = f.rsplit("/", 1)[1]
-            if name in repo.SOURCES[source].heldout or name not in translated or name in done:
-                continue  # held out: an evaluation set's shard, never trained on, so never voiced
+            if (name in repo.SOURCES[source].heldout) != args.heldout or name not in translated or name in done:
+                continue  # held out: an evaluation shard, never trained on, voiced only for the validation cache
             if name in heard:
                 todo.append((source, name))
             else:
@@ -612,6 +615,8 @@ def main() -> None:
     p.add_argument("--root", type=Path, default=repo.ROOT)
     p.add_argument("--asr", default=asr.URL)
     p.add_argument("--limit", type=int, help="voice only this many shards (a staged start)")
+    p.add_argument("--heldout", action="store_true",
+                   help="voice only the shards held out for evaluation (`repo.Source.heldout`), for the validation cache")
     # As the bench ran: the prefill, decode and enrolment batches of many shapes fragment PyTorch's cached blocks.
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     run(parser.parse_args())

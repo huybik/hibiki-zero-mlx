@@ -117,7 +117,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tran
 
 `voice.py run <source>` voices each tranche segments shard on the Hub that has its `text_en` and `asr_vi` but no
 `en_audio`, except those held out for evaluation (`repo.SOURCES[...].heldout`,
-[giga-heldout](sft-evaluation.md#evaluation-sets)); each row from its own Vietnamese clip, as the paper conditions
+[giga-heldout](sft-evaluation.md#evaluation-sets)), which `--heldout` voices alone for the
+[validation cache](tranche-cache.md#the-validation-cache); each row from its own Vietnamese clip, as the paper conditions
 on the source speaker. An English source (`repo.Source.lang`, [data-40k](data-40k.md)) is voiced the other way by
 the same code: its `text_vi` from its English clip into `vi_audio` (`vi_*` columns as `en_speech`'s `vi_check`),
 gated on its `asr_en` (`filters.en_gate`).

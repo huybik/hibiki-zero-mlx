@@ -23,6 +23,11 @@ shares (`training.cache.build`, [cache-build](../../docs/agent-memory/cache-buil
                       Vietnamese. Every row is built both ways (a row's pair times its source);
                       which direction trains on which rows is the trainer's row selection, by the
                       quality columns the parts carry (docs/upstream_3b_plan/01_data_and_curation.md).
+  build giga --heldout  the shards held out for evaluation (`repo.Source.heldout`, which the build above skips)
+                      into <root>/cache/<source>-heldout/ (en-vi/<source>-heldout/): the teacher-forced validation
+                      cache. Only the rows data/eval/<source>-heldout/validation.jsonl lists (`training.finetune.
+                      eval_sets`: no recording a reporting set holds, no text training said) and whose voiced
+                      clip passed its check (no curation reads a validation cache, so the build drops `*_broken`).
 
 A row of a Vietnamese source is dropped, with the first reason that applies (the shard's `rejected`), when
   - Qwen3-ASR heard its clip as another language than Vietnamese, or none;
@@ -47,12 +52,14 @@ them, as for the other targets' gates.
 From the repo root, with HF_TOKEN_AN (pushes) in the environment; on the box (CUDA; Python 3.14t with Triton from
 training/tranche/box/envs.sh, which the training .venv can stand in for):
   /workspace/envs/cache/bin/python -m training.tranche.cache build pho vivoice giga --direction both --drop-inputs
+  /workspace/envs/cache/bin/python -m training.tranche.cache build giga --heldout --direction both
 on the Mac (MLX; nice, since the user games on it), into a local root:
   nice -n 19 python -m training.tranche.cache build giga --device mlx --root /Volumes/data/datasets/tranche-mac --limit 2
 """
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -63,7 +70,7 @@ from training.cache.build import MODELS, Builder, DualBuilder, default_workers, 
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
 from training.finetune import manifest
 from training.finetune.manifest import CacheFolder
-from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, exclusive
+from training.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, DIRECTION_TOKENIZERS, REPO_ROOT, exclusive
 from training.tranche.clean import dropped
 from training.tranche.filters import GATES, eval_grams, overlaps
 from training.tranche.repo import CACHE_REPO, REPO, ROOT, SOURCES, Pushes, an_token, log, part_file
@@ -87,6 +94,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("sources", nargs="+", choices=sorted(SOURCES))
     p.add_argument("--root", type=Path, default=ROOT)
     p.add_argument("--limit", type=int, help="build only this many shards (a staged start)")
+    p.add_argument("--heldout", action="store_true",
+                   help="the shards held out for evaluation, into <source>-heldout: the validation cache")
     p.add_argument("--max-cer", type=float, help="default: each source's own (repo.Source.max_cer)")
     p.add_argument("--max-frames", type=int, default=280, help="The trainer's frame cap.")
     p.add_argument("--device", choices=list(MODELS), default="cuda")
@@ -154,10 +163,11 @@ def read_shard(
     key: tuple[str, str],
     drop_inputs: bool = False,
     prefetched: dict[str, Path] | None = None,
+    keep: set[str] | None = None,
 ) -> Shard:
     """The shard fetched, read and gated (in the build's read thread); filters on lightweight
     metadata columns before extracting audio bytes, avoiding Python dict/bytes allocation for
-    rejected rows."""
+    rejected rows. With `keep` (a validation cache's rows), only those rows whose voiced clip passed its check."""
     import pyarrow.parquet as pq
 
     source, name = key
@@ -172,7 +182,8 @@ def read_shard(
     seg_meta = pq.read_table(files["segments"], columns=["id", "doc", "seq", "text", "duration_s"]).to_pylist()
     txt_rows = pq.read_table(files[text_part], columns=["id", text_part]).to_pylist()
     asr_rows = pq.read_table(files[asr_part], columns=["id", asr_part, "language", "cer"]).to_pylist()
-    tts_meta = pq.read_table(files[tts_part], columns=["id", f"{voiced}_duration_s"]).to_pylist()
+    broken = [f"{voiced}_broken"] if keep is not None else []  # the voicing's check, read for a validation cache
+    tts_meta = pq.read_table(files[tts_part], columns=["id", f"{voiced}_duration_s", *broken]).to_pylist()
     tts_audio_col = pq.read_table(files[tts_part], columns=[tts_part]).column(tts_part)
 
     seg_ids = [r["id"] for r in seg_meta]
@@ -191,9 +202,15 @@ def read_shard(
         if reason := drop.get(seg["id"]):
             rejected.append({"id": seg["id"], "reason": f"clean: {reason}"})
             continue
+        if keep is not None and seg["id"] not in keep:
+            rejected.append({"id": seg["id"], "reason": "not a validation row"})
+            continue
         merged = {**seg, **txt, **asr, **ttsm, tts_part: True if has_tts else None}
         if reason := gate(merged, real, max_cer, grams):
             rejected.append({"id": seg["id"], "reason": reason})
+            continue
+        if keep is not None and merged[f"{voiced}_broken"]:
+            rejected.append({"id": seg["id"], "reason": "broken TTS"})
             continue
         kept_indices.append(index)
         kept_meta.append(merged)
@@ -230,9 +247,17 @@ def read_shard(
     return Shard(key, f"{source}/segments/{name}", SPLIT, len(seg_meta), kept, rejected)
 
 
-def cache_key(direction: str, source: str) -> str:
-    """A source's folder under <root>/cache and in the cache repo: its name, under en-vi/ for that direction."""
-    return source if direction == DEFAULT_DIRECTION else f"{direction}/{source}"
+def cache_key(direction: str, source: str, heldout: bool = False) -> str:
+    """A source's folder under <root>/cache and in the cache repo: its name (<source>-heldout for its held-out
+    shards' validation cache), under en-vi/ for that direction."""
+    folder = f"{source}-heldout" if heldout else source
+    return folder if direction == DEFAULT_DIRECTION else f"{direction}/{folder}"
+
+
+def validation_rows(source: str) -> set[str]:
+    """The ids of the rows a source's held-out validation cache holds (`eval_sets`' <source>-heldout/validation)."""
+    path = REPO_ROOT / "data" / "eval" / f"{source}-heldout" / "validation.jsonl"
+    return {json.loads(line)["id"] for line in path.open(encoding="utf-8")}
 
 
 def cache_dir(root: Path, key: str) -> Path:
@@ -245,8 +270,8 @@ def shard_file(name: str) -> str:
 
 def todo_shards(args: argparse.Namespace) -> tuple[list[tuple[str, str]], list[str]]:
     """The shards with every input on the Hub and no cache here or there, but those held out for
-    evaluation (`Source.heldout`), and the cache folders holding shards an earlier run wrote but did
-    not push."""
+    evaluation (`Source.heldout`; with --heldout, those only), and the cache folders holding shards an earlier run
+    wrote but did not push."""
     from huggingface_hub import HfApi
 
     api, todo, unpushed = HfApi(), [], []
@@ -256,11 +281,12 @@ def todo_shards(args: argparse.Namespace) -> tuple[list[tuple[str, str]], list[s
         have_part = {part: {f.rsplit("/", 1)[1] for f in files if f.startswith(f"{source}/{part}/")}
                      for part in parts(source)}
         heldout = SOURCES[source].heldout
-        ready = set.intersection(*have_part.values()) - heldout
-        waiting = len(have_part["segments"] - heldout - ready)
+        taken = heldout if args.heldout else have_part["segments"] - heldout
+        ready = set.intersection(*have_part.values()) & taken
+        waiting = len(taken - ready)
         done_all: set[str] | None = None
         for d in directions:
-            key = cache_key(d, source)
+            key = cache_key(d, source, args.heldout)
             pushed = {f.rsplit("/", 1)[1] for f in cached if f.startswith(f"{key}/")}
             local = {p.name for p in cache_dir(args.root, key).glob("shard_*.pt")}
             have = pushed | local
@@ -294,7 +320,7 @@ def build(args: argparse.Namespace) -> None:
         # Each folder pushed to gets its manifest, from the rows kept as its shards were pushed (repo.Pushes),
         # so a run streams it (training/finetune/manifest.py).
         directions = DIRECTIONS if args.direction == "both" else (args.direction,)
-        for key in sorted(set(unpushed) | {cache_key(d, source) for source, _ in todo for d in directions}):
+        for key in sorted(set(unpushed) | {cache_key(d, source, args.heldout) for source, _ in todo for d in directions}):
             manifest.build(CacheFolder(CACHE_REPO, key), push=True, entries=cache_dir(args.root, key) / manifest.ENTRIES)
     if built:  # once every shard and manifest is on the Hub, as whatever waits on this line expects
         hours, wall = built
@@ -305,9 +331,11 @@ def build(args: argparse.Namespace) -> None:
 
 
 def _make_prefetched_reader(
-    root: Path, max_cer: float, grams: Any, todo: list[tuple[str, str]], drop_inputs: bool, prefetch: int
+    root: Path, max_cer: float, grams: Any, todo: list[tuple[str, str]], drop_inputs: bool, prefetch: int,
+    heldout: bool,
 ):
-    """Prefetch up to `prefetch` shards' compressed parquets ahead of `read_shard`."""
+    """Prefetch up to `prefetch` shards' compressed parquets ahead of `read_shard`; with `heldout`, each source's
+    shards keep only its validation rows."""
     from collections import deque
 
     pool = ThreadPoolExecutor(max(1, prefetch), thread_name_prefix="prefetch") if prefetch > 0 else None
@@ -322,12 +350,13 @@ def _make_prefetched_reader(
             pending[nxt] = pool.submit(fetch_shard_parts, root, nxt)
 
     fill()
+    keep = {source: validation_rows(source) for source in {source for source, _ in todo}} if heldout else {}
 
     def read(key: tuple[str, str]) -> Shard:
         fut = pending.pop(key, None)
         fill()
         files = fut.result() if fut is not None else None
-        return read_shard(root, max_cer, grams, key, drop_inputs, prefetched=files)
+        return read_shard(root, max_cer, grams, key, drop_inputs, prefetched=files, keep=keep.get(key[0]))
 
     return read, pool
 
@@ -349,7 +378,7 @@ def build_shards(args: argparse.Namespace, todo: list[tuple[str, str]], pushes: 
     pushed = {s: time.monotonic() for s in args.sources}
     workers = args.workers or default_workers(args.device)
     read, prefetch_pool = _make_prefetched_reader(
-        args.root, args.max_cer, grams, todo, args.drop_inputs, args.prefetch
+        args.root, args.max_cer, grams, todo, args.drop_inputs, args.prefetch, args.heldout
     )
     try:
         with ThreadPoolExecutor(1) as writes:
@@ -361,7 +390,7 @@ def build_shards(args: argparse.Namespace, todo: list[tuple[str, str]], pushes: 
                                           max_cer=SOURCES[source].max_cer if args.max_cer is None else args.max_cer)
                 if written is not None:
                     written.result()
-                key = cache_key(args.direction, source)
+                key = cache_key(args.direction, source, args.heldout)
                 written = writes.submit(write, payload, cache_dir(args.root, key) / shard_file(name))
                 hours += mimi_hours(shard.samples)
                 now = time.monotonic()
@@ -397,7 +426,7 @@ def build_shards_dual(args: argparse.Namespace, todo: list[tuple[str, str]], pus
     pushed = {s: time.monotonic() for s in args.sources}
     workers = args.workers or default_workers(args.device)
     read, prefetch_pool = _make_prefetched_reader(
-        args.root, args.max_cer, grams, todo, args.drop_inputs, args.prefetch
+        args.root, args.max_cer, grams, todo, args.drop_inputs, args.prefetch, args.heldout
     )
     try:
         with ThreadPoolExecutor(2) as writes:
@@ -409,7 +438,7 @@ def build_shards_dual(args: argparse.Namespace, todo: list[tuple[str, str]], pus
                     fut.result()
                 written = []
                 for d, sh in (("vi-en", sh_ve), ("en-vi", sh_ev)):
-                    key = cache_key(d, source)
+                    key = cache_key(d, source, args.heldout)
                     dst = cache_dir(args.root, key) / shard_file(name)
                     if not dst.exists():
                         pl = builder.payload(d, sh, {"file": sh.file, "rows": sh.size},
@@ -425,7 +454,7 @@ def build_shards_dual(args: argparse.Namespace, todo: list[tuple[str, str]], pus
                         fut.result()
                     written = []
                     for d in DIRECTIONS:
-                        pushes.push(cache_key(d, source))
+                        pushes.push(cache_key(d, source, args.heldout))
                     pushed[source] = now
             for fut in written:
                 fut.result()

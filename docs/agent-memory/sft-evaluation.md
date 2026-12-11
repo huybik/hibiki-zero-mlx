@@ -48,8 +48,8 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
   until its batch does), so FLEURS chrF from mixed batches does not compare with FLEURS scored
   alone: compare checkpoints under one `--pairs` list, seed and batch size.
 - What a validation holds (`box.EVALS`; user, 2026-12-11: "only keep the essentials so that validation runs 4x
-  faster"): FLEURS dev each way, which selects, the two short sets, FLEURS dev's repeat sets cut to their first
-  `eval_rows.REPEAT_ROWS` (119) rows by id, and the teacher-forced loss on `--val-batches 64` of each cache's ~170.
+  faster"): FLEURS dev each way, which selects, the two short sets, FLEURS dev's repeat sets cut to their first 119
+  rows by id (`eval_rows.REPEAT_ROWS`), and the loss on `--val-batches 64` of each [validation cache](tranche-cache.md#the-validation-cache).
   The epoch's 11 sets and their repeat sets (4,664 rows) took 307 s at `upstream_40k_rep` 162,000: ~49 s before
   generating (that loss, the bf16 copy, the pair's save), 19 batches of 256 generating 151 s (each its longest clip
   plus `tail_s` 20 s), and ~5 s after each scoring its voices row by row (`voice_scores.score` now takes a batch).
