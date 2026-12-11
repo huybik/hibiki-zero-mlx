@@ -3,10 +3,7 @@
 `install()` (called when `model` is imported) replaces six things in moshi 0.2.13:
 
 - Causal attention. moshi passes SDPA a boolean mask, which rules out the flash kernel; at
-  offset 0 that mask is exactly lower-triangular, so it becomes `is_causal=True`. A streamed
-  step over a short cache (the depformer's 16 codebook steps in generation) runs as one fused
-  compiled function (`_short_attention`): cuDNN's flash kernel spent 0.12 ms a call on 16 keys at
-  768 rows, 96 calls and 11.6 of a 49.5 ms step, profiled on an H200.
+  offset 0 that mask is exactly lower-triangular, so it becomes `is_causal=True`.
 - Grouped-query attention. The main transformer has 8 key/value heads for 16 query heads, and
   moshi copies each key and value to 16 heads before attending: in generation that is the whole
   3,000-frame KV cache, twice per layer and step (44% of a generation step at batch 16). SDPA
@@ -82,21 +79,6 @@ def _rope_tables(
     return cached[0][:steps], cached[1][:steps]
 
 
-SHORT_KEYS = 64  # a single query over at most this many keys runs as `_short_attention`
-
-
-@torch.compile(dynamic=True)
-def _short_attention(
-    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask: torch.Tensor, scale: float
-) -> torch.Tensor:
-    """SDPA of one query [B, H, 1, D] over a short cache [B, H, Tk, D] under a boolean mask
-    [B, 1, 1, Tk] (moshi's, each row's written slots, its own among them): scores, softmax and
-    the weighted sum in fp32, as SDPA accumulates, in a fused kernel or two."""
-    scores = (q.float() * k.float()).sum(-1) * scale  # [B, H, Tk]
-    weights = scores.masked_fill(~mask[:, :, 0], float("-inf")).softmax(-1)
-    return (weights[..., None] * v.float()).sum(-2, keepdim=True).to(q.dtype)
-
-
 class _CausalSDPA:
     """Namespace proxy injected as moshi.modules.transformer.F (rebinds only that module's
     global, not torch.nn.functional itself).
@@ -107,8 +89,7 @@ class _CausalSDPA:
     is checked once per query and mask shape and cached (checking every call would sync the host
     per layer). At offset 0 a model's mask depends only on T and its context, and the models
     here differ in heads as well as context (Mimi: 8 heads of 64, 250 frames; the LM: 16 of 128,
-    3,000), so a shape's mask is fixed. Streaming decode has T_q=1 != T_k: over at most SHORT_KEYS
-    keys it is `_short_attention`, else it falls through.
+    3,000), so a shape's mask is fixed. Streaming decode has T_q=1 != T_k, so it falls through.
     Keys and values with fewer heads than the queries are grouped (`_keep_kv_heads`).
     """
 
@@ -119,15 +100,6 @@ class _CausalSDPA:
         return getattr(F, name)
 
     def scaled_dot_product_attention(self, q, k, v, attn_mask=None, **kwargs):
-        if (
-            q.shape[-2] == 1
-            and k.shape[-2] <= SHORT_KEYS
-            and q.shape[-3] == k.shape[-3]
-            and attn_mask is not None
-            and attn_mask.dtype == torch.bool
-            and not kwargs.get("dropout_p")
-        ):
-            return _short_attention(q, k, v, attn_mask, kwargs.get("scale") or q.shape[-1] ** -0.5)
         kwargs["enable_gqa"] = q.shape[-3] != k.shape[-3]
         if (
             attn_mask is not None
