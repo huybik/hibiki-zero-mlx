@@ -184,7 +184,11 @@ training's EN→VI.
 - Built by `training/cloud/hf_heldout.sh COMMIT giga` on HF Jobs (its docstring has the command): the tranche
   box's envs, `voice.py run giga --heldout` (the listed rows alone voiced under the ASR check, the rest of the two
   archives' `en_audio` null, to the tranche repo), then `cache.py build giga --heldout --direction both`, which
-  keeps only the listed rows and drops a row whose voiced clip failed its check (`en_broken`; 585 of 3,086 listed
-  gated rows on archive 85 in a dry run): no curation reads a validation cache.
+  keeps only the listed rows and drops a row whose voiced clip failed its check (`en_broken`): no curation reads
+  a validation cache. Built 2026-12-11 (job `6b1bb021`, 7 min on an RTX PRO 6000): 142 of the 1,148 rows broken
+  (12.4%), 13 over `--max-frames`, a few failed alignments: 988 VI→EN rows (463 + 525), 987 EN→VI, with
+  manifests. The first job (`6b1bab69`) failed in the build: it asked for `en_audio/86.parquet` 26 s after the
+  voicing pushed it and the Hub's answer lacked `X-Repo-Commit` (the file downloads fine since); a rerun skips the
+  voiced shards and builds. Raw: `/Volumes/data/hibiki-zero-evals/hf-giga-heldout-validation-2026-12-11/`.
 - A run's validation losses do not compare across the change of cache: `upstream_40k_decay` (launched before it)
   keeps the dataset's split.
