@@ -127,11 +127,17 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   | 81,000 | 41.09 | 41.80 / 44.60 | 70.32 / 68.04 | 3.388 / 2.184 | 4.3 / 2.8 s | 0.63 / 7.0 dB |
   | 90,000 | 41.21 | 41.84 / 44.37 | 65.48 / 65.81 | 3.385 / 2.178 | 3.7 / 2.1 s | 0.60 / 8.1 dB |
   | 99,000 | 41.03 | 41.55 / 45.16 | 66.84 / 66.93 | 3.373 / 2.174 | 4.2 / 2.5 s | 0.60 / 7.2 dB |
+  | 108,000 | 40.61 | 40.29 / 43.59 | 68.24 / 64.82 | 3.382 / 2.164 | 3.7 / 2.3 s | 0.62 / 7.1 dB |
+  | 117,000 | 41.07 | 41.90 / 44.76 | 63.03 / 63.35 | 3.406 / 2.171 | 4.3 / 2.0 s | 0.60 / 7.6 dB |
+  | 126,000 | 41.00 | 41.72 / 43.63 | 57.88 / 65.40 | 3.373 / 2.155 | 4.2 / 1.8 s | 0.59 / 8.5 dB |
+  | 135,000 | 41.04 | 41.49 / 44.10 | 67.64 / 63.36 | 3.374 / 2.158 | 4.7 / 3.0 s | 0.59 / 6.9 dB |
+  | 144,000 | 41.62 | 41.90 / 45.12 | 63.07 / 64.40 | 3.379 / 2.149 | 4.3 / 1.7 s | 0.59 / 7.7 dB |
+  | 153,000 | 41.49 | 42.20 / 44.96 | 62.06 / 67.02 | 3.393 / 2.154 | 4.3 / 2.5 s | 0.59 / 7.8 dB |
 
-  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3 at 81,000, 65–67 after); the mean, flat
-  near 40.4 to 54,000, rises from 63,000 (41.21 at 90,000; the FLEURS pair 43.36 at 99,000), the teacher-forced EN→VI loss
-  falling with it. The Vietnamese repeat output's HNR (its new targets are YouTube's, under `clean` alone; Tier 2 gates
-  them for the decay) moves between 7.0 and 8.5 dB.
+  The toggle is back above `upstream_stable`'s 51.25 within 9,000 updates and climbs (57.8 → 70.3 at 81,000), then swings between 57.9 and 68.2; the mean,
+  flat near 40.4 to 54,000, rises from 63,000 (41.62 at 144,000; the FLEURS pair 43.58 at 153,000), the teacher-forced
+  EN→VI loss falling with it (2.149 at 144,000). The Vietnamese repeat output's HNR (its new targets are YouTube's, under `clean` alone; Tier 2 gates
+  them for the decay) moves between 6.9 and 8.5 dB.
   Then, by the plan (user, 2026-12-10: "after done first epoch also continue with lr
   decay and grpo", "check @docs/upstream_3b_plan/ for decay and grpo"), on HF Jobs:
   - `upstream_40k_decay`: its last pair (271,749) to 0 as 1 − sqrt over 42,500 updates (~10% of the 424,749
