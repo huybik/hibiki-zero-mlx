@@ -77,11 +77,11 @@ Clean-start student pipeline (from new 40k 3B GRPO teacher with direction toggle
 
 | Candidate | Trunk (layers / bits) | Audio head (bits) | LM streamed / frame | Est. A15 sustained | Role |
 |---|---|---|---:|---:|---|
-| **1A. Clean Baseline (6-bit)** | `14L` (`6b`, 738 MB) | `9 × 1024 × 3` (`6b`, 377 MB) | `1,115 MB` | **`~73–75 ms`** | Clean-start baseline; tests joint `speaker_sim` vs `dep10` |
+| **1A. Clean Baseline (6-bit)** | `14L` (`6b`, 738 MB) | `9 × 1024 × 3` (`6b`, 377 MB) | `1,115 MB` | **`~73–75 ms`** | Clean-start baseline; must pass the Stage 1 voice gate |
 | **1B. Mixed 4b/6b QAT (Primary)** | `14L` (`4b QAT`, 491 MB) | `9 × 1024 × 3` (`6b`, 377 MB) | `868 MB` | **`~59–61 ms`** | **Best risk/reward on A15:** −14 ms trunk speedup, full 6b acoustic precision |
 | **1C. Uniform 4b QAT** | `14L` (`4b QAT`, 491 MB) | `9 × 1024 × 3` (`4b QAT`, 252 MB) | `743 MB` | **`~53–55 ms`** | Maximum A15 thermal headroom; smallest bundle |
 | **2. Deep 16L–18L Student (4b QAT unlock)** | **`16L–18L`** (`4b QAT`, 561–631 MB) | `9 × 1024 × 3` (`4b` or `6b`, 252–377 MB) | `813–1,008 MB` | **`~57–69 ms`** | **Quality upgrade once 4-bit QAT proves lossless on 14L** (closes chrF gap to 3B on A15!) |
-| **3. Clean Depformer Fallback (Android / 8-cb)** | `12L–14L` (`4b`/`w8`) | `8 × 1024 × 3` (8 cb, pure AR depformer) | `~740–1,080 MB` | **`~55–73 ms`** | Fallback only if 1A fails to match `dep10`'s voice likeness, or for 1-process Snapdragon 8 Gen 1 w8 |
+| **3. Clean Depformer Fallback (Android / 8-cb)** | `12L–14L` (`4b`/`w8`) | `8 × 1024 × 3` (8 cb, pure AR depformer) | `~740–1,080 MB` | **`~55–73 ms`** | Fallback only if 1A fails the Stage 1 voice gate, or for 1-process Snapdragon 8 Gen 1 w8 |
 
 ### Secondary upgrades (only after 1A–1C and 2)
 - **EN+VI text vocab pruning (48k → ~12k pieces):** cuts `text_linear` from `98.3M → 24.6M`
@@ -141,9 +141,14 @@ jointly** from step 0:
   3. `--schedule decay` (~10–15% tail, fresh `--seed`, continuing `--optimizer-state`) on **Tier 2**
      (`curation_anneal.parquet` + `REPEAT_40K`, `--single-row-share 0.3`, `--keep-checkpoints 5`),
      then `average.py` on the final 5 checkpoints.
-- **Stage 1 voice diagnostic gate:** evaluate `cb16` vs `cb8` on FLEURS dev and the user's mic clips.
-  Confirm joint training closes the `speaker_sim` gap (`≥ 0.30` on FLEURS, matching or beating
-  `student_dep10`'s `0.285` on mic clips) before moving to Stage 2.
+- **Stage 1 voice gate:** evaluate `cb16` vs `cb8` on FLEURS dev (`speaker_sim`
+  `≥ 0.30`) and on the user's 9 mic recordings × seeds 1–5 as Speech Live runs them, at the
+  shipped sampling, in MLX 6 bits on the Mac (`voice_enroll.py`'s `t0.8`,
+  [speech-live](../agent-memory/speech-live.md#voice-in-a-live-turn)): mean `speaker_sim` **`≥ 0.36`**
+  and at most 1 of the 45 runs under `0.2` (user, 2026-12-12: "raise it to 0.36"). There
+  `student_dep10` scored `0.279` with 6 runs under `0.2`, the 3B teacher `0.401` with none: the
+  user hears the low runs as another voice, and an enrollment does not fix them. Pass it before
+  Stage 2, and the shipped student again after Stage 3.
 
 ### Stage 2 — On-policy distillation + Anchored GRPO (both terms, z-scored)
 Closes exposure bias, latency, and short-turn End Offset while staying anchored to the 3B teacher:
