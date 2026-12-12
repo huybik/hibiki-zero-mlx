@@ -56,7 +56,8 @@ inference/ (Apple Silicon)
   [curation](docs/agent-memory/curation.md#the-40k-caches)) trained `upstream_40k_rep` to its plateau at step 171,000
   ([cloud-sft](docs/agent-memory/cloud-sft.md#runs)); `curation_decay.parquet` is built ([decay-data](docs/agent-memory/decay-data.md))
   and `upstream_40k_decay` trained from it (2026-12-11); anchored GRPO from its final (`grpo_40k`, 2026-12-12) chose
-  update 1,800 (FLEURS dev pair 44.81 → 47.09), now on the ship gates' test sets against `grpo1400`, followed by the
+  update 1,800 (FLEURS dev pair 44.81 → 47.09; the 11 test sets 46.75 against `grpo1400`'s 45.44, one short-turn
+  latency gate missed by 0.2 s: [cloud-sft](docs/agent-memory/cloud-sft.md#runs)), followed by the
   clean-start phone student + 4-bit QAT
   ([04_phone_student](docs/upstream_3b_plan/04_phone_student.md), [05_3b_on_phone](docs/upstream_3b_plan/05_3b_on_phone.md)).
 
