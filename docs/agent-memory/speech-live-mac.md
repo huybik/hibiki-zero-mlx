@@ -40,8 +40,11 @@ start, and the session log records it per turn.
   input's), AGC off, other apps' sound not ducked; with headphones as the speaker (Bluetooth, or the jack's `hdpn`
   data source) no voice processing: a plain output unit, and a plain input unit at the device's own rate (one
   converting the rate gave twice the frames). The speaker's buffers go to the session audio from the render callback
-  with their host time (the mixer's tap has none in manual rendering). A device the session uses going away stops it,
-  as does a microphone with no sound for 3 s.
+  with their host time (the mixer's tap has none in manual rendering). A device the session uses going away stops it
+  (`kAudioHardwarePropertyDevices` through `AudioObjectAddPropertyListener`: the block listener is never removed,
+  as Swift hands Core Audio a new block on each call), as does a microphone with no buffer for 6 s (a Bluetooth
+  mic changing profile can take a few). A lost buffer still advances its side's sample time, so the session audio
+  keeps the gap.
 - Why not AVAudioEngine's voice processing (2026-12-12, M4 Pro): it takes the system's default devices only. Chosen
   devices set before it exists are refused; set on its unit afterwards, uninitialized, only a Bluetooth mic with the
   built-in speakers gave sound (the built-in pair, either with Bluetooth out, and Bluetooth both ways gave none, the
