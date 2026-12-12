@@ -121,9 +121,10 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
 - `--direction vi-en|en-vi` (`translate(direction=)`, `run_mic`, `Model.generator`) is the way a model with
   the direction table translates ([upstream-sft](upstream-sft.md#direction)): `Lm.sample` adds the entry to every
   frame's input, as training's streams keep one. Such a model requires it and one without refuses it; the gate
-  passes each row's own.
-- `--speaking vi|en` (`translate(speaking=)`, `run_mic`) primes the direction (a trained direction
-  input was tried and does not control it: [two-way](two-way.md#wrong-language)): `prime` steps a short sentence in that language
+  and `bench.py --direction` pass it. It replaces `--speaking`, which such a model refuses (its primers were
+  screened on the two-way model only).
+- `--speaking vi|en` (`translate(speaking=)`, `run_mic`) primes the two-way model's direction (a direction
+  input trained into it did not control it: [two-way](two-way.md#wrong-language)): `prime` steps a short sentence in that language
   (`PRIMERS`: `inference/assets/primer_{vi,en}.wav`, FLEURS dev, CC BY 4.0: "Nửa giờ để đi dạo đến
   ngôi làng thú vị này thật xứng đáng." and "U.S. President George W. Bush welcomed the
   announcement.") and then silence until the model has written no word for `PRIMER_SETTLE_S`

@@ -26,7 +26,8 @@ short primer in that language, unheard, so the two-way model keeps that directio
 of guessing it from the voice (hibiki_mlx.primer).
 
 --direction vi-en|en-vi is the way a model with the direction table translates, which such a
-model needs (its config's `conditioners`); a model without the table refuses it.
+model needs (its config's `conditioners`) in place of --speaking; a model without the table
+refuses it.
 """
 import argparse
 from pathlib import Path
