@@ -117,7 +117,7 @@ command="set -o pipefail; set -a; . /root/hf.env; set +a; apt-get update -qq && 
 && curl -fsSL https://raw.githubusercontent.com/huybik/hibiki-zero-mlx/$commit/training/cloud/hf_job.sh \
 | bash -s $commit $(printf '%q ' "$@")"
 SECONDS=0
-colab exec -s "$session" --timeout 0 <<PY | tee "$output" &
+colab exec -s "$session" --timeout 0 2>&1 <<PY | tee "$output" &
 import os, subprocess, sys
 env = {key: value for key, value in os.environ.items()
        if not key.startswith(("PYTHON", "VIRTUAL_ENV", "MPLBACKEND", "PIP_", "UV_"))}
@@ -140,8 +140,10 @@ overdue() {
   fi
 }
 # The exec's and tee's end (the script's one running job: no pause runs here), checked against the deadline: `wait` would
-# wait for a silent exec past it, and tee alone ends with a gone reader before the exec does.
-while [[ -n $(jobs -rp) ]]; do
+# wait for a silent exec past it, and tee alone ends with a gone reader before the exec does. A lost connection ends
+# the wait too: the CLI prints it and may hang there, even before the job starts (2026-12-12: an A100 idle 3 h), so
+# the job's end is asked of the VM, which says too whether the job ever started.
+while [[ -n $(jobs -rp) ]] && ! grep -q "Connection was lost" "$output"; do
   overdue
   pause 10
 done

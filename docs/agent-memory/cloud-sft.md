@@ -69,7 +69,9 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   output as an HF job's. The VM lives as long as the launcher (stopped when the job ends, or the launcher does, a
   plain `kill PID`, a closed terminal or a gone output reader included; SIGKILL leaves it to `colab stop`; a failed stop is logged in
   `~/.config/colab-cli/colab_job.log`); a lost connection leaves it polling the VM's log until the job's end, a failed
-  `colab sessions` read as no answer. A segment that runs out of hours exits 3:
+  `colab sessions` read as no answer. The CLI may hang after printing "Connection was lost", even before the job starts (2026-12-12: an A100 idle
+  3.2 h, ~30 units, the launcher waiting on the hung `exec`): that line ends the wait, and a job that never started
+  ends the launcher and the VM. A watcher on the launcher's output must read it from its first line. A segment that runs out of hours exits 3:
   launch the next, which restores the run and fetches its start's files again (a VM keeps no disk).
 - GPUs: G4 (the RTX PRO 6000, 96 GB, sm_120, as HF's `rtx-pro-6000`) or A100 (sm_80: in `h100.sh`'s checks for
   Colab, bf16 only, its first run its check). A T4 VM read driver 580.82.07 (CUDA 13.4 needs 580), Ubuntu 24.04,
