@@ -203,7 +203,21 @@ equal, loss within 0.001 and gradient norm within 3% of the baseline, nvidia-smi
   - GRPO from the better of its final and its average by the FLEURS pair, anchored to it at β 0.02 (`anchored`), on
     `GRPO_DATA` (the 40k caches under Tier 1, `REPEAT_40K`, `EVALS`' four sets, a 0.3 single-row share:
     [short-turns](short-turns.md)): `GRPO_RUNS["grpo_40k"]`, from the decay's final, sized by `grpo-profile` and
-    sped up on the bench ([grpo-speed](grpo-speed.md#the-h200), ~16.2 s an update: 2,000 updates ~9 h).
+    sped up on the bench ([grpo-speed](grpo-speed.md#the-h200)). Connect E95: HF job `6b1c3ce383f78225c49d8370` at
+    `ded09aac`, 2,000 updates 01:11–09:13 +07 on 2026-12-12 (~13.4 s an update with its evaluations, ~$40). Every
+    validation from 400 to 1,800 set a new FLEURS-pair best, so the stop rule never fired (chrF / end offset, empty
+    turns where any):
+
+    | Update | FLEURS-vi | FLEURS-en | `giga-heldout/short` | `yodas-en/short` | Repeat VI / EN | Pair | 4-set mean |
+    |---|---|---|---|---|---|---|---|
+    | 0 | 44.21 / 3.8 s | 45.42 / 1.8 s | 68.02 / 2.7 s, 2 | 42.47 / 3.1 s, 2 | 60.61 / 68.37 | 44.81 | 50.03 |
+    | 1,800 (best) | 45.84 / 1.5 s | 48.35 / 0.7 s | 69.43 / 2.1 s | 44.58 / 2.0 s | 62.20 / 73.31 | 47.09 | 52.05 |
+    | 2,000 | 45.51 / 1.4 s | 47.85 / 0.8 s | 69.92 / 2.1 s | 44.45 / 1.8 s | 63.86 / 71.70 | 46.68 | 51.93 |
+
+    The VI→EN length ratio held (1.21 → 1.19), the repeat output's voice too (0.62 → 0.63, HNR 7.8 dB); KL to the
+    anchor 0.0144 text / 0.0067 audio at 1,800. The ship gates' test sets score `grpo_40k/best/best_step001800.safetensors`
+    against `grpo1400` (`box.py test … --name grpo_40k_ship`, job `6b1cadd3cc12545d6563e3da` at `c9ed937d`). Every
+    validation (Connect T88), the job's log and the run's logs: `/Volumes/data/hibiki-zero-evals/hf-grpo_40k-2026-12-12/`.
 ## State
 
 - 2026-12-10: an lr-0 check (`--lr 0 --condition-lr 0`, validations at updates 10 and 20) moved the VI→EN

@@ -151,6 +151,8 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
 
 - **Speed** (sizes, profiles on the H100 and H200, the bench and its levers): [grpo-speed](grpo-speed.md).
   Optimize heavily before a full run, on the box it runs on (user, 2026-11-10).
+- **The 40k teacher's run** (`grpo_40k`, anchored, on HF Jobs): its evaluations and best in
+  [cloud-sft](cloud-sft.md#runs); the two-way run's below.
 - **The cut changes almost no reward** (2026-11-13): the same full-length rollouts scored over
   1,200 frames and over their cut length (the final model, GRPO's first 128 streams, 4 each).
 
