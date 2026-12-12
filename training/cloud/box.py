@@ -180,6 +180,12 @@ RUNS.update({
         "--lr", rate, "--warmup-fraction", "0.05", "--max-steps", "1500", "--val-every", "750", "--save-every", "750",
         "--seed", "60"]
     for rate in ("1e-5", "3e-5", "5e-5")})
+# Stage 1's constant phase at the probe's rate, 3e-5 (5e-5 read lower on every text measure at 1,500 updates:
+# student-40k.md#stage-1), from the probe's 1,500 pair, its moments and rate: off when 2 validations (every 8,000
+# updates, the plan's) bring no +0.3 chrF, at most 100,000 updates; a pair every 4,000, its decay's start.
+RUNS["student_40k"] = STUDENT_STAGE1 + from_pair("student_40k_lr3e-5", 1500) + [
+    "--lr", "3e-5", "--warmup-fraction", "0", "--max-steps", "100000", "--patience", "2", "--min-gain", "0.3",
+    "--val-every", "8000", "--save-every", "4000", "--seed", "61"]
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS
