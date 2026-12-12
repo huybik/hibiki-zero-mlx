@@ -201,6 +201,36 @@ to in `listen/`, `/Volumes/data/hibiki-zero-evals/mac/live-voice-2026-12-05/`):
   (`AudioIO`), and AVAudioEngine runs it on the output as well as the input; `--file` sessions and
   headphones play without it, and `translation.wav` is taken before it.
 
+The user then heard a different voice in every run, "sometimes it match my voice, sometimes not"
+(2026-12-12), and proposed a few seconds of their voice captured in the app first. The same 9
+recordings as the app runs them, seeds 1–5 (45 runs a row; `voice_enroll.py`, `voice_teacher.py`,
+outputs in `wav/`, `/Volumes/data/hibiki-zero-evals/mac/voice-temp-enroll-2026-12-12/`):
+
+| Model, sampling, context | speaker_sim | Seed sd in a recording | Runs < 0.2 | HNR dB |
+|---|---|---|---|---|
+| Student, audio temperature 0.8 (shipped) | 0.279 | 0.066 | 13% | 6.5 |
+| Student, 0.6 | 0.272 | 0.072 | 20% | 6.9 |
+| Student, 0.4 | 0.258 | 0.057 | 24% | 7.6 |
+| Student, 5 s enrollment first (the other recordings, `primer.prime`) | 0.291 | 0.063 | 11% | 6.0 |
+| Student, the enrollment drawn at 8 seeds, the best replayed every turn | 0.279 | 0.082 | 18% | 6.7 |
+| 3B teacher (`twoway_grpo1400_mlx_q6`), 0.8 | 0.401 | 0.060 | 0% | 7.7 |
+
+- **The voice is a draw a sentence, and no sampling or context lever narrows it.** A recording's 5
+  seeds spread sd ~0.06, about twice the spread between recordings (0.028 student, 0.041 teacher).
+  A lower temperature traded likeness for clarity (0.4: −0.020, SE 0.018, HNR +1.05 dB); the
+  enrollment gave +0.012 (SE 0.012, 7 of 9 up), as the 8 s above did.
+- **What the stream already said does not set the voice.** The 8 draws of one 5 s enrollment
+  ranged 0.10–0.38, and every turn replayed the best exactly (its audio tokens, frame for frame),
+  yet the turns came out +0.001 (SE 0.011) against none: each sentence's voice comes from its own
+  source audio and the sampling. An enrollment step in the app would not change it.
+- **The student is what loses the voice.** The teacher on the same turns: +0.122 (SE 0.016, 9 of 9
+  up), no run under 0.2 (lowest 0.226), HNR +1.2 dB, the same seed spread. The lever is the
+  student's audio head, judged on these clips against the teacher
+  ([04_phone_student](../upstream_3b_plan/04_phone_student.md)'s Stage 1 voice gate), or the 3B on
+  the phone ([lm-npu](lm-npu.md#the-3b)).
+- `Lm.warmup` samples, so a seed set before it does not replay a primer: the first best-of-4 run's
+  rows (`voice_enroll_v1.jsonl`) never replayed their draw and are not counted.
+
 ## Replay on the Mac
 
 A scratch SwiftPM tool linking the app's `HibikiCore` and a copy of its `VoiceGate` runs the gate and
