@@ -118,6 +118,10 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   cut (second review, OneVoice clips mixed into that room): peaks at −30 dBFS lost up to 6% of their
   frames, −34 up to 21%, and at −38 (~0 dB SNR) 2 of 24 clips were dropped whole; the user's voice
   (peaks −21 to −33) passed 185 of 188 frames.
+- `--direction vi-en|en-vi` (`translate(direction=)`, `run_mic`, `Model.generator`) is the way a model with
+  the direction table translates ([upstream-sft](upstream-sft.md#direction)): `Lm.sample` adds the entry to every
+  frame's input, as training's streams keep one. Such a model requires it and one without refuses it; the gate
+  passes each row's own.
 - `--speaking vi|en` (`translate(speaking=)`, `run_mic`) primes the direction (a trained direction
   input was tried and does not control it: [two-way](two-way.md#wrong-language)): `prime` steps a short sentence in that language
   (`PRIMERS`: `inference/assets/primer_{vi,en}.wav`, FLEURS dev, CC BY 4.0: "Nửa giờ để đi dạo đến
@@ -184,38 +188,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   Quantized from bf16, so scales and biases are bf16. The 3B is 3.28 GB at 6 bits and 2.65 GB at
   4 (uniform q4 was 2.41 GB, BF16 7.7 GB); the 8-bit layers are ~0.48B of its 3.85B parameters
   (with its 16 depformer copies).
-- **The two-way model ships at 6 bits** (2026-11-14): on the gate (GRPO update 600, every FLEURS dev
-  row, `--seed 42`; bf16 minus the variant with a paired bootstrap's 95% interval), VI→EN bf16 42.57
-  chrF, 6 bits 42.15 (0.41, −0.54 to 1.26), 4 bits 38.56 (4.01, 2.90 to 4.99); EN→VI bf16 37.21, 6
-  bits 37.50 (−0.29, −1.07 to 0.54). Those ran with file mode stopping at any EOS, as training's
-  evaluation does; rerunning the rows with an early EOS under the current rule gives VI→EN 42.76 /
-  42.22 and EN→VI 37.34 / 37.66 for bf16 / 6 bits. Upstream's 3B stays at 4 bits: 6 is unmeasured
-  on its languages.
-- **The shipping bundle** is GRPO update 1,400 at 6 bits ([grpo](grpo.md#running)), staged from the
-  recovery repo's `grpo_twoway/best/best_step001400.safetensors` with `convert_mlx.py --bits 6` and
-  the vi6k tokenizer (3.28 GB). On the six long files, two seeds each (2026-11-14), every run
-  translated to the end, its last word within ~4 s of the source's: VI→EN mean chrF 52.6 against
-  update 600's 48.7, EN→VI 46.9 against 45.8. It ends with an EOS less often (3 of 12 runs, none on
-  the EN→VI files, against update 600's 9 of 12, as GRPO's EOS share fell), so file mode more often
-  runs the whole 20 s tail. The recovery repo's `release/twoway_grpo1400_mlx_q6/` holds this bundle
-  ready to run (3.3 GB with Mimi and `mimi-decoder.mlmodelc`). On OneVoice (2026-11-14; 100 VI→EN
-  and 100 EN→VI short conversational clips, 2–13 s at 16 kHz, from a Google Drive folder the user
-  shared; the gate, `--seed 42`): VI→EN chrF 46.3, BLEU 23.6, 72 rows ended; EN→VI chrF 32.2, BLEU
-  11.7, 79 ended, 18 rows in English ([two-way](two-way.md#wrong-language)), the other 81 at chrF 37.9. 26–28
-  ms a frame on the M4 Pro (~3x real time).
-- **The release** (user, 2026-11-14: "upload the full f32 bundle, so he can run it and use it to
-  optimize for qualcomm device"): the recovery repo's `release/twoway_grpo1400/` holds update
-  1,400 as `model.safetensors` (fp32), a `config.json` naming its files, the vi6k tokenizer, Mimi
-  and a model card (results, MLX and moshi loading, porting notes, the licence's research-only use).
-  It is the one public place the vi6k tokenizer is; the folder alone stages or loads the model.
-  Beside it, `release/twoway_grpo1400_mlx_q6/` is the 6-bit bundle as staged and checked on the Mac
-  (with a short card): `inference/main.py --model <it>` runs it, nothing to stage.
-- **Where 4 bits loses:** teacher-forced on bf16's sampled tokens (12 FLEURS dev clips both ways,
-  1,788 frames; scratch script), the mean KL from bf16's sampling distribution (logits / 0.8), text
-  / codebooks: the 4-bit recipe 0.057 / 0.17; 8 bits g64 on the main transformer and 4 on the
-  depformer 0.0007 / 0.085; 4 on the main and 8 on the depformer 0.057 / 0.096; 5 bits g32 0.018 /
-  0.043; 6 bits g64 0.0055 / 0.018; 8 bits g64 throughout (4.09 GB) 0.0008 / 0.004. The main
-  transformer's 4-bit linears carry all of the text's loss; both halves carry the codebooks'.
+- The bundles shipped, why 6 bits, and their gates: [mlx-releases](mlx-releases.md).
 - The tokenizer is the file `tokenizer_name` names (required, no default: the Vietnamese swap
   and the base share `text_card`, so a wrong one loads and prints the wrong words,
   [vi-tokenizer](vi-tokenizer.md#runtimes)); its vocabulary must equal `text_card`. The Mimi
@@ -226,16 +199,17 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   overwrite. It ships the tokenizer the checkpoint is on: its safetensors metadata `text_tokenizer`
   (else the base, as in training), from `weights/` or `--tokenizer`, whose file name must match; the
   directory's `config.json` names it; a two-way checkpoint stages with the swap and no flag; one with the
-  direction table in bf16 only, its entries as `direction.weight`, for Core ML ([lm-npu](lm-npu.md#export)), as
-  MLX refuses it. 12.5 GB of fp32 stage in under a minute, peak 6.3–6.6 GB at 4 bits, 7.5 at 6, 10.7 in BF16.
+  direction table stages its entries as `direction.weight` [entries, dim] (bf16 at any `--bits`, never
+  quantized), which MLX adds and `export_lm_coreml.py` exports from a bf16 staging ([lm-npu](lm-npu.md#export)). 12.5 GB of fp32 stage in under a minute, peak 6.3–6.6 GB at 4 bits, 7.5 at 6, 10.7 in BF16.
 
 ## Vendored moshi-mlx
 
 - `inference/hibiki_mlx/lm/` is moshi_mlx 0.3.0's LM (MIT, its `LICENSE` there; `mlx>=0.31`) cut
   to what Hibiki-Zero's models use: `lm.py`, `transformer.py` with its `RotatingKVCache` (one step
   a call), `generate.py` (`LmGen`, one stream a frame at a time) and `sampling.py` (top-k); no
-  conditioning or guidance. `LmConfig.from_config_dict` refuses upstream's options no Hibiki-Zero
-  model sets (conditioners, cross-attention, a demuxed second stream, extra heads, layer scale,
+  guidance, and of conditioning only the direction table (`directions()`: moshi's `lut` conditioner
+  `direction` with the noop tokenizer, summed; `DirectionTable`). `LmConfig.from_config_dict` refuses
+  upstream's options no Hibiki-Zero model sets (other conditioners, cross-attention, a demuxed second stream, extra heads, layer scale,
   low-rank depformer embeddings, a positional embedding other than `rope_concat`, or any in the
   depformer). `Lm.warmup` steps once on the stream's own samplers: it draws from MLX's random
   state, so what it samples is part of every seeded run's output.

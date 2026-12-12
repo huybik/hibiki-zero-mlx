@@ -12,7 +12,9 @@ from .lm import Lm
 
 class LmGen:
     """One stream's delayed tokens: step t feeds the model the previous text token and each
-    codebook's token of frame t - 1 - delay, and stores the codebooks it samples at their frame."""
+    codebook's token of frame t - 1 - delay, and stores the codebooks it samples at their frame.
+    A model with the direction table translates the stream one way, `direction` (an index into
+    `cfg.directions`), as a training stream keeps one."""
 
     # Fills the frames not generated yet.
     ungenerated_token = -2
@@ -23,8 +25,10 @@ class LmGen:
         max_steps: int,
         text_sampler: sampling.Sampler,
         audio_sampler: sampling.Sampler,
+        direction: int | None = None,
     ):
         self.model: Lm = model
+        self.direction = direction
         self.text_sampler = text_sampler
         self.audio_sampler = audio_sampler
         self.max_steps = max_steps
@@ -66,6 +70,7 @@ class LmGen:
             audio_tokens,
             self.text_sampler,
             self.audio_sampler,
+            self.direction,
         )
 
         assert audio_tokens.shape[-2] == self.model.cfg.generated_codebooks, (

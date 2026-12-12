@@ -59,6 +59,7 @@ def translate(
     quiet_s: float | None = None,
     speaking: str | None = None,
     voice_gate: bool = False,
+    direction: str | None = None,
 ) -> Translation:
     """Translates a file as training's free-running evaluation does: the first channel through
     the input level stage, zero-padded to whole frames, then one frame whose source codes are all
@@ -68,7 +69,8 @@ def translate(
     once no word has come for that long since the later of the source EOS and the last word.
     With `speaking` (a PRIMERS key) the stream starts with that language's primer (`prime`), whose
     steps `frames` leaves out. With `voice_gate` the levelled source goes through the voice gate
-    (`voice.VoiceGate`): silence wherever no speech is near.
+    (`voice.VoiceGate`): silence wherever no speech is near. A model with the direction table
+    translates `direction` ("vi-en", "en-vi"), which it requires (`Model.generator`).
 
     Step t hears source frames before t, as training's forward does; moshi's LMGen in the
     evaluation hears max_delay - 1 frames of silence first (one on the 3B), so its steps come
@@ -93,7 +95,7 @@ def translate(
     tail = round(TAIL_S * 12.5)
     quiet = None if quiet_s is None else round(quiet_s * 12.5)
 
-    gen = model.generator(primer_steps(speaking) + steps + tail + 8)
+    gen = model.generator(primer_steps(speaking) + steps + tail + 8, direction)
     lm.warmup(model.text_sampler, model.audio_sampler)
     if speaking:
         prime(model, gen, mimi_enc, speaking)  # before the encoder thread takes mimi_enc
@@ -209,12 +211,13 @@ def run(
     model: Model,
     text_outfile: str | None = None,
     speaking: str | None = None,
+    direction: str | None = None,
 ):
     """Translates a file into `outfile` (24 kHz WAV) and its text, and prints both; the model
     hears the source through the voice gate and stops after QUIET_S without a word once the
-    source has ended. `speaking` primes it (`translate`)."""
+    source has ended. `speaking` primes it, `direction` sets a table model's way (`translate`)."""
     t0 = time.perf_counter()
-    out = translate(model, infile, quiet_s=QUIET_S, speaking=speaking, voice_gate=True)
+    out = translate(model, infile, quiet_s=QUIET_S, speaking=speaking, voice_gate=True, direction=direction)
     wall = time.perf_counter() - t0
 
     Path(outfile).parent.mkdir(parents=True, exist_ok=True)

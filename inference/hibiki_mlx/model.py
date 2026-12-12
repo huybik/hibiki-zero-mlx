@@ -62,13 +62,20 @@ class Model:
         nq = max(self.config.other_codebooks, self.config.generated_codebooks)
         return rustymimi.Tokenizer(str(self.mimi_path), num_codebooks=nq)
 
-    def generator(self, max_steps: int) -> LmGen:
-        """A stream's generator, at most `max_steps` steps, sampling as `lm_gen_config` says."""
+    def generator(self, max_steps: int, direction: str | None = None) -> LmGen:
+        """A stream's generator, at most `max_steps` steps, sampling as `lm_gen_config` says. A
+        model with the direction table needs `direction` ("vi-en", "en-vi"); one without refuses it."""
+        directions = self.config.directions
+        if (direction is None) != (not directions) or (direction is not None and direction not in directions):
+            raise ValueError(
+                f"direction {direction!r}: the model's table is {list(directions)}"
+                if directions else f"direction {direction!r}: the model has no direction table")
         return LmGen(
             model=self.lm,
             max_steps=max_steps,
             text_sampler=self.text_sampler,
             audio_sampler=self.audio_sampler,
+            direction=None if direction is None else directions.index(direction),
         )
 
 

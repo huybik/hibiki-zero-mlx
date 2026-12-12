@@ -38,6 +38,8 @@ import torch.nn.functional as F
 from safetensors.torch import load_file
 from torch import nn
 
+from hibiki_mlx.lm.lm import directions
+
 
 @dataclass(frozen=True)
 class Config:
@@ -76,19 +78,6 @@ class Config:
             depformer=None if c.get("audio_heads") == "parallel" else Depformer.read(c),
             directions=directions(c),
         )
-
-
-def directions(c: dict) -> tuple[str, ...]:
-    """The entries of a config's direction table (`training/finetune/direction.py`: moshi's `lut`
-    conditioner `direction`, summed into every frame's input), in their order; none for a model
-    without it. Any other conditioning is not implemented."""
-    conditioners, summed = c.get("conditioners") or {}, (c.get("fuser") or {}).get("sum") or []
-    if not conditioners and not summed:
-        return ()
-    lut = conditioners.get("direction", {}).get("lut", {})
-    if set(conditioners) != {"direction"} or summed != ["direction"] or lut.get("tokenizer") != "noop":
-        raise ValueError(f"conditioners {conditioners} summed as {summed}: only the direction table is implemented")
-    return tuple(lut["possible_values"])
 
 
 @dataclass(frozen=True)
