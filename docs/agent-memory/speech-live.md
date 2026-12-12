@@ -202,32 +202,44 @@ to in `listen/`, `/Volumes/data/hibiki-zero-evals/mac/live-voice-2026-12-05/`):
   headphones play without it, and `translation.wav` is taken before it.
 
 The user then heard a different voice in every run, "sometimes it match my voice, sometimes not"
-(2026-12-12), and proposed a few seconds of their voice captured in the app first. The same 9
-recordings as the app runs them, seeds 1–5 (45 runs a row; `voice_enroll.py`, `voice_teacher.py`,
-outputs in `wav/`, `/Volumes/data/hibiki-zero-evals/mac/voice-temp-enroll-2026-12-12/`):
+(2026-12-12), and proposed a few seconds of their voice captured in the app first, then a voice
+kept apart from the translation sessions. The same 9 recordings as the app runs them (no primer),
+seeds 1–5 (45 runs a row; `voice_enroll.py`, `voice_teacher.py`, `voice_student_stranger.py`,
+outputs in `wav/`, `/Volumes/data/hibiki-zero-evals/mac/voice-temp-enroll-2026-12-12/`). Before
+each turn: a 5 s enrollment of the user (the other recordings, `primer.prime`); its best of 8 draws
+replayed; or the stock VI primer, a FLEURS speaker's voice:
 
-| Model, sampling, context | speaker_sim | Seed sd in a recording | Runs < 0.2 | HNR dB |
+| Model, audio temperature, before each turn | speaker_sim | Seed sd in a recording | Runs < 0.2 | HNR dB |
 |---|---|---|---|---|
-| Student, audio temperature 0.8 (shipped) | 0.279 | 0.066 | 13% | 6.5 |
-| Student, 0.6 | 0.272 | 0.072 | 20% | 6.9 |
-| Student, 0.4 | 0.258 | 0.057 | 24% | 7.6 |
-| Student, 5 s enrollment first (the other recordings, `primer.prime`) | 0.291 | 0.063 | 11% | 6.0 |
-| Student, the enrollment drawn at 8 seeds, the best replayed every turn | 0.279 | 0.082 | 18% | 6.7 |
-| 3B teacher (`twoway_grpo1400_mlx_q6`), 0.8 | 0.401 | 0.060 | 0% | 7.7 |
+| Student, 0.8 (shipped), nothing | 0.279 | 0.066 | 13% | 6.5 |
+| Student, 0.6 / 0.4, nothing | 0.272 / 0.258 | 0.072 / 0.057 | 20% / 24% | 6.9 / 7.6 |
+| Student, 0.8, the enrollment | 0.291 | 0.063 | 11% | 6.0 |
+| Student, 0.8, the enrollment's best draw | 0.279 | 0.082 | 18% | 6.7 |
+| Student, 0.8, a stranger's voice | 0.220 | 0.100 | 44% | 7.1 |
+| 3B teacher (`twoway_grpo1400_mlx_q6`), 0.8, nothing | 0.401 | 0.060 | 0% | 7.7 |
+| Teacher, the enrollment (7 of 45 runs silent) | 0.383 | 0.062 | 0% | 7.2 |
+| Teacher, the enrollment's best draw | 0.409 | 0.046 | 0% | 7.7 |
+| Teacher, a stranger's voice | 0.186 | 0.074 | 53% | 7.6 |
 
-- **The voice is a draw a sentence, and no sampling or context lever narrows it.** A recording's 5
-  seeds spread sd ~0.06, about twice the spread between recordings (0.028 student, 0.041 teacher).
-  A lower temperature traded likeness for clarity (0.4: −0.020, SE 0.018, HNR +1.05 dB); the
+- **The voice is a draw a sentence.** A recording's 5 seeds spread sd ~0.06, about twice the
+  spread between recordings (0.028 student, 0.041 teacher), and no sampling lever narrows it: a
+  lower temperature traded likeness for clarity (0.4: −0.020, SE 0.018, HNR +1.05 dB). The student's
   enrollment gave +0.012 (SE 0.012, 7 of 9 up), as the 8 s above did.
-- **What the stream already said does not set the voice.** The 8 draws of one 5 s enrollment
-  ranged 0.10–0.38, and every turn replayed the best exactly (its audio tokens, frame for frame),
-  yet the turns came out +0.001 (SE 0.011) against none: each sentence's voice comes from its own
-  source audio and the sampling. An enrollment step in the app would not change it.
 - **The student is what loses the voice.** The teacher on the same turns: +0.122 (SE 0.016, 9 of 9
   up), no run under 0.2 (lowest 0.226), HNR +1.2 dB, the same seed spread. The lever is the
   student's audio head, judged on these clips against the teacher
   ([04_phone_student](../upstream_3b_plan/04_phone_student.md)'s Stage 1 voice gate), or the 3B on
   the phone ([lm-npu](lm-npu.md#the-3b)).
+- **The teacher keeps the voice it heard before; the student a little.** A stranger's voice first:
+  teacher −0.214 (SE 0.013, 0 of 9 up), student −0.059 (SE 0.018, 2 of 9 up). The user's own voice
+  first adds little, the turn's speech carrying it already: on the student none (the enrollment's
+  best draw, replayed exactly, +0.001, SE 0.011, though its 8 draws ranged 0.10–0.38); on the
+  teacher that best draw kept the mean (+0.009, SE 0.013) and narrowed the spread (sd −0.014, SE
+  0.008, 7 of 9 narrower; lowest run 0.282), and Vietnamese text in 2% of runs against 24% (a primer sets VI→EN). A plain
+  enrollment can break turns: one seed's draw ended "too late." and left 7 turns silent. One
+  enrollment clip (c1's speech, c2's for c1) so far.
+- A primer is a stranger's voice: the November voice tests primed `speaking="vi"`, which is why
+  the teacher scored under the depformer student there ([slices-runs](slices-runs.md#voice)).
 - `Lm.warmup` samples, so a seed set before it does not replay a primer: the first best-of-4 run's
   rows (`voice_enroll_v1.jsonl`) never replayed their draw and are not counted.
 

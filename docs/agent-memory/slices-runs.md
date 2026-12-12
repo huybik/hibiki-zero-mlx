@@ -248,7 +248,9 @@ teacher (`twoway_grpo1400_mlx_q6`, MLX); `voice_ab.py` in `/Volumes/data/hibiki-
   - **The slices are too small** (`arch_ab.py`, MLX, primed `speaking="vi"`): the slices 3.91 / 0.226
     (decoded from 8: 4.62 / 0.225), the depformer student (8 slices of 1024 × 3, its own 10-layer
     trunk) 5.97 / 0.285, the teacher 7.67 / 0.249; on two clips the slices fall to noise (−4.5 to 0.7
-    dB) where it holds 3–8. The user heard it clearer: hence the wide slices.
+    dB) where it holds 3–8. The user heard it clearer: hence the wide slices. The primer is a stranger's
+    voice, which the teacher keeps far more than the students: unprimed, the teacher scores 0.401 against
+    the depformer student's 0.279 ([speech-live](speech-live.md#voice-in-a-live-turn)).
 
 ## Wide slices
 
