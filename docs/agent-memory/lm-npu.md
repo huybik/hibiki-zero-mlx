@@ -280,6 +280,8 @@ release `weights/release/twoway_grpo1400/`). Records: `/Volumes/data/hibiki-zero
   51.24 / 37.76, HNR 6.5 / 8.6 dB (+1.2 dB paired), speaker_sim 0.42 / 0.24 (−0.07 / −0.06
   paired, ~3 SE); on the user's mic clips (`listen_cb8/`) speaker_sim fell 0.08–0.20. It would take
   ~24 ms off the A15's frame, still past 80 ms.
+- The 40k (GRPO update 1,800) ships the same way with the direction table: `release/upstream40k_grpo1800_coreml6`, its
+  gate beside its MLX twin's in [mlx-releases](mlx-releases.md).
 
 ## Next
 

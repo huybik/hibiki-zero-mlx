@@ -118,7 +118,7 @@ inference/ (Apple Silicon)
 |---|---|---|
 | **Inference** | | |
 | MLX runtime, conversion, quantization, gate, macOS app | [mlx-inference](docs/agent-memory/mlx-inference.md) | `inference/` but `swift/` |
-| The MLX bundles shipped, why 6 bits, their gates | [mlx-releases](docs/agent-memory/mlx-releases.md) | the Hub's `release/*_mlx_q6` |
+| The MLX bundles shipped, why 6 bits, their gates; the 40k's 6-bit builds for MLX and Core ML | [mlx-releases](docs/agent-memory/mlx-releases.md) | the Hub's `release/*_mlx_q6`, `release/upstream40k_*` |
 | Swift runtime, iOS bench app, on-device tests | [swift-runtime](docs/agent-memory/swift-runtime.md) | `inference/swift/` |
 | Mimi on the Neural Engine | [mimi-npu](docs/agent-memory/mimi-npu.md) | `tools/{mimi_step,export_mimi_coreml}.py` |
 | A student's LM or the 3B on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |

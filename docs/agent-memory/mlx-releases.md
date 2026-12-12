@@ -1,6 +1,7 @@
 # MLX releases
 
-Read when shipping, choosing the bits of, or checking an MLX bundle of a model (the Hub's `release/*_mlx_q6`).
+Read when shipping, choosing the bits of, or checking an MLX bundle of a model (the Hub's `release/*_mlx_q6`), or the
+40k's builds for both runtimes.
 Back to [CONTEXT.md](../../CONTEXT.md). Staging and the quantization recipes:
 [mlx-inference](mlx-inference.md#model-directories); the Core ML builds: [lm-npu](lm-npu.md#the-3b).
 
@@ -32,11 +33,14 @@ Back to [CONTEXT.md](../../CONTEXT.md). Staging and the quantization recipes:
   (with a short card): `inference/main.py --model <it>` runs it, nothing to stage.
 - **The 40k builds** (user, 2026-12-12: "core ml 6 + mlx 6"): `release/upstream40k_grpo1800_mlx_q6/` is
   `release/40k` (GRPO update 1,800, [upstream-sft](upstream-sft.md#grpo)) at `--bits 6` with Mimi and
-  `mimi-decoder.mlmodelc` (3.28 GB of weights, `direction.weight` bf16 [2, 2048]); its Core ML twin is in
-  [lm-npu](lm-npu.md#the-3b). Gate, the first 20 FLEURS dev rows each way, seed 42, each row's direction, chrF /
+  `mimi-decoder.mlmodelc` (3.28 GB of weights, `direction.weight` bf16 [2, 2048]). Its Core ML twin
+  `release/upstream40k_grpo1800_coreml6/` is the bf16 staging through `export_lm_coreml.py --bits 6` (32 min, peak
+  8.9 GB), shaped as the two-way build ([lm-npu](lm-npu.md#the-3b)) plus `lm-direction.bin`, 3.20 GB. Gate, the first 20 FLEURS dev rows each way, seed 42, each row's direction, chrF /
   BLEU / EOS / median end offset / speaker_sim / HNR: VI→EN 53.45 / 20.03 / 20 of 20 / 2.0 s / 0.54 / 7.3 dB,
   EN→VI 48.67 / 28.47 / 20 of 20 / 0.9 s / 0.30 / 8.2 dB (`twoway_grpo1400_mlx_q6` on these rows: chrF 48.60 /
-  38.06). 26–29 ms a frame in Speech Live on the M4 Pro. Records:
+  38.06). Core ML through `swift_gate.py --direction` (the Swift CLI, the M4 Pro's Neural Engine): VI→EN 53.42 /
+  19.57 / 20 of 20 / – / 0.51 / 8.3 dB, EN→VI 48.97 / 28.62 / 20 of 20 / – / 0.25 / 9.2 dB, the CLI's trunk ~23 and
+  depformer ~13 ms a frame. In Speech Live on the M4 Pro: MLX 26–29 ms a frame, Core ML 49. Records:
   `/Volumes/data/hibiki-zero-evals/mac/upstream40k-grpo1800-2026-12-12/`.
 - **Where 4 bits loses:** teacher-forced on bf16's sampled tokens (12 FLEURS dev clips both ways,
   1,788 frames; scratch script), the mean KL from bf16's sampling distribution (logits / 0.8), text
