@@ -80,7 +80,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   before its command: hf_job.sh's ~25 min, then `box.py prepare`'s ~30 min, eval/'s 7,551 files at ~7 a second.
 - A phone student's start is cut on the Mac (cut.py, then slices.py: [04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13))
   and put under the recovery repo's `NAME/` (`weights/NAME/` on a box), where `fetch_start` gets its model and its
-  `--config-path`; a decay's average is scored with the run's own config. `box.py validate` and `score` take the
+  `--config-path` (the 40k teacher's: [student-40k](student-40k.md)); a decay's average is scored with the run's own config. `box.py validate` and `score` take the
   3B's config: a student's validation is its run's own.
 
 ## Bench

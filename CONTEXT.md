@@ -37,11 +37,11 @@ inference/ (Apple Silicon)
 
 ## Where things stand
 
-- The teacher is GRPO update 1,400 of the two-way 3B (`release/twoway_grpo1400/`): mean chrF 45.48
-  over the 11 test sets, FLEURS end offset 0.9 s VI→EN, 1.4 s EN→VI
-  ([grpo](docs/agent-memory/grpo.md#running), history in
-  [real-vi-tranche](docs/agent-memory/real-vi-tranche.md#sft-results)). It writes some quiet,
-  conversational English in English ([two-way](docs/agent-memory/two-way.md#wrong-language)).
+- The teacher is "40k" (`release/40k/`, user, 2026-12-12): `grpo_40k`'s update 1,800, the 3B from upstream on the
+  40k data with the direction toggle; mean chrF 46.75 over the 11 test sets against the previous teacher's 45.44
+  ([cloud-sft](docs/agent-memory/cloud-sft.md#runs)). The previous, GRPO update 1,400 of the two-way 3B
+  (`release/twoway_grpo1400/`), guessed the direction from the voice and wrote some quiet, conversational English in
+  English ([two-way](docs/agent-memory/two-way.md#wrong-language)); the phone apps still run it and its students.
 - The phone runs the depformer student (GRPO update 2,000) in 6-bit Core ML
   (`release/student_grpo2000_coreml6/`) in Speech Live; the heads and slices students' releases
   moved to the Hub's `archive/`, out of the app's list
@@ -57,8 +57,8 @@ inference/ (Apple Silicon)
   ([cloud-sft](docs/agent-memory/cloud-sft.md#runs)); `curation_decay.parquet` is built ([decay-data](docs/agent-memory/decay-data.md))
   and `upstream_40k_decay` trained from it (2026-12-11); anchored GRPO from its final (`grpo_40k`, 2026-12-12) chose
   update 1,800 (FLEURS dev pair 44.81 → 47.09; the 11 test sets 46.75 against `grpo1400`'s 45.44, one short-turn
-  latency gate missed by 0.2 s: [cloud-sft](docs/agent-memory/cloud-sft.md#runs)), followed by the
-  clean-start phone student + 4-bit QAT
+  latency gate missed by 0.2 s: [cloud-sft](docs/agent-memory/cloud-sft.md#runs)), released as `release/40k/`. Its
+  clean-start phone student trains on Colab ([student-40k](docs/agent-memory/student-40k.md)), then 4-bit QAT
   ([04_phone_student](docs/upstream_3b_plan/04_phone_student.md), [05_3b_on_phone](docs/upstream_3b_plan/05_3b_on_phone.md)).
 
 ## Essential invariants
@@ -146,6 +146,7 @@ inference/ (Apple Silicon)
 | The parallel-heads student and its runs | [student-heads](docs/agent-memory/student-heads.md) | `student/heads.py` |
 | The slices student: design, recipe, speed | [student-slices](docs/agent-memory/student-slices.md) | `student/slices.py`, `restart.sh` |
 | The slices runs, release, voice, wide slices | [slices-runs](docs/agent-memory/slices-runs.md) | `runs/both_slices_z` |
+| The 40k teacher's clean-start student: its cut, Stage 1 on Colab | [student-40k](docs/agent-memory/student-40k.md) | `box.py` `student_40k*` |
 | **Data** | | |
 | Every grounded cache build, MLX or CUDA | [cache-build](docs/agent-memory/cache-build.md) | `training/cache/`, `audio/decode.py` |
 | Cache builds on a GPU: levers, memory, speed | [cache-speed-cuda](docs/agent-memory/cache-speed-cuda.md) | `cache/{cuda,mimi_cuda,wav2vec2_cuda}.py` |
@@ -176,9 +177,9 @@ inference/ (Apple Silicon)
 
 - Upstream model: https://huggingface.co/kyutai/hibiki-zero-3b-pytorch-bf16
 - Run recovery repo (`HIBIKI_HF_REPO`): https://huggingface.co/huybik/hibiki-zero-vi-full-sft;
-  its `release/twoway_grpo1400/` is the shipping two-way model, `release/student_grpo2000_coreml6/`
-  the phone student in Core ML and `release/twoway_grpo1400_coreml6/` the 3B in Core ML, each with
-  a card; `archive/` holds releases taken out of Speech Live's list.
+  its `release/40k/` is the teacher (the direction toggle), `release/twoway_grpo1400/` the two-way model the apps
+  run, `release/student_grpo2000_coreml6/` the phone student in Core ML and `release/twoway_grpo1400_coreml6/` the 3B
+  in Core ML, each with a card; `archive/` holds releases taken out of Speech Live's list.
 - Training caches: https://huggingface.co/datasets/huybik/hibiki-zero-vi-full-sft
 - EN-VI speech and text pairs: https://huggingface.co/datasets/anquachdev/common-vi-en
 - Real-Vietnamese tranche: https://huggingface.co/datasets/anquachdev/en-vi-speech-20k (gated,

@@ -161,6 +161,25 @@ RUNS: dict[str, list[str]] = {
         "--warmup-fraction", "0", "--schedule", "decay", "--epochs", "1", "--save-every", "5000",
         "--val-every", "5000", "--keep-checkpoints", str(AVERAGED), "--seed", "55"],
 }
+# The phone student's start (04_phone_student.md section 3), cut on the Mac: the 40k teacher's 14 spread layers and its
+# depformer's layers 0, 2 and 5 as 9 slices of 1024 x 3 (cut.py, then slices.py), its direction table kept.
+STUDENT_40K = "weights/student_slices14_40k"
+TEACHER_40K = "weights/release/40k/model.safetensors"  # grpo_40k's update 1,800 (cloud-sft.md#runs)
+# Stage 1 (section 3): the whole student distilled from the 40k teacher on Tier 1, its first codebook weighted 10 and
+# its acoustic codebooks' AR loss 3. On Colab's A100 (40 GB, bf16 only: cloud-sft.md#colab), 8,192-frame updates and
+# the AdamW states and the teacher parked while validation translates.
+STUDENT_STAGE1 = DATA_40K + REPEAT_40K + VALIDATION + EVALS + [
+    "--room-share", "0.5", "--config-path", f"{STUDENT_40K}/config.json",
+    "--model-weight", f"{STUDENT_40K}/model.safetensors", "--teacher-weight", TEACHER_40K,
+    "--teacher-config", TOGGLE_CONFIG, "--bf16-adamw", "--batch-frames", "8192", "--park-states",
+    "--first-codebook-weight", "10", "--acoustic-ar-weight", "3", "--schedule", "constant"]
+# Stage 1's rate probe: 1,500 updates at each of the plan's rates, a validation every 750; the run takes the highest
+# whose text and acoustic losses fall cleanly and whose FLEURS dev chrF rises.
+RUNS.update({
+    f"student_40k_lr{rate}": STUDENT_STAGE1 + [
+        "--lr", rate, "--warmup-fraction", "0.05", "--max-steps", "1500", "--val-every", "750", "--save-every", "750",
+        "--seed", "60"]
+    for rate in ("1e-5", "3e-5", "5e-5")})
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS
