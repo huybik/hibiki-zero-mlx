@@ -48,10 +48,31 @@ estimate is ~29 GiB: the student's bf16 weights, gradients and AdamW moments 13.
 activations ~10.
 
 - **Rate probe** (`student_40k_lr1e-5`, `_lr3e-5`, `_lr5e-5`): 1,500 updates each at a constant rate, 5% warmup,
-  a validation every 750, seed 60, each on its own Colab VM. The run takes the highest rate whose text and acoustic
-  losses fall cleanly and whose FLEURS dev chrF rises.
+  a validation every 750, seed 60 (the same batches each). The run takes the highest rate whose text and acoustic
+  losses fall cleanly and whose FLEURS dev chrF rises, short of overshooting the warm trunk. Colab gives the account
+  one A100 at a time (a second `colab new` is refused, "precondition failed"), so the probes ran in turn, 3e-5 first;
+  being clean, 5e-5 next; 1e-5 would have run only had 3e-5 overshot.
+- On the A100 (2026-12-12, `cd2ed84a`): 0.72 s an update at 8,192 frames (~11,400 frames/s, no data wait); a
+  validation (the 4 sets and the repeat sets, voice scored, `--park-states`) 128–205 s; no OOM. A probe costs ~12
+  units with its VM's setup. Raw: `/Volumes/data/hibiki-zero-evals/colab-student_40k-2026-12-12/`.
+
+| At update 1,500 | 3e-5 | 5e-5 |
+|---|---|---|
+| Training loss (text / audio) | 1.403 (0.722 / 0.681) | 1.458 (0.782 / 0.676) |
+| Teacher-forced validation, VI→EN / EN→VI | **4.776 / 3.920** | 4.849 / 3.969 |
+| FLEURS dev chrF, VI→EN / EN→VI (750 → 1,500) | 19.45 / 19.21 → **20.92 / 20.10** | 19.35 / 18.40 → 19.97 / 19.09 |
+| 1–5 s turns chrF, VI→EN / EN→VI | **23.77 / 20.56** | 21.18 / 19.21 |
+| Repeat sets chrF, VI / EN | **19.95 / 32.62** | 16.97 / 25.42 |
+| FLEURS end offset, VI→EN / EN→VI | 2.7 / 1.9 s | 2.9 / 2.7 s |
+| FLEURS speaker similarity / HNR, VI→EN | 0.36 / 6.5 dB | 0.35 / 7.3 dB |
+
+- Both rates' losses fell cleanly (gradient norms 5–8 past warmup); 5e-5 read lower on every text measure at the
+  same updates and batches, so the run is **3e-5**. The chrF of ~20 is the cut's: half the teacher's layers gone.
+- **The run** (`student_40k`): from the 3e-5 probe's 1,500 pair (its moments; its first 1,500 updates kept), constant
+  3e-5, seed 61, a validation every 8,000 updates, a pair every 4,000; off when 2 validations bring no +0.3 chrF
+  (the 3B's stable-phase rule), at most 100,000 updates. One 23 h Colab segment holds ~100,000 at 0.72 s, ~210 units.
 
 ## Not yet
 
-- Stage 1's constant run at the probe's rate to its plateau, then its decay on Tier 2 and the average.
+- Stage 1's decay on Tier 2 from the run's last pair, and the average of its last 5.
 - The Stage 1 voice gate ([04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13)).
