@@ -46,12 +46,29 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   the students' rates): 1,000 updates at a constant rate (5% warmup), a validation at 500 and 1,000, seed 70; the run
   takes the highest rate whose palettized losses and FLEURS dev chrF improve smoothly. A run validates first at its
   first `--val-every`, so the untrained 4-bit model's scores are not in it: the target is the 40k's own,
-  `grpo_40k`'s validation at 1,800 ([cloud-sft](cloud-sft.md#runs)). Not launched. Estimated from the 3B's runs
-  (~0.6 s an update with the teacher and the snap, ~5 min a validation, ~40 min of setup a VM): ~1 h of H200 a
-  probe, ~$5 on HF Jobs.
-- Then the run: cosine from the chosen rate over 8,000 updates (5% warmup), a validation every 2,000, the tables
-  frozen from 6,000 (`--palettize-freeze-after`), snapped with `--tables`, then `convert_mlx.py` and
-  `export_lm_coreml.py --bits 4`.
+  `grpo_40k`'s validation at 1,800 ([cloud-sft](cloud-sft.md#runs)).
+- Ran 2026-12-13 on HF Jobs' h200 at PR #317's `06abdada` (user: "go with your recommend"), 1e-6 first, 2e-6 once
+  1e-6's first updates held, 5e-7 only had 1e-6 overshot: the setup ~24 min, 0.55 s an update (0.70 over a refit's
+  ten), a validation 78-136 s; 1e-6's job 40 min (~$3.3). The memory held at 8,192 frames in fp32. The distillation
+  loss (KL to the bf16 40k) 0.233 at update 10 to 0.057 at 500 and ~0.053 at 1,000, its text part flat at ~0.021 from
+  600; gradient norms ~3 past warmup. Validations (chrF; every set healthy, at most 1 empty turn in 400):
+
+  | | FLEURS dev VI→EN / EN→VI | Pair | 1–5 s turns VI→EN / EN→VI | Repeat sets VI / EN | Teacher-forced VI→EN / EN→VI |
+  |---|---|---|---|---|---|
+  | bf16 40k (`grpo_40k` 1,800) | 45.84 / 48.35 | 47.09 | 69.43 / 44.58 | 62.20 / 73.31 | |
+  | 1e-6, 500 | 43.32 / 46.59 | 44.96 | 68.26 / 43.73 | 57.99 / 70.75 | 2.448 / 2.195 |
+  | 1e-6, 1,000 | 44.13 / 47.01 | **45.57** | 68.77 / 44.03 | 62.79 / 70.05 | 2.451 / 2.191 |
+  | 2e-6, 500 | 44.17 / 46.76 | 45.46 | 68.41 / 43.93 | 57.98 / 70.51 | 2.455 / 2.199 |
+  | 2e-6, 1,000 | 43.88 / 47.13 | 45.51 | 68.49 / 43.97 | 59.78 / 67.38 | 2.471 / 2.199 |
+
+  2e-6 stalled on the FLEURS pair, fell on VI→EN and both repeat sets, and its VI→EN teacher-forced loss rose, where
+  1e-6 rose on every set: **1e-6**. Its speaker similarity 0.48 / 0.28 and HNR ~8 dB on FLEURS dev at 1,000. Logs:
+  `/Volumes/data/hibiki-zero-evals/hf-qat4_3b-2026-12-13/`.
+- `qat4_3b`, the run: from 1e-6's 1,000 pair (its moments; its first 1,000 updates kept), cosine from 1e-6 to 0 over
+  7,000 more (8,000 in all), seed 71 (new streams), a validation and a pair every 1,000, the tables frozen from its
+  update 5,000 (`--palettize-freeze-after`), so its last 2,000 settle on fixed entries and their pairs hold the
+  tables for the snap's `--tables`. Then `palettize.py --tables`, `convert_mlx.py` and `export_lm_coreml.py --bits 4`.
+  Estimated ~1.9 h of H200 with its setup, ~$9.
 
 ## Export
 
@@ -71,6 +88,6 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
 
 - `ptq4/ane4`'s frame time on the A15 and an A17+ (05_3b_on_phone.md step 1), and the untrained 4-bit model's
   scores (its fp32 snap through `box.py score`, once on the recovery repo).
-- The rate probe, the run, its ship gates against the 40k in bf16 and its 6-bit Core ML build.
+- The run's result, its ship gates against the 40k in bf16 and its 6-bit Core ML build.
 - The fused 9-step depformer (step 2), 3-bit FFN for the A15, the vocabulary cut (step 4), and Neural Engine
   agreement (`npu_agree.py`, not in the repo).

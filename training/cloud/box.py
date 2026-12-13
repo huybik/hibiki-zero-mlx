@@ -217,6 +217,13 @@ RUNS.update({
         "--lr", rate, "--warmup-fraction", "0.05", "--max-steps", "1000", "--val-every", "500", "--save-every", "500",
         "--seed", "70"]
     for rate in ("5e-7", "1e-6", "2e-6")})
+# The run, at the probe's 1e-6 (2e-6 stalled on FLEURS dev by 1,000 updates and fell on the repeat sets: qat-3b.md#runs),
+# from its 1,000 pair, its moments and its first 1,000 updates kept: cosine to 0 over 7,000 more (8,000 in all), new
+# streams, a validation and a pair every 1,000; the tables frozen for the last 2,000 (--palettize-freeze-after: at
+# 4 bits a late refit moves a group's 16 values just before the snap), whose pairs hold them for the snap's --tables.
+RUNS["qat4_3b"] = QAT_3B + from_pair("qat4_3b_lr1e-6", 1000) + [
+    "--lr", "1e-6", "--schedule", "cosine", "--warmup-fraction", "0", "--max-steps", "7000",
+    "--palettize-freeze-after", "5000", "--val-every", "1000", "--save-every", "1000", "--seed", "71"]
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS
