@@ -39,29 +39,36 @@ DIRECTION = "direction"
 DIRECTIONS = ("vi-en", "en-vi")
 TABLE_DIM = 16  # each entry's width before the projection, as Hibiki's own LUT conditioner
 PREFIX = f"condition_provider.conditioners.{DIRECTION}."
-_PIN_RING = 8
-_TOKEN_BUFFERS: list[torch.Tensor] = []
-_TOKEN_CURSOR = 0
+# Event-tracked pool of pinned int32 host buffers: each slot is reused only after its prior async
+# H2D copy completes (`event.query()`), avoiding both per-step `pin_memory()` churn and wrap-around
+# DMA overwrites when CPU queueing runs ahead of the GPU.
+_TOKEN_POOL: list[tuple[torch.Tensor, torch.cuda.Event]] = []
 
 
 def _device_tokens(ids: list[int], device: torch.device) -> torch.Tensor:
-    """Transfer 1D direction indices to `device` as `[B, 1]` int32, reusing a small ring of pinned
-    host buffers on CUDA to avoid per-step `cudaHostAlloc`/`cudaFreeHost` churn."""
-    global _TOKEN_CURSOR
+    """Transfer 1D direction indices to `device` as `[B, 1]` int32 without blocking the stream."""
     n = len(ids)
     if device.type != "cuda":
         return torch.tensor(ids, dtype=torch.int32, device=device)[:, None]
-    if not _TOKEN_BUFFERS:
-        _TOKEN_BUFFERS.extend(torch.empty(max(n, 256), dtype=torch.int32, pin_memory=True) for _ in range(_PIN_RING))
-    slot = _TOKEN_CURSOR % _PIN_RING
-    _TOKEN_CURSOR += 1
-    buf = _TOKEN_BUFFERS[slot]
-    if buf.numel() < n:
-        buf = torch.empty(n, dtype=torch.int32, pin_memory=True)
-        _TOKEN_BUFFERS[slot] = buf
+    buf = None
+    slot = -1
+    for i, (candidate, event) in enumerate(_TOKEN_POOL):
+        if event.query():
+            buf = candidate
+            slot = i
+            break
+    if buf is None or buf.numel() < n:
+        buf = torch.empty(max(n, 256), dtype=torch.int32, pin_memory=True)
     view = buf[:n]
     view.copy_(torch.tensor(ids, dtype=torch.int32))
-    return view.to(device, non_blocking=True)[:, None]
+    out = view.to(device, non_blocking=True)[:, None]
+    done = torch.cuda.Event()
+    done.record()
+    if slot >= 0:
+        _TOKEN_POOL[slot] = (buf, done)
+    else:
+        _TOKEN_POOL.append((buf, done))
+    return out
 
 
 def other(direction: str) -> str:
@@ -97,8 +104,8 @@ def conditions(lm: Any, directions: list[str]) -> Any | None:
     if unknown := set(directions) - set(DIRECTIONS):
         raise ValueError(f"unknown directions {sorted(unknown)}, not one of {DIRECTIONS}")
     # moshi's prepare, without per-step pageable syncs or repeated pin_memory allocations: token
-    # indices copy asynchronously from a small ring of pinned host buffers, and the all-True mask
-    # is built directly on the device.
+    # indices copy asynchronously from an event-tracked pool of pinned host buffers, and the
+    # all-True mask is built directly on the device.
     conditioner = provider.conditioners[DIRECTION]
     device = conditioner.embed.weight.device
     possible = getattr(conditioner.tokenizer, "possible_values", None)

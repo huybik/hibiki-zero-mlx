@@ -472,20 +472,32 @@ def main() -> None:
         # batch shapes.
         if args.park_states:
             park_states(offload, optimizer)
-        old_logprobs = None
+        old_logprobs: dict[tuple[int, int], torch.Tensor] | None = None
         if objective.reward_coef:
-            old_logprobs = torch.zeros((len(codes), 1 + lm.dep_q, args.frames), dtype=torch.float32,
-                                       pin_memory=True)
+            window_batches = [
+                (start, end, grpo_objective.micro_frames(spans, start, end, args.frames))
+                for start, end in grpo_objective.micro_batches(spans, per_update, budget, args.frames, range(window))
+            ]
+            # One flat pinned host buffer sliced into contiguous per-microbatch views so every
+            # D2H and H2D transfer is a single async DMA copy (~2x smaller than full [N, K, T]).
+            channels = 1 + lm.dep_q
+            total_elems = sum((end - start) * channels * frames for start, end, frames in window_batches)
+            old_buf = torch.empty(total_elems, dtype=torch.float32, pin_memory=True)
+            old_logprobs = {}
+            offset = 0
             with autocast:
-                for start, end in grpo_objective.micro_batches(spans, per_update, budget, args.frames,
-                                                               range(window)):
-                    frames = grpo_objective.micro_frames(spans, start, end, args.frames)
+                for start, end, frames in window_batches:
                     batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
                     condition = direction.conditions(lm, directions[start:end])
                     logprobs, _ = grpo_objective.token_logprobs(lm, batch, condition, args.temperature,
                                                                 delayed=use_scored)
-                    old_logprobs[start:end, :, :frames].copy_(logprobs.detach(), non_blocking=True)
+                    size = (end - start) * channels * frames
+                    view = old_buf[offset : offset + size].view(end - start, channels, frames)
+                    view.copy_(logprobs.detach(), non_blocking=True)
+                    old_logprobs[(start, end)] = view
+                    offset += size
                     del logprobs
+            old_buf = None  # views in old_logprobs hold the storage until the window ends
             torch.cuda.synchronize()
         scored = time.time() - window_started
 
@@ -510,8 +522,7 @@ def main() -> None:
                     loss, stats = grpo_objective.update_loss(
                         lm, batch, direction.conditions(lm, directions[start:end]),
                         keep[start:end, :, :frames].to(device), objective,
-                        None if old_logprobs is None else old_logprobs[start:end, :, :frames].to(
-                            device, non_blocking=True),
+                        None if old_logprobs is None else old_logprobs[(start, end)].to(device, non_blocking=True),
                         advantages[start:end, :frames].to(device), teacher_output, delayed=use_scored)
                 teacher_output = None  # the loss's graph keeps what its backward needs
                 (loss / per_update).backward()
@@ -562,6 +573,7 @@ def main() -> None:
                 writer.save(step)
             if step % args.eval_every == 0:
                 evaluate(step)
+        old_logprobs = None
 
     writer.save(step)
     if step not in validated:
