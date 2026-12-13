@@ -186,6 +186,14 @@ RUNS.update({
 RUNS["student_40k"] = STUDENT_STAGE1 + from_pair("student_40k_lr3e-5", 1500) + [
     "--lr", "3e-5", "--warmup-fraction", "0", "--max-steps", "100000", "--patience", "2", "--min-gain", "0.3",
     "--val-every", "8000", "--save-every", "4000", "--seed", "61"]
+# Its decay (04_phone_student.md section 3, step 3), from its 84,000 pair, its gains down to ~0.4 chrF a validation
+# (user, 2026-12-13: "can start the decay after the next checkpoint"): the rate 3e-5 to 0 as 1 - sqrt over 10,000
+# updates (~12% of the constant phase) on Tier 2 and the 40k repeat rows, a third of the streams one sentence, new
+# streams; a pair every 1,000, the last AVERAGED averaged when it ends.
+RUNS["student_40k_decay"] = STUDENT_STAGE1 + [
+    "--curation", "data/curation/curation_anneal.parquet"] + SHORT_TURNS + from_pair("student_40k", 84000) + [
+    "--lr", "3e-5", "--schedule", "decay", "--warmup-fraction", "0", "--max-steps", "10000", "--val-every", "2000",
+    "--save-every", "1000", "--keep-checkpoints", str(AVERAGED), "--seed", "62"]
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS
