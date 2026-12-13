@@ -229,7 +229,8 @@ replayed; or the stock VI primer, a FLEURS speaker's voice:
   up), no run under 0.2 (lowest 0.226), HNR +1.2 dB, the same seed spread. The lever is the
   student's audio head, judged on these clips against the teacher
   ([04_phone_student](../upstream_3b_plan/04_phone_student.md)'s Stage 1 voice gate), or the 3B on
-  the phone ([lm-npu](lm-npu.md#the-3b)).
+  the phone ([lm-npu](lm-npu.md#the-3b)). The 40k student's Stage 1 model closed most of it: 0.384 on these turns, none under
+  0.2, against its teacher's 0.396 ([student-40k](student-40k.md#the-stage-1-voice-gate)).
 - **The teacher keeps the voice it heard before; the student a little.** A stranger's voice first:
   teacher −0.214 (SE 0.013, 0 of 9 up), student −0.059 (SE 0.018, 2 of 9 up). The user's own voice
   first adds little, the turn's speech carrying it already: on the student none (the enrollment's

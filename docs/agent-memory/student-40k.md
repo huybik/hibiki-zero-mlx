@@ -105,8 +105,51 @@ activations ~10.
   constant phase) on Tier 2 (`curation_anneal.parquet`) and the 40k repeat rows, a third of the streams one sentence,
   seed 62, a validation every 2,000 and a pair every 1,000; `box.py segment` averages the last 5 when it ends and
   scores the average and the final.
+- It ran 2026-12-13 19:33–22:38 +07 (`colab_job.sh A100 ecb1b12 8 segment student_40k_decay`, ~1 h of VM setup,
+  0.73 s an update, ~27 units; `decay-seg1.log`). Tier 2 planned 2.40 M rows (5,083 h) against Stage 1's 15.6 M
+  (35,425 h); the 10,000 updates saw a quarter of its 39,768 batches. Every validation passed health:
+
+| Model | Mean | FLEURS dev VI→EN / EN→VI | 1–5 s turns | Repeat sets | Speaker sim. | Teacher-forced |
+|---|---:|---|---|---|---|---|
+| Update 2,000 | 41.82 | 36.61 / 37.87 | 57.97 / 34.85 | 35.17 / 55.72 | 0.45 / 0.25 | 3.596 / 2.995 |
+| 4,000 | 42.73 | 36.63 / 39.44 | 59.07 / 35.79 | 35.11 / 55.53 | 0.44 / 0.26 | 3.574 / 2.972 |
+| 6,000 | 42.81 | 38.14 / 38.99 | 58.96 / 35.14 | 44.57 / 56.12 | 0.45 / 0.27 | 3.541 / 2.955 |
+| 8,000 | 43.60 | 38.97 / 40.36 | 59.66 / 35.42 | 41.07 / 57.04 | 0.45 / 0.26 | 3.527 / 2.946 |
+| 10,000 | 43.76 | 38.60 / 40.24 | 60.54 / 35.66 | 43.31 / 59.74 | 0.45 / 0.27 | 3.524 / 2.938 |
+| **Final (10,000), scored** | **43.95** | 38.37 / 41.16 | 60.93 / 35.32 | 43.32 / 60.76 | 0.45 / 0.26 | |
+| Average of 6,000–10,000 | 43.60 | 38.57 / 39.96 | 59.65 / 36.23 | 44.46 / 58.65 | 0.46 / 0.27 | |
+
+- The decay gave +3.5 on Stage 1's 40.49 and lowered both teacher-forced losses every validation. The final and the
+  average differ by less than two scorings of the one 10,000 model (the validation and `score`, up to 0.9 a set); the
+  final leads on the selecting pair (39.77 against 39.27) and the mean, so it is Stage 1's model
+  (`student_40k_decay/checkpoints/model_step010000.safetensors`; MLX 6 bits, 1.59 GB, in
+  `weights/student_40k_decay/final_mlx_q6/`, `convert_mlx --bits 6` with `student_slices14_40k/config.json`).
+
+## The Stage 1 voice gate
+
+Passed (2026-12-13, [04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13)):
+Stage 1's model in MLX 6 bits on the user's 9 mic recordings as Speech Live runs them (the gate's turns, low-passed,
+a fresh stream each, no primer), seeds 1–5, temperature 0.8, `vi-en` (the recordings are the user's Vietnamese), the
+same turns and script as [speech-live](speech-live.md#voice-in-a-live-turn)'s table (`voice_gate.py`, 45 runs a
+row, outputs in `wav/`, `/Volumes/data/hibiki-zero-evals/mac/student40k-voice-gate-2026-12-13/`):
+
+| Model | speaker_sim | Seed sd in a recording | Runs < 0.2 | Lowest | HNR dB | Runs with Vietnamese text |
+|---|---|---|---|---|---|---|
+| **This student** | **0.384** | 0.058 | **0 of 45** | 0.245 | 8.0 | 4 (a word each) |
+| The 40k teacher (`upstream40k_grpo1800_mlx_q6`) | 0.396 | 0.059 | 0 | 0.244 | 8.6 | 0 |
+| `student_dep10` (shipped), 2026-12-12 | 0.279 | 0.066 | 6 | | 6.5 | 11 |
+| `twoway_grpo1400`, 2026-12-12 | 0.401 | 0.060 | 0 | 0.226 | 7.7 | 11 |
+
+- Paired by recording: against `student_dep10` +0.105 (SE 0.012, 9 of 9 up); against its teacher −0.013 (SE 0.009,
+  2 of 9 up). The gate (mean ≥ 0.36, at most 1 run under 0.2) passes with no run under 0.2. A recording's seeds
+  still spread sd ~0.06, as every model's do: the voice is a draw a sentence.
+- FLEURS dev (the plan's `≥ 0.30` there): VI→EN 0.45, EN→VI 0.26, against the 40k teacher's 0.50 / 0.30 at its
+  update 1,800 (`hf-grpo_40k-2026-12-12/job.log`): the student keeps ~88% of each. EN→VI under 0.30 is the
+  teacher's level (0.2976), not the student's loss. The mic clips are all Vietnamese, so they test VI→EN's voice only.
+- Not run: the plan's cb8 arm. The student keeps all 16 codebooks and passes; on the 3B dropping codebooks 8–15
+  cost 0.06–0.07 on FLEURS and 0.08–0.20 on these clips ([lm-npu](lm-npu.md)).
 
 ## Not yet
 
-- The Stage 1 voice gate on the decay's better model, then Stage 2.
-- The Stage 1 voice gate ([04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13)).
+- Stage 2 (on-policy distillation and anchored GRPO), Stage 3 (the frozen-trunk slice refit), then the shipped
+  student's voice gate again and 4-bit QAT.
