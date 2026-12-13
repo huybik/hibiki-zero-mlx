@@ -52,7 +52,27 @@ def save_compiled(model: ct.models.MLModel, path: Path) -> None:
 
 def palettize(model: ct.models.MLModel, bits: int) -> ct.models.MLModel:
     """`model`'s weights palettized to `bits` bits: k-means, one table per 16 output channels
-    (a weight of 65,536 elements or fewer stays as it is)."""
+    (a weight of 65,536 elements or fewer stays as it is). Prints how many of them its tables
+    give back exactly: all, for a model trained against these tables and snapped onto them
+    (`training.student.palettize`), so its export checks itself; else the largest change."""
     op = cto.OpPalettizerConfig(nbits=bits, mode="kmeans", granularity="per_grouped_channel",
                                 group_size=16, weight_threshold=1 << 16)
-    return cto.palettize_weights(model, cto.OptimizationConfig(global_config=op))
+    palettized = cto.palettize_weights(model, cto.OptimizationConfig(global_config=op))
+    weights = {const.outputs[0].name: const.outputs[0].val for const in _operations(model, "const")}
+    tables = _operations(palettized, "constexpr_lut_to_dense")
+    exact, change = 0, 0.0
+    for table in tables:
+        weight = weights[table.outputs[0].name.removesuffix("_palettized")]
+        dense = table.materialized_val_inference()
+        if np.array_equal(dense, weight):
+            exact += 1
+        else:
+            change = max(change, float(np.abs(dense.astype(np.float32) - weight.astype(np.float32)).max()))
+    print(f"palettized {len(tables)} weights to {bits} bits: {exact} exact"
+          + (f", the largest change {change:.3g}" if exact < len(tables) else ""))
+    return palettized
+
+
+def _operations(model: ct.models.MLModel, op_type: str) -> list:
+    """The ML program's operations of `op_type`."""
+    return [op for op in model._mil_program.functions["main"].operations if op.op_type == op_type]

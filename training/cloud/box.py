@@ -195,6 +195,26 @@ RUNS["student_40k_decay"] = STUDENT_STAGE1 + [
     "--curation", "data/curation/curation_anneal.parquet"] + SHORT_TURNS + from_pair("student_40k", 88000) + [
     "--lr", "3e-5", "--schedule", "decay", "--warmup-fraction", "0", "--max-steps", "10000", "--val-every", "2000",
     "--save-every", "1000", "--keep-checkpoints", str(AVERAGED), "--seed", "62"]
+# The 3B whole on the phone at 4 bits (05_3b_on_phone.md step 3, by 04_phone_student.md section 4.3; qat-3b.md): the
+# 40k teacher trained against the Core ML export's 4-bit tables (training.student.palettize, refit every 100
+# updates), distilled from its own bf16 weights so that only what the tables cost is learned back, on Tier 2 and the
+# 40k repeat rows, rooms in half the streams and a third one sentence. fp32 AdamW, as the plan asks: at QAT's rates
+# bf16's rounded updates jitter weights across the tables' bounds. On an H200 (HF Jobs' h200): the fp32 policy, its
+# gradients and moments (46.7 GiB), the palettized weights' full-precision copy (10.6), the teacher (5.8) and
+# 8,192 frames' activations (~52, the SFT's); AdamW's states and the teacher parked while validation translates.
+QAT_3B = CACHES_40K + ["--curation", "data/curation/curation_anneal.parquet"] + REPEAT_40K + SHARED + VALIDATION \
+    + EVALS + SHORT_TURNS + [
+        "--model-weight", TEACHER_40K, "--teacher-weight", TEACHER_40K, "--teacher-config", TOGGLE_CONFIG,
+        "--palettize-bits", "4", "--palettize-refit", "100", "--batch-frames", "8192", "--park-states",
+        "--schedule", "constant"]
+# Its rate probe, the plan's step 1: 1,500 updates at each of 1e-6, 2e-6 and 5e-6 (6 bits' 5e-7 is too slow for
+# 4 bits' larger KL), a validation every 500; the run takes the highest rate whose palettized losses and FLEURS dev
+# chrF improve smoothly.
+RUNS.update({
+    f"qat4_3b_lr{rate}": QAT_3B + [
+        "--lr", rate, "--warmup-fraction", "0.05", "--max-steps", "1500", "--val-every", "500", "--save-every", "500",
+        "--seed", "70"]
+    for rate in ("1e-6", "2e-6", "5e-6")})
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS

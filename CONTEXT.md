@@ -122,6 +122,7 @@ inference/ (Apple Silicon)
 | Swift runtime, iOS bench app, on-device tests | [swift-runtime](docs/agent-memory/swift-runtime.md) | `inference/swift/` |
 | Mimi on the Neural Engine | [mimi-npu](docs/agent-memory/mimi-npu.md) | `tools/{mimi_step,export_mimi_coreml}.py` |
 | A student's LM or the 3B on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |
+| The 3B at 4 bits for the phone: its QAT runs, the export's palettization check | [qat-3b](docs/agent-memory/qat-3b.md) | `box.py` `qat4_3b*`, `tools/coreml.py` |
 | Speech Live for Android: the student and the 3B on Snapdragon NPUs | [android-app](docs/agent-memory/android-app.md) | onevoice `apps/android/` |
 | **Training** | | |
 | SFT trainer: streams, defaults, objective, schedules | [sft-training](docs/agent-memory/sft-training.md) | `training/finetune/` |

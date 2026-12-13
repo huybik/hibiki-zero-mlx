@@ -191,6 +191,9 @@ QAT only if Android 8 Gen 1 needs w4 quality past what `w8` (`73 ms/frame` on 10
 
 ### 4.2 Small code changes needed before launching 4-bit QAT
 
+Items 1–3 are done (#300, #312: `--palettize-audio-bits`, any model, `--palettize-freeze-after`);
+item 4 is open.
+
 1. **Per-part bit widths (`palettize.py`, `train.py`, `export_lm_coreml.py`):**
    - `export_lm_coreml.py` already compiles trunk (`lm-trunk*.mlmodelc`) and depformer
      (`lm-depformer*.mlmodelc`) as separate models, so adding `--trunk-bits` and `--depformer-bits`
