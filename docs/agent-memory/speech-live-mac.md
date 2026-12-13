@@ -32,9 +32,17 @@ A model with the direction table, Core ML or MLX (`HibikiLM`'s `direction` table
 switch above the conversation (`LiveSession.direction`, kept in user defaults); `Interpreter` sets it at each turn's
 start, and the session log records it per turn.
 - **Audio** (`AudioDevices.swift`; user, 2026-12-12: "select input output sources (like input headset, output mac
-  speaker)", "should able to use builtin mic and builtin speaker, along with heaset mic -> builtin speaker"): Settings
-  › Audio picks the microphone and the speaker (`AudioDevice.uid` in user defaults `microphone` and `speaker`, "" the
-  system's default; a chosen one not connected refuses to start, with a notice). The engine renders the translation
+  speaker)", "should able to use builtin mic and builtin speaker, along with heaset mic -> builtin speaker"; 2026-12-13:
+  "make it a dropdown to replace the speaker button"): the dock's speaker button is a menu, as a call app's audio
+  menu, of speaking aloud, the microphone and the speaker (`AudioDevice.uid` in user defaults `microphone` and
+  `speaker`, "" the system's default; a chosen one not connected refuses to start, with a notice). `DeviceList` keeps
+  the lists current through Core Audio listeners. While a voice processing unit exists, Core Audio adds devices to
+  the process: a `VPAUAggregateAudioDevice-0x…` and, on every output device, an echo-reference input stream with the
+  output's channels (terminal type `spkr` or `hdph`, 0 on the built-in speakers; real mics are `micr`, the built-in
+  one 513). Neither opens as a microphone (-10851, 'bfmt'), so `AudioDevices` leaves both out. A choice while a session runs moves it (`AudioIO.use`): the old
+  units stop, handing on their last buffers, and new ones start on the same engine, the player's queue waiting; the
+  voice gate's room starts over (`VoiceGate.newMicrophone`): the built-in mic's room, kept through BlackHole's digital
+  silence, let 27 of a clip's 78 speech frames through after a switch (77 with the reset). The engine renders the translation
   in its manual rendering mode and `DeviceAudio`'s Core Audio units play and listen: Apple's voice processing unit
   with both devices set before it initializes, both its sides at 24 kHz mono (it refuses an output rate other than its
   input's), AGC off, other apps' sound not ducked; with headphones as the speaker (Bluetooth, or the jack's `hdpn`
@@ -45,6 +53,26 @@ start, and the session log records it per turn.
   as Swift hands Core Audio a new block on each call), as does a microphone with no buffer for 6 s (a Bluetooth
   mic changing profile can take a few). A lost buffer still advances its side's sample time, so the session audio
   keeps the gap.
+- **Echo voice processing leaves** (`EchoSuppressor.swift`, after it, only where it runs; user, 2026-12-13: "vad
+  doesn't seem to work and the recent session it continue after i have stoped speaking"): with a Bluetooth headset's
+  mic (Baseus Bowie WM02) and the built-in speakers, voice processing removed none of the translation's echo: in the
+  session audio it came 0.27 s late at the speaker's own level (a one-tap fit explained 50-79% of the mic's energy),
+  the gate heard it as speech and the turn ran to the stop, the model translating its own English. The two clocks
+  drift (268 → 272 ms in 30 s; a band's best lag flips the sign of its correlation within seconds), and a waveform
+  canceller (frequency-domain NLMS) diverged on it. The suppressor works on magnitudes: per 20 ms hop, a per-bin
+  regression of the mic's magnitudes on the speaker's over ~3 s, each delay (≤ 0.5 s) learning only from windows where
+  the speaker sounded (−60 dBFS; the model's silence is −72), regularised (+0.1·E[x²]) and capped at 4, at the delay
+  that explains most, ±60 ms. Nothing changes until ~1 s of the speaker is learnt; then bins the predicted echo
+  dominates go down (−30 dB floor, the echo taken as 6 times stronger: at 2 the gate still heard it to 34.9 s), and an
+  80 ms frame left with under −18 dB of the predicted echo (above −45 dBFS) becomes silence, as what remains still
+  sounds like speech to Silero. Learning from every window, with no warm-up, it took the user's voice for echo where
+  the speaker had played little (before the first translation, at a translation's start, after a device switch) and
+  silenced 12-13 frames of clean speech per case; now 0-1. On the two recorded sessions the gate's last speech moved
+  41.0 → 26.4 s (Whisper's last word 26.4 s) and 10.4 → 6.6 s (the user said only "Xin chào"; the first second of
+  the first translation passes while it learns); sessions with no echo kept their gate to a frame; Whisper reads the
+  user's Vietnamese as before; 1 ms per frame. Not yet run live (2026-12-13). Replay: scratch SwiftPM tools linking
+  the app's `EchoSuppressor` and `VoiceGate` over a mic and translation WAV pair, and the review's scenarios
+  (clean speech under an unrelated translation's onset, a new suppressor mid-translation).
 - Why not AVAudioEngine's voice processing (2026-12-12, M4 Pro): it takes the system's default devices only. Chosen
   devices set before it exists are refused; set on its unit afterwards, uninitialized, only a Bluetooth mic with the
   built-in speakers gave sound (the built-in pair, either with Bluetooth out, and Bluetooth both ways gave none, the
@@ -56,7 +84,7 @@ start, and the session log records it per turn.
   rest with BlackHole as the microphone. A loud test tone on the built-in speakers reached the built-in mic at RMS 0.68
   without voice processing and 0.0007 with it; a Bluetooth headset's mic with the built-in speakers fell from 0.6 to
   0.02–0.2 and did not settle within 8 s.
-- **Settings:** `.formStyle(.grouped)` in a 420×720 sheet; macOS's default `.columns` form outgrew the 440-pt window,
+- **Settings:** no audio devices (the speaker button's menu has them); `.formStyle(.grouped)` in a 420×720 sheet; macOS's default `.columns` form outgrew the 440-pt window,
   the sheet clipped and the About labels cut. Rows are borderless buttons (a release row's default bordered button
   drew a box inside the row).
 - #23's orb layers have an `NSView` twin. The window restores no saved state (`.restorationBehavior(.disabled)`):
