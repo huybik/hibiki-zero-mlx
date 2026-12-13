@@ -71,8 +71,9 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
   1,958 → 738 MB (491 MB at 4 bits), heads 134 → 51 MB. It takes ~15 min on one core. Compute plan
   of the 6-bit models: all trunk ops (2,754 with chunked attention), all 18 head ops, and all
   fused depformer ops (757 for 9 slices of 512 × 2; 952 for 8 slices of 1024 × 3) run on the Neural
-  Engine with 0 CPU ops. A student trained against these tables is snapped onto them first
-  ([phone-student](phone-student.md#palettization)).
+  Engine with 0 CPU ops. A model trained against these tables is snapped onto them first
+  ([phone-student](phone-student.md#palettization)); each model's palettization prints how many weights its tables
+  give back exactly, `palettized N weights to B bits: K exact` (all N for a snapped model: [qat-3b](qat-3b.md#export)).
 
 ## Runtime
 
@@ -292,7 +293,6 @@ release `weights/release/twoway_grpo1400/`). Records: `/Volumes/data/hibiki-zero
 - Not a lever: Mimi GPU encode in fp16 or mixed fp16 failed the 20×2 FLEURS dev gate
   ([swift-runtime](swift-runtime.md#mimis-encoder)); the LM's host part beside the GPU encode
   (5–6 ms; CPU clock bound, 2026-11-26).
-- 4-bit trunk (~491 MB on 14L, ~881 MB on 28L) needs QAT (`--palettize-bits 4`; plain 4-bit PTQ lost −4.1 chrF and
-  −9.6% All-16 NPU agreement, [student-heads](student-heads.md#neural-engine-agreement)): `--audio-bits` here and
-  `--palettize-audio-bits` / `--palettize-freeze-after` in training ([phone-student](phone-student.md#palettization)); follow [04_phone_student](../upstream_3b_plan/04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)
-  / [05_3b_on_phone](../upstream_3b_plan/05_3b_on_phone.md) (9-step depformer fusion + 4-bit QAT for direct 3B).
+- 4 bits needs QAT (on a student, a 4-bit trunk under 6-bit heads lost 4.12 chrF and All-16 agreement 93.8% → 84.2%,
+  all 4 bits 77.9%: [student-heads](student-heads.md#neural-engine-agreement)): the 3B's in [qat-3b](qat-3b.md), the students' in
+  [04_phone_student](../upstream_3b_plan/04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn).

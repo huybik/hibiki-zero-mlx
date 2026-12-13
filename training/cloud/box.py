@@ -195,6 +195,35 @@ RUNS["student_40k_decay"] = STUDENT_STAGE1 + [
     "--curation", "data/curation/curation_anneal.parquet"] + SHORT_TURNS + from_pair("student_40k", 88000) + [
     "--lr", "3e-5", "--schedule", "decay", "--warmup-fraction", "0", "--max-steps", "10000", "--val-every", "2000",
     "--save-every", "1000", "--keep-checkpoints", str(AVERAGED), "--seed", "62"]
+# The 3B whole on the phone at 4 bits (05_3b_on_phone.md step 3, by 04_phone_student.md section 4.3; qat-3b.md): the
+# 40k teacher trained against the Core ML export's 4-bit tables (training.student.palettize, refit every 100
+# updates), distilled from its own bf16 weights so that only what the tables cost is learned back, on Tier 2 and the
+# 40k repeat rows, rooms in half the streams and a third one sentence. fp32 AdamW, as the plan asks: at QAT's rates
+# bf16's rounded updates jitter weights across the tables' bounds. On an H200 (HF Jobs' h200): the fp32 policy, its
+# gradients and moments (46.7 GiB), the palettized weights' full-precision copy (10.6), the teacher (5.8) and
+# 8,192 frames' activations (~52, the SFT's): ~115 of its ~140 GiB, too much for Modal's H100 (`modal_app.segment`), so
+# launched with hf_job.sh. AdamW's states and the teacher parked while validation translates. The direction table, which
+# the export keeps in fp16 on the host, stays as trained (rate 0): only what the tables cost is learned back.
+QAT_3B = CACHES_40K + ["--curation", "data/curation/curation_anneal.parquet"] + REPEAT_40K + SHARED + VALIDATION \
+    + EVALS + SHORT_TURNS + [
+        "--model-weight", TEACHER_40K, "--teacher-weight", TEACHER_40K, "--teacher-config", TOGGLE_CONFIG,
+        "--palettize-bits", "4", "--palettize-refit", "100", "--batch-frames", "8192", "--park-states",
+        "--condition-lr", "0", "--schedule", "constant"]
+# Its rate probe (05_3b_on_phone.md, lever 2): 1,000 updates at each of 5e-7, 1e-6 and 2e-6, below the students' rates
+# as the 3B's SFT ran at 3e-6, a validation every 500; the run takes the highest rate whose palettized losses and
+# FLEURS dev chrF improve smoothly.
+RUNS.update({
+    f"qat4_3b_lr{rate}": QAT_3B + [
+        "--lr", rate, "--warmup-fraction", "0.05", "--max-steps", "1000", "--val-every", "500", "--save-every", "500",
+        "--seed", "70"]
+    for rate in ("5e-7", "1e-6", "2e-6")})
+# The run, at the probe's 1e-6 (2e-6 stalled on FLEURS dev by 1,000 updates and fell on the repeat sets: qat-3b.md#runs),
+# from its 1,000 pair, its moments and its first 1,000 updates kept: cosine to 0 over 7,000 more (8,000 in all), new
+# streams, a validation and a pair every 1,000; the tables frozen for the last 2,000 (--palettize-freeze-after: at
+# 4 bits a late refit moves a group's 16 values just before the snap), whose pairs hold them for the snap's --tables.
+RUNS["qat4_3b"] = QAT_3B + from_pair("qat4_3b_lr1e-6", 1000) + [
+    "--lr", "1e-6", "--schedule", "cosine", "--warmup-fraction", "0", "--max-steps", "7000",
+    "--palettize-freeze-after", "5000", "--val-every", "1000", "--save-every", "1000", "--seed", "71"]
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS

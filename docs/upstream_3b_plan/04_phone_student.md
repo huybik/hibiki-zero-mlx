@@ -191,6 +191,10 @@ QAT only if Android 8 Gen 1 needs w4 quality past what `w8` (`73 ms/frame` on 10
 
 ### 4.2 Small code changes needed before launching 4-bit QAT
 
+Items 1–3 are done (#300, #312): the per-part bits landed as `--palettize-audio-bits` (training) and
+`palettize.py` / `export_lm_coreml.py --audio-bits` (the trunk at `--bits`), any model palettizes, and
+`--palettize-freeze-after`. Item 4 is open.
+
 1. **Per-part bit widths (`palettize.py`, `train.py`, `export_lm_coreml.py`):**
    - `export_lm_coreml.py` already compiles trunk (`lm-trunk*.mlmodelc`) and depformer
      (`lm-depformer*.mlmodelc`) as separate models, so adding `--trunk-bits` and `--depformer-bits`
@@ -245,9 +249,10 @@ QAT only if Android 8 Gen 1 needs w4 quality past what `w8` (`73 ms/frame` on 10
 - **Step 4 — Snap & export:**
   ```bash
   python -m training.student.palettize --weight runs/<qat_run>/best_stepNNNNNN.safetensors \
-    --trunk-bits 4 --audio-bits 6 --out weights/<name>_pal4_6.safetensors
-  python -m inference.tools.convert_mlx ... --dtype bf16 ...
-  python -m inference.tools.export_lm_coreml <bf16_dir> <out_dir> --trunk-bits 4 --depformer-bits 6
+    --bits 4 --audio-bits 6 --tables runs/<qat_run>/trainer_stepNNNNNN.pt --out weights/<name>_pal4_6.safetensors
+  python -m inference.tools.convert_mlx --checkpoint weights/<name>_pal4_6.safetensors --config <config> \
+    --mimi <mimi> --out-dir <bf16_dir>
+  python -m inference.tools.export_lm_coreml <bf16_dir> <out_dir> --bits 4 --audio-bits 6
   python -m inference.tools.export_mimi_coreml --decoder-codebooks 16 ...
   ```
 

@@ -26,13 +26,13 @@ training loss is its KL from that frozen bf16 teacher's distribution on the same
 from ([phone-student](../../docs/agent-memory/phone-student.md)). The teacher reads every codebook
 of the stream, the model its own cut. Validation is unchanged.
 
-With --palettize-bits (a parallel-heads or slices student), each step trains against the Core ML
-export's palettization (`training.student.palettize`): the forward and backward run on the weights
-snapped to their k-means tables, the optimizer updates the full-precision ones, and validation
-scores the palettized model; saved checkpoints hold the full-precision weights, which `palettize`
-snaps for the export. --palettize-audio-bits gives the audio part other bits than the trunk's (4-bit
-trunk, 6-bit slices); --palettize-freeze-after N refits the tables no more after step N, and every
-pair from N on holds them, which a resume and the snap read.
+With --palettize-bits (a phone student, or the 3B for the phone: qat-3b.md), each step trains
+against the Core ML export's palettization (`training.student.palettize`): the forward and backward
+run on the weights snapped to their k-means tables, the optimizer updates the full-precision ones,
+and validation scores the palettized model; saved checkpoints hold the full-precision weights, which
+`palettize` snaps for the export. --palettize-audio-bits gives the audio part other bits than the
+trunk's (4-bit trunk, 6-bit slices); --palettize-freeze-after N refits the tables no more after step
+N, and every pair from N on holds them, which a resume and the snap read.
 
 With --freeze-trunk only the audio part trains (the depformer, its slices or heads, their inputs
 and the codebooks' output linears: `slices.AUDIO_PARTS`); the main transformer, its embeddings and

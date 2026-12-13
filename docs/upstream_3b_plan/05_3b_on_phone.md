@@ -84,9 +84,10 @@ Unmodified 3B (6-bit, 16-step dep):    2,653 MB/frame  (123 ms measured on A15) 
 ### Lever 2 — 4-bit QAT palettization (`--palettize-bits 4`)
 Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
 (`training/student/palettize.py`, [Part 4 §4](04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)):
-- **Prerequisite:** lift the `audio_heads` guard at `training/finetune/train.py:485` so standard 3B
-  (and 9-step 3B) checkpoints run `--palettize-bits 4`; add `--trunk-bits` / `--depformer-bits` and
-  late-stage table freeze (`--palettize-freeze-after`).
+- **Prerequisite (done):** any model runs `--palettize-bits 4` (#312), with per-part bits
+  (`--palettize-audio-bits`, `export_lm_coreml.py --audio-bits`) and late-stage table freeze
+  (`--palettize-freeze-after`, #300); the 3B's runs are `box.py`'s `qat4_3b*`
+  ([qat-3b](../agent-memory/qat-3b.md)).
 - **Recipe for 3B 4-bit QAT:**
   - Start from the shipped **new 40k 3B GRPO** (or its 9-step depformer refit from Lever 1).
   - Self-distill against the frozen bf16 3B (`--teacher-weight <3B bf16> --teacher-config <3B config>`)
@@ -158,9 +159,11 @@ your target phones:
      `REPEAT_40K`, and optionally `3L` layers `0, 2, 5` for A15). Verify zero regression on the 13
      test sets, short turns, repeat sets, `speaker_sim`, `HNR`, and Qwen3-ASR WER.
 3. **Step 3 — 4-bit QAT finish (using the [Part 4 §4](04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn) pipeline):**
-   - Lift `train.py:485`, self-distill from bf16 3B (`--palettize-bits 4`, or mixed 3b-FFN /
-     4b-attn for A15) for `4k–8k` updates with late-stage table freeze, snap, export, and verify
-     `lm-direction.bin` + bit-for-bit weight parity.
+   - Self-distill from bf16 3B (`--palettize-bits 4`, or mixed 3b-FFN / 4b-attn for A15): the
+     rate probe `qat4_3b_lr{5e-7,1e-6,2e-6}`, then `4k–8k` updates with late-stage table freeze,
+     snap, export (its `palettized N weights to 4 bits: N exact` lines, each weight's values against
+     the fp16 program, are the weight parity), and verify `lm-direction.bin`
+     ([qat-3b](../agent-memory/qat-3b.md)).
 4. **Step 4 — Optional vocab prune (`48k → ~12k`) + `ctx=1500`:**
    - Apply once 4-bit QAT proves clean to shave another ~37 MB/frame and ~390 MB RAM (KV + host
      embeddings) across both 3B and phone students.
