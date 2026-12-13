@@ -311,6 +311,15 @@ def main() -> None:
         eval_sets, eval_rows = eval_sets + repeat_names, eval_rows + repeats
     print(f"Evaluation translates {len(eval_rows)} rows of {', '.join(eval_sets)}; {', '.join(selecting)} select")
 
+    # A finished run stops before loading the model, as train.py does.
+    pairs = checkpoint_pairs(out_dir)
+    if pairs:
+        last = pairs[-1][0]
+        if last == args.updates and last in {int(item["step"]) for item in keep_log_lines(out_dir / "val_log.jsonl", last)}:
+            print(f"The GRPO run finished at update {args.updates}")
+            pool.shutdown()
+            return
+
     run_config = {key: jsonable(value) for key, value in vars(args).items()}
     run_config.update(
         train_rows=len(rows), train_streams=len(dataset), eval_rows=len(eval_rows),
@@ -321,7 +330,7 @@ def main() -> None:
     # Before the model loads: a resume with other arguments or data stops here, in seconds.
     claim_run_config(out_dir, run_config, RESUME_KEYS, resuming)
     # The updates' streams' blocks, which the codes stream in for from here, while the model loads.
-    resumed = min(checkpoint_pairs(out_dir)[-1][0], args.updates - 1) if resuming else 0  # a finished run's too
+    resumed = min(pairs[-1][0], args.updates - 1) if pairs else 0  # a finished run's too
     fetcher = Fetcher(shards, dataset.blocks, int(dataset.stream_block[order[resumed * args.streams]]),
                       int(dataset.stream_block[used].max()) + 1, [], out_dir)
     atexit.register(fetcher.close)
@@ -338,8 +347,9 @@ def main() -> None:
         teacher = load_teacher(teach, args.teacher_weight, device, codebooks)
     objective = grpo_objective.Objective(stream_weights, args.epsilon, args.temperature,
                                          args.reward_coef, args.kl_coef or 0.0)
+    use_scored = grpo_objective.same_delays(lm, teacher)
     # Parked on the host beside the policy while a window generates.
-    teacher_params = [] if teacher is None else list(teacher.parameters())
+    teacher_params = [] if teacher is None else list(teacher.parameters()) + list(teacher.buffers())
     silence_frame = dataset.silence[:codebooks, -1].long().to(device)
     tail = round(args.tail_seconds * FRAME_RATE)
     delays = grpo_objective.scored_delays(lm, teacher)
@@ -400,14 +410,14 @@ def main() -> None:
         optimizer.zero_grad(set_to_none=True)
         stream_ids = [int(order[index]) for update in range(step, step + window)
                       for index in range(update * args.streams, (update + 1) * args.streams)]
-        for at in sorted({int(dataset.stream_block[index]) for index in stream_ids}):
-            fetcher.reach(at)
-        sources = torch.stack([grpo_rollout.stream_source(dataset, index, codebooks)
-                               for index in stream_ids])
-        # Extract references right beside sources while the window's blocks are hot on disk, rather
-        # than re-opening shard files from the main thread during GPU generation.
-        window_sentences = [grpo_rollout.stream_sentences(dataset.streams[index], rows, reader, tokenizer)
-                            for index in stream_ids]
+        fetcher.reach_blocks([int(dataset.stream_block[index]) for index in stream_ids])
+        # Read each row's codes once for both sources and reward references while the window's
+        # blocks are protected on disk.
+        extracted = [grpo_rollout.stream_source_and_sentences(dataset, index, codebooks, tokenizer)
+                     for index in stream_ids]
+        sources = torch.stack([source for source, _ in extracted])
+        window_sentences = [sentences for _, sentences in extracted]
+        del extracted
         sources = sources.repeat_interleave(args.group, dim=0)
         directions = [dataset.streams[index].direction for index in stream_ids for _ in range(args.group)]
         lengths = torch.tensor(
@@ -464,16 +474,19 @@ def main() -> None:
             park_states(offload, optimizer)
         old_logprobs = None
         if objective.reward_coef:
-            old_logprobs = torch.zeros((len(codes), 1 + lm.dep_q, args.frames), dtype=torch.float32)
+            old_logprobs = torch.zeros((len(codes), 1 + lm.dep_q, args.frames), dtype=torch.float32,
+                                       pin_memory=True)
             with autocast:
                 for start, end in grpo_objective.micro_batches(spans, per_update, budget, args.frames,
                                                                range(window)):
                     frames = grpo_objective.micro_frames(spans, start, end, args.frames)
                     batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
                     condition = direction.conditions(lm, directions[start:end])
-                    logprobs, _ = grpo_objective.token_logprobs(lm, batch, condition, args.temperature)
-                    old_logprobs[start:end, :, :frames] = logprobs.detach().cpu()
+                    logprobs, _ = grpo_objective.token_logprobs(lm, batch, condition, args.temperature,
+                                                                delayed=use_scored)
+                    old_logprobs[start:end, :, :frames].copy_(logprobs.detach(), non_blocking=True)
                     del logprobs
+            torch.cuda.synchronize()
         scored = time.time() - window_started
 
         # 3. The window's updates.
@@ -491,13 +504,15 @@ def main() -> None:
                 forward_total += frames * (end - start)
                 batch = codes[start:end, :, :frames].to(device=device, dtype=torch.long)
                 teacher_output = (None if teacher is None
-                                  else grpo_objective.teacher_forward(teacher, batch, directions[start:end]))
+                                  else grpo_objective.teacher_forward(teacher, batch, directions[start:end],
+                                                                      delayed=use_scored))
                 with autocast:  # the conditions too, as π_old's pass computes them: the first ratio is then 1
                     loss, stats = grpo_objective.update_loss(
                         lm, batch, direction.conditions(lm, directions[start:end]),
                         keep[start:end, :, :frames].to(device), objective,
-                        None if old_logprobs is None else old_logprobs[start:end, :, :frames].to(device),
-                        advantages[start:end, :frames].to(device), teacher_output)
+                        None if old_logprobs is None else old_logprobs[start:end, :, :frames].to(
+                            device, non_blocking=True),
+                        advantages[start:end, :frames].to(device), teacher_output, delayed=use_scored)
                 teacher_output = None  # the loss's graph keeps what its backward needs
                 (loss / per_update).backward()
                 totals["loss"] += loss.detach()
@@ -530,7 +545,7 @@ def main() -> None:
             }
             terms = []
             if old_logprobs is not None:
-                tokens = float(totals["tokens"])
+                tokens = max(1.0, float(totals["tokens"]))
                 item["ratio_mean"] = float(totals["ratio_sum"]) / tokens
                 item["clip_fraction"] = float(totals["clipped"]) / tokens
                 item["ratio_max_deviation"] = float(totals["max_deviation"])

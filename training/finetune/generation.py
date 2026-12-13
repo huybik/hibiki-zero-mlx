@@ -324,7 +324,9 @@ def generate_batch(
                 output_text_tokens.append(tokens[:, 0, :])
                 output_audio_tokens.append(tokens[:, 1:, :])
                 finished |= tokens[:, 0, 0] == eos_id
-                if cfg.stop_on_eos and bool(finished.all().detach().cpu()):
+                # Check every 8 frames to avoid syncing GPU->CPU on every decode step; decode_text_batch
+                # and decode_wavs truncate each row at its first EOS, so <=7 extra steps change no output.
+                if cfg.stop_on_eos and (step & 7) == 7 and bool(finished.all().item()):
                     break
     finally:
         set_attention_context(lm.transformer, lm.context)

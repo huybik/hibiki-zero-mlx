@@ -39,6 +39,29 @@ DIRECTION = "direction"
 DIRECTIONS = ("vi-en", "en-vi")
 TABLE_DIM = 16  # each entry's width before the projection, as Hibiki's own LUT conditioner
 PREFIX = f"condition_provider.conditioners.{DIRECTION}."
+_PIN_RING = 8
+_TOKEN_BUFFERS: list[torch.Tensor] = []
+_TOKEN_CURSOR = 0
+
+
+def _device_tokens(ids: list[int], device: torch.device) -> torch.Tensor:
+    """Transfer 1D direction indices to `device` as `[B, 1]` int32, reusing a small ring of pinned
+    host buffers on CUDA to avoid per-step `cudaHostAlloc`/`cudaFreeHost` churn."""
+    global _TOKEN_CURSOR
+    n = len(ids)
+    if device.type != "cuda":
+        return torch.tensor(ids, dtype=torch.int32, device=device)[:, None]
+    if not _TOKEN_BUFFERS:
+        _TOKEN_BUFFERS.extend(torch.empty(max(n, 256), dtype=torch.int32, pin_memory=True) for _ in range(_PIN_RING))
+    slot = _TOKEN_CURSOR % _PIN_RING
+    _TOKEN_CURSOR += 1
+    buf = _TOKEN_BUFFERS[slot]
+    if buf.numel() < n:
+        buf = torch.empty(n, dtype=torch.int32, pin_memory=True)
+        _TOKEN_BUFFERS[slot] = buf
+    view = buf[:n]
+    view.copy_(torch.tensor(ids, dtype=torch.int32))
+    return view.to(device, non_blocking=True)[:, None]
 
 
 def other(direction: str) -> str:
@@ -73,15 +96,23 @@ def conditions(lm: Any, directions: list[str]) -> Any | None:
     # moshi's NoopTokenizer would read an unknown value as the padding entry.
     if unknown := set(directions) - set(DIRECTIONS):
         raise ValueError(f"unknown directions {sorted(unknown)}, not one of {DIRECTIONS}")
-    # moshi's prepare, but for its copies to the GPU: `.to(device)` of pageable host tensors waits for the stream, a
-    # stop each update; from pinned memory, non_blocking, they queue behind it.
+    # moshi's prepare, without per-step pageable syncs or repeated pin_memory allocations: token
+    # indices copy asynchronously from a small ring of pinned host buffers, and the all-True mask
+    # is built directly on the device.
     conditioner = provider.conditioners[DIRECTION]
     device = conditioner.embed.weight.device
-    tokens, mask = conditioner.tokenizer(list(directions))
-    if device.type == "cuda":
-        tokens, mask = tokens.pin_memory(), mask.pin_memory()
-    prepared = TokenizedText(tokens.to(device, non_blocking=True), mask.to(device, non_blocking=True))
-    return provider({DIRECTION: prepared})
+    possible = getattr(conditioner.tokenizer, "possible_values", None)
+    if possible is not None:
+        ids = [possible[d] for d in directions]
+        tokens = _device_tokens(ids, device)
+        mask = torch.ones((len(ids), 1), dtype=torch.bool, device=device)
+    else:
+        tokens, mask = conditioner.tokenizer(list(directions))
+        if device.type == "cuda":
+            tokens, mask = tokens.pin_memory(), mask.pin_memory()
+        tokens = tokens.to(device, non_blocking=True)
+        mask = mask.to(device, non_blocking=True)
+    return provider({DIRECTION: TokenizedText(tokens, mask)})
 
 
 def direction_config(parent: dict[str, Any]) -> dict[str, Any]:

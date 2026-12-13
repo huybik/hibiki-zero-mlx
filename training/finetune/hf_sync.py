@@ -323,22 +323,37 @@ def sync_run_artifacts(run_dir: Path, repo: str) -> None:
     paths = compact_artifact_paths(run_dir)
     if not paths:
         return
-    relatives = [path.relative_to(run_dir).as_posix() for path in paths]
-    HfApi().upload_folder(
-        folder_path=run_dir,
-        path_in_repo=remote_path("artifacts"),
-        repo_id=repo,
-        allow_patterns=relatives,
-        commit_message="Upload training logs",
-    )
-    files = remote_files(repo)
-    mismatches = {
-        relative: (path.stat().st_size, files.get(f"artifacts/{relative}"))
-        for path, relative in zip(paths, relatives, strict=True)
-        if files.get(f"artifacts/{relative}") != path.stat().st_size
-    }
-    if mismatches:
-        raise RuntimeError(f"remote training-log verification failed: {mismatches}")
+    # Snapshot logs before uploading: the trainer appends to train_log.jsonl during upload_folder,
+    # so verifying against live files in run_dir would spuriously fail on size mismatch.
+    root = run_dir / STAGE_ROOT
+    root.mkdir(exist_ok=True)
+    stage = root / ".artifacts.tmp"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    try:
+        staged: list[tuple[Path, str, int]] = []
+        for path in paths:
+            relative = path.relative_to(run_dir).as_posix()
+            copy = stage / relative
+            shutil.copy2(path, copy)
+            staged.append((copy, relative, copy.stat().st_size))
+        HfApi().upload_folder(
+            folder_path=stage,
+            path_in_repo=remote_path("artifacts"),
+            repo_id=repo,
+            allow_patterns=[relative for _, relative, _ in staged],
+            commit_message="Upload training logs",
+        )
+        files = remote_files(repo)
+        mismatches = {
+            relative: (size, files.get(f"artifacts/{relative}"))
+            for _, relative, size in staged
+            if files.get(f"artifacts/{relative}") != size
+        }
+        if mismatches:
+            raise RuntimeError(f"remote training-log verification failed: {mismatches}")
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     print(f"Synced {len(paths)} training logs.", flush=True)
 
 

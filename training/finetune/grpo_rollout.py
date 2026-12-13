@@ -107,6 +107,44 @@ def stream_dataset(
     )
 
 
+def stream_source_and_sentences(
+    dataset: streams.StreamDataset, index: int, codebooks: int, tokenizer: Any
+) -> tuple[torch.Tensor, list[rewards.Sentence]]:
+    """A stream's source codes [Q, T] and its sentences' references, reading each cached row once
+    (instead of reading every shard twice in `stream_source` + `stream_sentences`)."""
+    stream = dataset.streams[index]
+    rows = dataset.rows
+    codes_of = dataset.codes
+    layout = codes_of.layout
+    q = layout.dep_q
+    cached = [codes_of(rows[piece.row]) for piece in stream.pieces]
+    pad_id = int(tokenizer.pad_id())
+    sentences = []
+    for piece, raw in zip(stream.pieces, cached, strict=True):
+        row = rows[piece.row]
+        tokens = raw[0, row.delay_frames : row.target_frames]
+        words = tokens[tokens > pad_id].tolist()
+        sentences.append(
+            rewards.Sentence(piece.source_start, piece.source_start + row.source_frames, tokenizer.decode(words))
+        )
+    source = dataset.source_quiet(index)[:codebooks].long().clone()
+    last_piece = stream.pieces[-1]
+    last = rows[last_piece.row]
+    source_eos = last_piece.source_start + last.source_frames
+    source[:, source_eos] = layout.card
+    for piece, raw in zip(stream.pieces, cached, strict=True):
+        row = rows[piece.row]
+        if (raw[0, : row.delay_frames] != layout.pad_id).any():
+            raise RuntimeError(f"{row.id} has text before its delay")
+        if int(raw[1 + q, row.source_frames]) != layout.card:
+            raise RuntimeError(f"{row.id} has no source EOS at {row.source_frames}")
+        source_from = 0 if piece.source_start == 0 else 1
+        source[:, piece.source_start + source_from : piece.source_start + row.source_frames] = torch.from_numpy(
+            raw[1 + q : 1 + q + codebooks, source_from : row.source_frames]
+        )
+    return source, sentences
+
+
 def stream_source(dataset: streams.StreamDataset, index: int, codebooks: int) -> torch.Tensor:
     """A stream's source codes [Q, T] at the model's Q `codebooks`, T the dataset's silence
     frames: the stream, then what its source holds wherever nobody speaks (a room or silence,

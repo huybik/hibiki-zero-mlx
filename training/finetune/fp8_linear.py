@@ -51,7 +51,8 @@ if _HAS_TRITON:
         x = tl.load(x_ptr + row * stride_xm + offs, mask=mask, other=0.0).to(tl.float32)
         amax = tl.max(tl.abs(x), axis=0)
         scale = tl.maximum(amax, 1e-12) / 448.0
-        q = tl.clamp(x / scale, -448.0, 448.0).to(tl.float8e4nv)
+        inv_scale = 1.0 / scale
+        q = tl.clamp(x * inv_scale, -448.0, 448.0).to(tl.float8e4nv)
         tl.store(q_ptr + row * K + offs, q, mask=mask)
         tl.store(s_ptr + row, scale)
 

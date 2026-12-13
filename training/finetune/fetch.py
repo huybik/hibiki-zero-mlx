@@ -119,14 +119,16 @@ class Fetcher:
         plan = {"shards": [asdict(shard) for shard in self.shards], "blocks": self.blocks, "pinned": self.pinned,
                 "end": end, "parent": os.getpid()}
         (state_dir / "fetch.json").write_text(json.dumps(plan))
-        self._position(start)
+        self._low = start
+        self._high = start
+        self._position(start, start)
         # Its own process group, which `close` ends with its downloads (curl).
         self.process = subprocess.Popen([sys.executable, "-m", "training.finetune.fetch", str(state_dir)],
                                         start_new_session=True)
 
-    def _position(self, position: int) -> None:
+    def _position(self, low: int, high: int) -> None:
         temporary = self.state_dir / ".fetch_position.tmp"
-        temporary.write_text(str(position))
+        temporary.write_text(f"{low} {high}")
         temporary.rename(self.state_dir / "fetch_position")
 
     def _wait(self, indices: list[int], what: str) -> None:
@@ -144,8 +146,33 @@ class Fetcher:
 
     def reach(self, position: int) -> None:
         """The run is at `position`: fetch from there, and wait for its block's codes."""
-        self._position(position)
+        self._low = self._high = position
+        self._position(position, position)
         self._wait(self.blocks[position % len(self.blocks)], f"block {position % len(self.blocks)}")
+
+    def wait_block(self, position: int) -> None:
+        """Wait for `position`'s block without advancing the eviction floor (for DataLoader prefetch)."""
+        if position > self._high:
+            self._high = position
+            self._position(self._low, self._high)
+        self._wait(self.blocks[position % len(self.blocks)], f"block {position % len(self.blocks)}")
+
+    def advance(self, position: int) -> None:
+        """The consumer has reached `position`: blocks before `position - 1` may now be evicted."""
+        if position > self._low:
+            self._low = position
+            self._high = max(self._high, position)
+            self._position(self._low, self._high)
+
+    def reach_blocks(self, positions: list[int]) -> None:
+        """Protect and wait for every block in `positions` at once (a multi-block GRPO window)."""
+        unique = sorted(set(positions))
+        if not unique:
+            return
+        self._low, self._high = unique[0], unique[-1]
+        self._position(self._low, self._high)
+        for position in unique:
+            self._wait(self.blocks[position % len(self.blocks)], f"block {position % len(self.blocks)}")
 
     def wait_pinned(self) -> None:
         self._wait(self.pinned, "the pinned shards")
@@ -222,7 +249,9 @@ def run(state_dir: Path) -> None:
     while os.getppid() == parent:
         time.sleep(max(0.0, looked + LOOP_S - time.time()))
         looked = time.time()
-        position = int((state_dir / "fetch_position").read_text())
+        parts = (state_dir / "fetch_position").read_text().split()
+        position = int(parts[0])
+        high = int(parts[1]) if len(parts) > 1 else position
         for index, future in list(flight.items()):
             if future.done():
                 future.result()  # a failed shard stops the fetcher, and the run at its next wait
@@ -244,8 +273,8 @@ def run(state_dir: Path) -> None:
                 upcoming.setdefault(index, at)
             if len(upcoming) == len(shards):
                 break
-        # What this run reads now or next, which no other fetcher on the box deletes.
-        mine = sorted(str(shards[index].codes) for index, use in upcoming.items() if use <= position + 1)
+        # What this run reads now or next (including prefetched blocks up to `high`), which no other fetcher deletes.
+        mine = sorted(str(shards[index].codes) for index, use in upcoming.items() if use <= high + 1)
         if mine != protecting:
             temporary = record.with_name(f".{record.name}.tmp")
             temporary.write_text(json.dumps(mine))
@@ -265,7 +294,7 @@ def run(state_dir: Path) -> None:
                                                        for index in flight)
         # Codes nobody needs soon, furthest use first: another plan's, then this plan's latest.
         victims = sorted(((upcoming.get(index_of.get(path, -1), end + 1), path) for path in on_disk
-                          if upcoming.get(index_of.get(path, -1), end + 1) > position and path not in others),
+                          if upcoming.get(index_of.get(path, -1), end + 1) > high and path not in others),
                          reverse=True)
 
         def make_room(need: float, before: int) -> bool:
@@ -277,13 +306,13 @@ def run(state_dir: Path) -> None:
                 log(f"[fetch] evicted {path.relative_to(HUB_ROOT)} ({on_disk[path] / 1e9:.2f} GB), {free / 2**30:.0f} GiB free")
             return free - need >= reserve
 
-        make_room(0, position + 1)  # a run's checkpoints grew into the room
+        make_room(0, high + 1)  # a run's checkpoints grew into the room
         missing = sorted((use, index) for index, use in upcoming.items()
                          if (use < 0 or use >= position) and index not in flight and shards[index].codes not in on_disk)
         for use, index in missing[: max(0, WORKERS - len(flight))]:
             shard = shards[index]
             if not make_room(shard.size + shard.codes_bytes, use):
-                if not flight and use <= position:
+                if not flight and use <= high:
                     raise RuntimeError(f"no room for {shard} ({shard.codes_bytes / 1e9:.1f} GB of codes) beside the "
                                        f"run's {reserve / 2**30:.0f} GiB, its current blocks and what other "
                                        f"runs' fetchers on the box protect")

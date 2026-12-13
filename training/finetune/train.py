@@ -106,7 +106,7 @@ from training.finetune.manifest import FRAME_RATE, CacheFolder
 from training.finetune.rooms import add_room_args, run_rooms
 from training.finetune.rows import Codes, load_rows
 from training.finetune.run_files import BEST_METRIC, checkpoint_pairs
-from training.student import heads, palettize, slices
+from training.student import palettize, slices
 from training.finetune.checkpoints import (
     CheckpointWriter,
     append_log,
@@ -229,7 +229,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--teacher-config", type=Path, help="The teacher's config; default the 3B's.")
     parser.add_argument(
         "--palettize-bits", type=int, choices=(4, 6, 8),
-        help="Train against the Core ML export's palettization at this many bits (a heads or slices student).",
+        help="Train against the Core ML export's palettization at this many bits.",
     )
     parser.add_argument(
         "--palettize-audio-bits", type=int, choices=(4, 6, 8),
@@ -502,8 +502,6 @@ def main() -> None:
                                 else require_file(args.optimizer_state, "optimizer state"))
 
     checkpoint_info = load_checkpoint_info(args)
-    if args.palettize_bits and checkpoint_info.audio_heads not in (heads.KIND, slices.KIND):
-        raise ValueError("--palettize-bits trains for the Core ML export (parallel-heads or depformer-slices student)")
     if args.acoustic_ar_weight != 1.0 and checkpoint_info.audio_heads != slices.KIND:
         raise ValueError("--acoustic-ar-weight weights a slices student's autoregressive codebooks")
     codebooks = int(checkpoint_info.lm_config["dep_q"])  # a stream's, fewer for a phone student
@@ -639,8 +637,9 @@ def main() -> None:
         epoch, index = divmod(step, batches_per_epoch)
         return epoch * blocks_per_epoch + batch_blocks[index]
 
-    fetcher = Fetcher(shards, dataset.blocks, position(pairs[-1][0] if pairs else 0), position(total_steps - 1) + 1,
-                      val_shards, out_dir)
+    end_position = position(total_steps - 1) + 1
+    start_position = end_position if (pairs and pairs[-1][0] >= total_steps) else position(pairs[-1][0] if pairs else 0)
+    fetcher = Fetcher(shards, dataset.blocks, start_position, end_position, val_shards, out_dir)
     atexit.register(fetcher.close)
 
     print(f"Loading the start model from {repo_display_path(args.model_weight)}")
@@ -762,13 +761,15 @@ def main() -> None:
     writer = CheckpointWriter(lm, optimizer, args, out_dir)
 
     def epoch_batches(epoch: int, offset: int):
-        """The epoch's planned batches from `offset` on, each block's once its codes are on disk."""
-        position = None
+        """The epoch's planned batches from `offset` on, each block's once its codes are on disk.
+        Uses `wait_block` so DataLoader prefetching ahead never advances the eviction floor past
+        blocks that workers are still reading."""
+        waited = None
         for index in range(offset, batches_per_epoch):
             at = epoch * blocks_per_epoch + batch_blocks[index]
-            if at != position:
-                fetcher.reach(at)
-                position = at
+            if at != waited:
+                fetcher.wait_block(at)
+                waited = at
             yield batches[index]
 
     def training_batches(start_step: int):
@@ -894,6 +895,7 @@ def main() -> None:
         fetch_started = time.time()
         batch = next(data_iter)
         log["data_seconds"] += time.time() - fetch_started  # the wait for the stream workers
+        fetcher.advance(position(global_step))
         codes = batch["codes"].to(device=device, non_blocking=True)
         batch_size, frames_padded = int(codes.shape[0]), int(codes.shape[-1])
         teacher_conditions = None if teacher is None else direction.conditions(teacher, batch["directions"])
