@@ -167,6 +167,23 @@ and are fetched too) to size its generation batch and micro-batch.
   and micro-batch 4, ~14.6 s an update and an evaluation every 200 (~0.8 s an update more): ~1,300 updates in a 7 h
   segment, ~67 units. grpo.py's defaults otherwise (32 streams of 4, τ 20, 2,000 updates at most), seed 63. Stopped
   by the plan's rule: 2 evaluations without a new best on the selecting chrF or the mean.
+- It ran ~45 s an update, not 14.6: grpo.py saves a pair every 20 updates by default, a GRPO pair is 21.4 GB (the
+  fp32 model 7.1, AdamW's states 14.3), and the Colab VM's disk writes ~25 MB/s (update 200's AdamW file took 11 min),
+  host RAM full (80 of 85 GB). Each save waited on the last, the GPU idle ~5 min a window. The profile saves nothing,
+  so it could not show this: **on a Colab VM, save a GRPO pair at evaluations only** (`--save-every 200`).
+  An update's own time held at ~10 s (π_old's pass and the update), generation as profiled.
+- Its evaluations (the 4 sets' mean; FLEURS dev VI→EN / EN→VI chrF, speaker similarity, end offset):
+
+| Update | Mean | FLEURS dev | 1–5 s turns | Repeat sets | Speaker sim. | End offset |
+|---:|---:|---|---|---|---|---|
+| 0 (Stage 1's model) | 43.33 | 38.41 / 40.13 | 59.38 / 35.38 | 42.23 / 58.32 | 0.45 / 0.26 | 2.1 / 1.2 s |
+| 200 | **45.33** | 40.05 / 42.23 | 62.69 / 36.36 | 46.95 / 59.96 | 0.46 / 0.27 | 3.3 / 2.3 s |
+
+- At 200 the text rose on every set (+2.0 on the mean) and the end offset grew ~1 s each way on FLEURS (EOS 357 / 375
+  of 361 / 392, the repeat sets 103 / 110 of 119): latency to watch.
+- It was stopped once update 200's model was on the Hub, and **`student_40k_grpo200`** goes on from that model with
+  AdamW anew (grpo.py loads no AdamW states), a pair at each evaluation, new streams (seed 64); its update n is the
+  stage's 200 + n.
 
 ## Not yet
 

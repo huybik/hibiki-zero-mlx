@@ -239,6 +239,13 @@ def anchored(model: str) -> list[str]:
 # The H200's sizes by its profile (grpo-speed.md#the-h200): 768 rollouts of 1,200 frames a generation batch, 4 × 1,200
 # frames a micro-batch (shorter rollouts packed more to one).
 GRPO_SIZES = ["--gen-frames", "921600", "--micro-batch", "4"]
+# The 40k phone student's Stage 2 (04_phone_student.md section 3): on-policy distillation from the 40k teacher and
+# z-scored GRPO together (--kl-coef 1 with a teacher), its Stage 1 model's config. Sized by its profile on the 40 GB
+# A100 (student-40k.md#stage-2): 384 rollouts of 1,200 frames a generation batch (28.5 GiB; 512 peaked at 36.7 for 4%
+# less time), micro-batch 4 (35.6 GiB; 8 ran out), AdamW's states parked.
+STUDENT_GRPO = GRPO_DATA + [
+    "--config-path", f"{STUDENT_40K}/config.json", "--teacher-weight", TEACHER_40K, "--teacher-config", TOGGLE_CONFIG,
+    "--lr", "1e-6", "--park-states", "--gen-frames", "460800", "--micro-batch", "4"]
 # A GRPO run's arguments for its fresh start, by name: `segment` runs it with `h100.sh grpo`.
 GRPO_RUNS: dict[str, list[str]] = {
     # Anchored GRPO (03_grpo_and_eval.md sections 1-2) from the decay's final model, which beat the average of its last
@@ -246,15 +253,15 @@ GRPO_RUNS: dict[str, list[str]] = {
     # τ 20, a pair every 20 updates and an evaluation every 200, 2,000 updates.
     "grpo_40k": GRPO_DATA + anchored("weights/upstream_40k_decay/checkpoints/model_step103198.safetensors")
     + GRPO_SIZES,
-    # The 40k phone student's Stage 2 (04_phone_student.md section 3): on-policy distillation from the 40k teacher and
-    # z-scored GRPO together (--kl-coef 1 with a teacher), from Stage 1's model (its decay's final, student-40k.md).
-    # Sized by its profile on the 40 GB A100: 384 rollouts of 1,200 frames a generation batch (28.5 GiB; 512 peaked
-    # at 36.7 for 4% less time), micro-batch 4 (35.6 GiB; 8 ran out), AdamW's states parked.
-    "student_40k_grpo": GRPO_DATA + [
-        "--config-path", f"{STUDENT_40K}/config.json",
-        "--model-weight", "weights/student_40k_decay/checkpoints/model_step010000.safetensors",
-        "--teacher-weight", TEACHER_40K, "--teacher-config", TOGGLE_CONFIG, "--lr", "1e-6", "--park-states",
-        "--gen-frames", "460800", "--micro-batch", "4", "--seed", "63"],
+    # Stage 2 from Stage 1's model (its decay's final, student-40k.md).
+    "student_40k_grpo": STUDENT_GRPO + [
+        "--model-weight", "weights/student_40k_decay/checkpoints/model_step010000.safetensors", "--seed", "63"],
+    # Its branch from update 200's model, AdamW anew (grpo.py loads no AdamW states): it saved a 21.4 GB pair (the fp32
+    # model and AdamW's states) every 20 updates, and the Colab VM's disk writes ~25 MB/s, so each save waited ~5 min
+    # on the last, the GPU idle, ~45 s an update against the profile's 14.6. A pair at each evaluation only; new streams.
+    "student_40k_grpo200": STUDENT_GRPO + [
+        "--model-weight", "weights/student_40k_grpo/checkpoints/model_step000200.safetensors", "--save-every", "200",
+        "--seed", "64"],
 }
 GRPO_BENCH_WINDOW = 20  # grpo.py's τ: the bench runs two windows, the first compiling, the second timed
 
