@@ -17,7 +17,7 @@ from hibiki_mlx.voice import VoiceGate
 BLOCK = 480   # samples per sound-device callback (20 ms): small, so the echo comes back soon
 
 
-def run_mic(max_steps: int, model: Model, speaking: str | None = None):
+def run_mic(max_steps: int, model: Model, speaking: str | None = None, direction: str | None = None):
     import sounddevice as sd
 
     from hibiki_mlx.echo import EchoCanceller
@@ -26,7 +26,7 @@ def run_mic(max_steps: int, model: Model, speaking: str | None = None):
     text = TextDecoder(model.tokenizer)
     other_cb = model.config.other_codebooks
     gen_cb = model.config.generated_codebooks
-    gen = model.generator(max_steps + primer_steps(speaking))
+    gen = model.generator(max_steps + primer_steps(speaking), direction)
     model.lm.warmup(model.text_sampler, model.audio_sampler)
     if speaking:                                      # the primer, unheard, before the mic opens
         prime(model, gen, mimi_enc, speaking)

@@ -24,6 +24,10 @@ silence until speech starts and wherever no one speaks, never noise alone, 160 m
 --speaking vi|en says which language is spoken: both modes then start the stream with a
 short primer in that language, unheard, so the two-way model keeps that direction instead
 of guessing it from the voice (hibiki_mlx.primer).
+
+--direction vi-en|en-vi is the way a model with the direction table translates, which such a
+model needs (its config's `conditioners`) in place of --speaking; a model without the table
+refuses it.
 """
 import argparse
 from pathlib import Path
@@ -48,6 +52,7 @@ def main():
     p.add_argument("--minutes", type=float, default=30.0, help="mic session cap (default 30)")
     p.add_argument("--speaking", choices=sorted(PRIMERS),
                    help="the language spoken; primes the direction (default: the model guesses)")
+    p.add_argument("--direction", help="vi-en or en-vi: the way a model with the direction table translates")
     args = p.parse_args()
 
     if not (args.mic or args.input):
@@ -56,11 +61,12 @@ def main():
     model = load(resolve_weights_dir(args.model))
     mx.random.seed(299792458)
     if args.mic:
-        run_mic(max_steps=int(args.minutes * 60 * 12.5) + 8, model=model, speaking=args.speaking)
+        run_mic(max_steps=int(args.minutes * 60 * 12.5) + 8, model=model, speaking=args.speaking,
+                direction=args.direction)
     else:
         infile = args.input
         out = args.out or str(ROOT / "translations" / f"{Path(infile).stem}_translated.wav")
-        run(infile, out, model, text_outfile=args.text_out, speaking=args.speaking)
+        run(infile, out, model, text_outfile=args.text_out, speaking=args.speaking, direction=args.direction)
 
 
 if __name__ == "__main__":

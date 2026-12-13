@@ -22,6 +22,19 @@ class DepFormerConfig:
     parallel_codebooks: int = 1
 
 
+def directions(data: dict) -> tuple[str, ...]:
+    """The entries of a config's direction table (`training/finetune/direction.py`: moshi's `lut`
+    conditioner `direction`, summed into every frame's input), in their order; none for a model
+    without it. Any other conditioning is not implemented."""
+    conditioners, summed = data.get("conditioners") or {}, (data.get("fuser") or {}).get("sum") or []
+    if not conditioners and not summed:
+        return ()
+    lut = conditioners.get("direction", {}).get("lut", {})
+    if set(conditioners) != {"direction"} or summed != ["direction"] or lut.get("tokenizer") != "noop":
+        raise ValueError(f"conditioners {conditioners} summed as {summed}: only the direction table is implemented")
+    return tuple(lut["possible_values"])
+
+
 @dataclass
 class LmConfig:
     transformer: TransformerConfig
@@ -34,6 +47,9 @@ class LmConfig:
     # Hibiki-Zero phone student: parallel codebook heads in place of the depformer (the
     # config's "audio_heads": "parallel", training/student/heads.py).
     parallel_heads: bool = False
+    # The direction table's entries ("vi-en", "en-vi"), one of which is added to every frame's
+    # input; none for a model that takes the direction from the speech.
+    directions: tuple[str, ...] = ()
 
     @property
     def generated_codebooks(self):
@@ -48,7 +64,7 @@ class LmConfig:
         # Upstream moshi's options no Hibiki-Zero model sets fail here, not at load.
         unsupported = [
             key
-            for key in ("conditioners", "demux_second_stream", "cross_attention",
+            for key in ("demux_second_stream", "cross_attention",
                         "extra_heads_num_heads", "depformer_low_rank_embeddings")
             if data.get(key)
         ]
@@ -117,6 +133,7 @@ class LmConfig:
             audio_delays=data["delays"][1:],  # the first delay is for the text token.
             audio_codebooks=data["n_q"],
             parallel_heads=audio_heads == "parallel",
+            directions=directions(data),
         )
 
     @property
@@ -243,6 +260,16 @@ class ParallelHeads(nn.Module):
         return sampler(logits)
 
 
+class DirectionTable(nn.Module):
+    """The direction table as the model adds it to every frame's input: `weight` [entries, dim],
+    each entry moshi's `lut` conditioner's `output_proj(embed[i])` (`convert_mlx.py` computes them).
+    Kept in bf16, never quantized: it has no `to_quantized`."""
+
+    def __init__(self, entries: int, dim: int):
+        super().__init__()
+        self.weight = mx.zeros((entries, dim))
+
+
 class Lm(nn.Module):
     def __init__(self, cfg: LmConfig):
         super().__init__()
@@ -261,6 +288,8 @@ class Lm(nn.Module):
         self.audio_embs = [
             nn.Embedding(cfg.audio_vocab_size, dim) for _ in range(cfg.audio_codebooks)
         ]
+        if cfg.directions:
+            self.direction = DirectionTable(len(cfg.directions), dim)
         self.transformer_cache: list[RotatingKVCache] = self.transformer.make_rot_cache()
 
     def sample(
@@ -269,10 +298,17 @@ class Lm(nn.Module):
         audio_token_ids: list[mx.array],
         text_sampler: sampling.Sampler,
         audio_sampler: sampling.Sampler,
+        direction: int | None = None,
     ) -> tuple[mx.array, mx.array]:
+        """One frame; `direction`, an index into `cfg.directions`, is required for a model with the
+        table, as every training stream has one."""
+        if (direction is None) != (not self.cfg.directions):
+            raise ValueError(f"direction {direction} for a model with the table {self.cfg.directions}")
         xs = self.text_emb(text_token_ids)
         for token_ids, emb in zip(audio_token_ids, self.audio_embs):
             xs = xs + emb(token_ids)
+        if direction is not None:
+            xs = xs + self.direction.weight[direction]
         transformer_out = self.transformer(xs, cache=self.transformer_cache)
         transformer_out = self.out_norm(transformer_out)
         text_token = text_sampler(self.text_linear(transformer_out))
@@ -292,6 +328,7 @@ class Lm(nn.Module):
             [mx.array([[0]])] * self.cfg.other_codebooks,
             text_sampler=text_sampler,
             audio_sampler=audio_sampler,
+            direction=0 if self.cfg.directions else None,
         )
         mx.eval(text, audio)
         for c in self.transformer_cache:

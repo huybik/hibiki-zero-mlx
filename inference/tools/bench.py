@@ -26,6 +26,7 @@ def main() -> None:
     p.add_argument("--model", default="3b", help="3b or a staged Hibiki-Zero model directory")
     p.add_argument("--frames", type=int, default=150, help="timed frames (default 150)")
     p.add_argument("--warmup", type=int, default=15, help="untimed warmup frames (default 15)")
+    p.add_argument("--direction", help="vi-en or en-vi, for a model with the direction table")
     p.add_argument(
         "--silence",
         action="store_true",
@@ -50,7 +51,7 @@ def main() -> None:
     total = args.warmup + args.frames
     assert in_pcms.shape[-1] >= total * 1920, "sample too short for --frames"
 
-    gen = loaded.generator(total + 8)
+    gen = loaded.generator(total + 8, args.direction)
 
     # Time the audio head (the autoregressive depformer, or the parallel heads) inside the LM step
     # with eval barriers.

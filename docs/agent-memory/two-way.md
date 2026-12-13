@@ -246,7 +246,7 @@ The shipping model, GRPO's update 1,400 from the [two-way run](#two-way-run)'s f
 `model_step287558` ([grpo](grpo.md#running)), hears some English as Vietnamese on outside speech
 and writes English, fluent-looking but unrelated to the source ("no that's all I needed help with,
 thank you" → "But Datta Niddedtowwess previously was well related to Heave."). On OneVoice's 100
-EN→VI clips ([mlx-inference](mlx-inference.md#model-directories), 6 bits) 18 came out English; rerun
+EN→VI clips ([mlx-releases](mlx-releases.md), 6 bits) 18 came out English; rerun
 with three more seeds, 12 of those 18 were English every time, so the clip decides more than the
 sampling. Those 18 average −26 dBFS against the rest's −21 (before the level stage) and are
 conversational or voice-assistant English; VI→EN wrote Vietnamese on 1 of 100.

@@ -118,6 +118,7 @@ inference/ (Apple Silicon)
 |---|---|---|
 | **Inference** | | |
 | MLX runtime, conversion, quantization, gate, macOS app | [mlx-inference](docs/agent-memory/mlx-inference.md) | `inference/` but `swift/` |
+| The MLX bundles shipped, why 6 bits, their gates; the 40k's 6-bit builds for MLX and Core ML | [mlx-releases](docs/agent-memory/mlx-releases.md) | the Hub's `release/*_mlx_q6`, `release/upstream40k_*` |
 | Swift runtime, iOS bench app, on-device tests | [swift-runtime](docs/agent-memory/swift-runtime.md) | `inference/swift/` |
 | Mimi on the Neural Engine | [mimi-npu](docs/agent-memory/mimi-npu.md) | `tools/{mimi_step,export_mimi_coreml}.py` |
 | A student's LM or the 3B on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |
@@ -143,6 +144,7 @@ inference/ (Apple Silicon)
 | **Phone students** | | |
 | Any phone student: which ships, cut, distillation, on-policy, 6-bit, export | [phone-student](docs/agent-memory/phone-student.md) | `student/{cut,palettize}.py` |
 | Speech Live, the iPhone app: its voice gate, turn ending, headphones | [speech-live](docs/agent-memory/speech-live.md) | onevoice-ai-challenge `apps/ios/` |
+| Speech Live on the Mac: its audio devices and echo removal, Settings, replaying its turn loop | [speech-live-mac](docs/agent-memory/speech-live-mac.md) | `apps/ios/SpeechLive/AudioDevices.swift` |
 | The parallel-heads student and its runs | [student-heads](docs/agent-memory/student-heads.md) | `student/heads.py` |
 | The slices student: design, recipe, speed | [student-slices](docs/agent-memory/student-slices.md) | `student/slices.py`, `restart.sh` |
 | The slices runs, release, voice, wide slices | [slices-runs](docs/agent-memory/slices-runs.md) | `runs/both_slices_z` |
