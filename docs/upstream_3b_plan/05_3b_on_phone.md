@@ -164,6 +164,10 @@ your target phones:
      snap, export (its `palettized N weights to 4 bits: N exact` lines, each weight's values against
      the fp16 program, are the weight parity), and verify `lm-direction.bin`
      ([qat-3b](../agent-memory/qat-3b.md)).
+   - **Done for 4 bits throughout (2026-12-14):** 1e-6 chosen, then 7,000 more updates frozen from 5,000; its
+     best is a FLEURS dev pair of 46.06 against bf16's 47.09, its Core ML build all 369 weights exact (1.33 GiB of
+     models) and level with the 6-bit build on the Mac gate ([qat-3b](../agent-memory/qat-3b.md#runs)). The phone
+     timing and the test-set gates are open.
 4. **Step 4 — Optional vocab prune (`48k → ~12k`) + `ctx=1500`:**
    - Apply once 4-bit QAT proves clean to shave another ~37 MB/frame and ~390 MB RAM (KV + host
      embeddings) across both 3B and phone students.

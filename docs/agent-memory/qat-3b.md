@@ -67,8 +67,25 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
 - `qat4_3b`, the run: from 1e-6's 1,000 pair (its moments; its first 1,000 updates kept), cosine from 1e-6 to 0 over
   7,000 more (8,000 in all), seed 71 (new streams), a validation and a pair every 1,000, the tables frozen from its
   update 5,000 (`--palettize-freeze-after`), so its last 2,000 settle on fixed entries and their pairs hold the
-  tables for the snap's `--tables`. Then `palettize.py --tables`, `convert_mlx.py` and `export_lm_coreml.py --bits 4`.
-  Estimated ~1.9 h of H200 with its setup, ~$9.
+  tables for the snap's `--tables`. Ran 2026-12-14 00:21–02:17 on HF Jobs' h200 at main's `1a98961` (1.9 h, ~$9.7):
+  the FLEURS pair held ~45.5 while the tables refit, then rose once they froze, the distillation loss 0.041 → 0.034;
+  every set healthy (at most 4 empty turns in ~2,000), FLEURS end offsets 1.4–1.7 / 0.7–1.0 s throughout:
+
+  | `qat4_3b` update (in all) | FLEURS pair | FLEURS dev VI→EN / EN→VI | 1–5 s turns | Repeat VI / EN | Speaker sim | Teacher-forced |
+  |---|---|---|---|---|---|---|
+  | 1,000 (2,000) | 45.27 | 43.87 / 46.68 | 68.90 / 43.54 | 58.86 / 70.85 | 0.48 / 0.28 | 2.448 / 2.191 |
+  | 2,000 (3,000) | 45.66 | 45.13 / 46.19 | 69.42 / 44.05 | 64.07 / 70.09 | 0.48 / 0.26 | 2.447 / 2.192 |
+  | 3,000 (4,000) | 45.52 | 43.95 / 47.08 | 68.65 / 43.60 | 59.62 / 70.86 | 0.49 / 0.30 | 2.461 / 2.185 |
+  | 4,000 (5,000) | 45.60 | 44.50 / 46.70 | 69.22 / 43.10 | 65.51 / 69.99 | 0.49 / 0.28 | 2.451 / 2.179 |
+  | 5,000 (6,000), frozen | 45.45 | 44.45 / 46.45 | 68.91 / 43.76 | 61.16 / 71.20 | 0.47 / 0.29 | 2.444 / 2.178 |
+  | **6,000 (7,000)** | **46.06** | 44.96 / 47.16 | 69.61 / 43.51 | 65.23 / 70.78 | 0.50 / 0.29 | 2.443 / 2.167 |
+  | 7,000 (8,000), final | 45.72 | 44.38 / 47.05 | 69.29 / 44.19 | 63.69 / 70.48 | 0.49 / 0.29 | 2.425 / 2.164 |
+  | bf16 40k (`grpo_40k` 1,800) | 47.09 | 45.84 / 48.35 | 69.43 / 44.58 | 62.20 / 73.31 | 0.50 / 0.30 | |
+
+  Its best, 6,000 (by the FLEURS pair, as every run picks), is 1.03 under bf16, most of it EN→VI; the 1–5 s VI→EN
+  turns and the VI repeat set match or pass bf16. 6,000 and 7,000 trained at under 5e-8, so they differ by the sets'
+  sampling noise. Pairs 6,000 and 7,000 and `best/best_step006000` are on the recovery repo under `qat4_3b/`; log in
+  `/Volumes/data/hibiki-zero-evals/hf-qat4_3b-2026-12-13/qat4_3b.log`.
 
 ## Export
 
@@ -83,11 +100,23 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   models are 1.33 GiB against the 6-bit build's 2.00 (trunk 422 + 469 MiB, depformer 205 + 205 + 65). This
   untrained build is `weights/qat4_3b/ptq4/ane4` (its fp32 snap and bf16 staging beside it), not on the Hub; log in
   `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ptq-2026-12-13/`.
+- The run's build (2026-12-14, the check above's steps): `qat4_3b`'s pair 6,000 snapped onto its frozen
+  tables (`palettize.py --bits 4 --tables trainer_step006000.pt`, 59 s), staged (`convert_mlx.py`, 7.70 GB bf16) and
+  exported at `--bits 4` (5.0 min, 17.5 GB peak): all 369 weights exact, the same 1.33 GiB of models. It is
+  `weights/qat4_3b/qat4_step006000/ane4` (with the 6-bit release's `mimi-decoder.mlmodelc` and tokenizer copied in),
+  not on the Hub. Gate as the 6-bit build's ([mlx-releases](mlx-releases.md)): the first 20 FLEURS dev rows each
+  way, seed 42, each row's direction, through `swift_gate.py --direction` (the Swift CLI on the M4 Pro's Neural
+  Engine), chrF / BLEU / EOS / speaker_sim / HNR: VI→EN 52.95 / 20.68 / 20 of 20 / 0.52 / 8.1 dB, EN→VI 50.04 /
+  29.00 / 20 of 20 / 0.25 / 9.3 dB, health passing, against the 6-bit build's 53.42 / 19.57 and 48.97 / 28.62: the
+  same within 20 rows. The M4 Pro runs both alike (trunk 23.1 against 23.2 ms a frame, depformer 13.0 against
+  13.1): the gain is the phone's, whose frame time the weights' reads bound. Records in
+  `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-export-2026-12-14/`.
 
 ## Not yet
 
 - `ptq4/ane4`'s frame time on the A15 and an A17+ (05_3b_on_phone.md step 1), and the untrained 4-bit model's
   scores (its fp32 snap through `box.py score`, once on the recovery repo).
-- The run's result, its ship gates against the 40k in bf16 and its 6-bit Core ML build.
+- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), a release on the Hub for
+  Speech Live, and its frame time on the user's iPhone 18 Pro and the A15 against the 6-bit build's 123 ms.
 - The fused 9-step depformer (step 2), 3-bit FFN for the A15, the vocabulary cut (step 4), and Neural Engine
   agreement (`npu_agree.py`, not in the repo).
