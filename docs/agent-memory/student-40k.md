@@ -89,15 +89,19 @@ activations ~10.
 | 64,000 | 40.07 | 33.85 / 37.91 | 54.98 / 33.54 | 41.36 / 55.99 | 0.43 / 0.25 | 3.671 / 3.084 |
 | 72,000 | 40.16 | 34.67 / 37.21 | 55.30 / 33.44 | 49.67 / 51.98 | 0.43 / 0.24 | 3.658 / 3.063 |
 | 80,000 | 40.55 | 34.57 / 38.09 | 56.33 / 33.20 | 42.92 / 50.98 | 0.45 / 0.26 | 3.678 / 3.070 |
+| 88,000 | 40.49 | 34.63 / 36.96 | 56.42 / 33.96 | 30.37 / 54.48 | 0.40 / 0.24 | 3.661 / 3.042 |
 
 - The trainer's "best" line is the FLEURS dev pair's mean (27.08, 30.57, 32.48, 33.93). EN→VI's voice stays ~0.2–0.25
   on FLEURS dev against VI→EN's ~0.4: the Stage 1 voice gate's concern. At 24,000 `yodas-en/short` had 10 empty
   turns of 400 and FLEURS VI→EN ended 3.5 s after the source; both were back (1, 3.0 s) at 32,000.
 
-- It ended at its 84,000 pair by the user's call (2026-12-13: "can start the decay after the next checkpoint"), the
-  gains down to ~0.4 a validation and the teacher-forced losses up a little at 80,000; the stop rule had not fired
-  (48,000 and 72,000 stale, each followed by a gain). The segment was stopped once that pair was on the Hub.
-- **The decay** (`student_40k_decay`): from the 84,000 pair, 3e-5 to 0 as 1 - sqrt over 10,000 updates (~12% of the
+- It ended at its 88,000 pair by the user's call (2026-12-13: "can start the decay after the next checkpoint"), the
+  gains down to ~0.4 a validation and 88,000 flat (40.49); the stop rule had not fired (48,000 and 72,000 stale, each
+  followed by a gain). The segment was stopped by hand at 19:35 +07 (killing its launcher), ~19 h of VM.
+- The Hub gets a run's pairs at its validations only (`hf_sync`), and the VM keeps one (`--keep-checkpoints 1`): the
+  84,000 pair the user named never reached the Hub, so a run's next pair to branch from is its next validation's.
+  The VM's own `job.log` goes with the VM: copy it first (`stage1-seg1.vm-job.log` beside the launcher's output).
+- **The decay** (`student_40k_decay`): from the 88,000 pair, 3e-5 to 0 as 1 - sqrt over 10,000 updates (~11% of the
   constant phase) on Tier 2 (`curation_anneal.parquet`) and the 40k repeat rows, a third of the streams one sentence,
   seed 62, a validation every 2,000 and a pair every 1,000; `box.py segment` averages the last 5 when it ends and
   scores the average and the final.
