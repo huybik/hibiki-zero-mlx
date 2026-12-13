@@ -693,9 +693,10 @@ def segment(run: str, hours: float) -> int:
 
 def grpo_profile(start: str, extra: list[str]) -> None:
     """`grpo_profile.py` on GRPO's data from the SFT checkpoint `start`, anchored to it, with `nvidia-smi` sampled
-    beside it: its profile.json and the samples' peak memory and mean utilization, on one line."""
+    beside it: its profile.json and the samples' peak memory and mean utilization, on one line. `extra` overrides
+    (a phone student's `--config-path`, its `--teacher-weight` and `--kl-coef`), and what it names is fetched too."""
     arguments = anchored(start)
-    fetch_start(arguments)
+    fetch_start(arguments + extra)
     out = Path(tempfile.mkdtemp(prefix="grpo-profile-"))
     sampler = Sampler()
     sampler.start()
