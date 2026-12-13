@@ -72,6 +72,22 @@ activations ~10.
   3e-5, seed 61, a validation every 8,000 updates, a pair every 4,000; off when 2 validations bring no +0.3 chrF
   (the 3B's stable-phase rule), at most 100,000 updates. One 23 h Colab segment holds ~100,000 at 0.72 s, ~210 units.
 
+- Its first segment (`colab_job.sh A100 b32b9ff0 23 segment student_40k`, VM from 2026-12-13 00:25 +07): 0.73 s an
+  update, the 4 sets' validation 148–234 s. Validations (the 4 sets' mean is the stop rule's; speaker similarity
+  VI→EN / EN→VI on FLEURS dev):
+
+| Update | Mean | FLEURS dev VI→EN / EN→VI | 1–5 s turns | Repeat sets | Speaker sim. | Teacher-forced |
+|---:|---:|---|---|---|---|---|
+| 1,500 (probe) | 21.34 | 20.92 / 20.10 | 23.77 / 20.56 | 19.95 / 32.62 | 0.36 / 0.19 | 4.776 / 3.920 |
+| 8,000 | 30.98 | 26.47 / 27.69 | 42.63 / 27.12 | 41.70 / 39.80 | 0.41 / 0.20 | 4.062 / 3.410 |
+| 16,000 | 34.66 | 29.21 / 31.94 | 47.21 / 30.27 | 45.77 / 49.10 | 0.46 / 0.23 | 3.912 / 3.288 |
+| 24,000 | 36.71 | 31.78 / 33.18 | 51.02 / 30.87 | 45.53 / 50.54 | 0.42 / 0.21 | 3.813 / 3.223 |
+| 32,000 | 37.62 | 32.81 / 35.06 | 51.49 / 31.13 | 49.49 / 47.30 | 0.41 / 0.25 | 3.792 / 3.172 |
+
+- The trainer's "best" line is the FLEURS dev pair's mean (27.08, 30.57, 32.48, 33.93). EN→VI's voice stays ~0.2–0.25
+  on FLEURS dev against VI→EN's ~0.4: the Stage 1 voice gate's concern. At 24,000 `yodas-en/short` had 10 empty
+  turns of 400 and FLEURS VI→EN ended 3.5 s after the source; both were back (1, 3.0 s) at 32,000.
+
 ## Not yet
 
 - Stage 1's decay on Tier 2 from the run's last pair, and the average of its last 5.
