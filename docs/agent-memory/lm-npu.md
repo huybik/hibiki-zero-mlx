@@ -293,6 +293,6 @@ release `weights/release/twoway_grpo1400/`). Records: `/Volumes/data/hibiki-zero
 - Not a lever: Mimi GPU encode in fp16 or mixed fp16 failed the 20×2 FLEURS dev gate
   ([swift-runtime](swift-runtime.md#mimis-encoder)); the LM's host part beside the GPU encode
   (5–6 ms; CPU clock bound, 2026-11-26).
-- 4 bits needs QAT (plain 4-bit tables lost −4.1 chrF and −9.6% All-16 agreement on a student,
-  [student-heads](student-heads.md#neural-engine-agreement)): the 3B's in [qat-3b](qat-3b.md), the students' in
+- 4 bits needs QAT (on a student, a 4-bit trunk under 6-bit heads lost 4.12 chrF and All-16 agreement 93.8% → 84.2%,
+  all 4 bits 77.9%: [student-heads](student-heads.md#neural-engine-agreement)): the 3B's in [qat-3b](qat-3b.md), the students' in
   [04_phone_student](../upstream_3b_plan/04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn).
