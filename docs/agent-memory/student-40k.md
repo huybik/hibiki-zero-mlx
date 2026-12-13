@@ -178,13 +178,24 @@ and are fetched too) to size its generation batch and micro-batch.
 |---:|---:|---|---|---|---|---|
 | 0 (Stage 1's model) | 43.33 | 38.41 / 40.13 | 59.38 / 35.38 | 42.23 / 58.32 | 0.45 / 0.26 | 2.1 / 1.2 s |
 | 200 | **45.33** | 40.05 / 42.23 | 62.69 / 36.36 | 46.95 / 59.96 | 0.46 / 0.27 | 3.3 / 2.3 s |
+| 200, the branch's start (its seed) | 44.97 | 39.97 / 41.92 | 62.25 / 35.72 | 48.34 / 59.70 | 0.47 / 0.27 | 4.0 / 2.2 s |
+| 400 (the branch's 200) | 44.84 | 39.63 / 41.59 | 62.36 / 35.77 | 49.03 / 59.46 | 0.47 / 0.28 | 3.6 / 2.3 s |
 
 - At 200 the text rose on every set (+2.0 on the mean) and the end offset grew ~1 s each way on FLEURS (EOS 357 / 375
   of 361 / 392, the repeat sets 103 / 110 of 119): latency to watch.
-- It was stopped once update 200's model was on the Hub, and **`student_40k_grpo200`** goes on from that model with
+- It was stopped once update 200's model was on the Hub, and **`student_40k_grpo200`** went on from that model with
   AdamW anew (grpo.py loads no AdamW states), a pair at each evaluation, new streams (seed 64); its update n is the
-  stage's 200 + n.
+  stage's 200 + n. ~18 s an update (20 at ~9.5 s and ~170 s of generation a window, the GPU 95–100% busy).
+- **Ended at stage update 400** (2026-12-14 05:20 +07; ~55 units in all: the profile 7.7, the first run 31.7, the branch 15.9), Stage 1's model kept: the
+  plan's GRPO rule selects only a checkpoint with FLEURS end offset ≤ 3.0 s (03_grpo_and_eval.md), and neither
+  evaluation had one (VI→EN 3.3–4.0 s against Stage 1's 2.1); two evaluations without an eligible best end it. The
+  text rose by 200 and then stood (the branch 44.97 → 44.84), while the turns ended later: the VI→EN repeat set's
+  end offset 1.7 → 4.9 → 5.2 → 7.5 s with 16 of its 119 turns unended, FLEURS VI→EN EOS 361 → 354–360 of 361. The
+  40k teacher's own GRPO cut its end offsets (5.2 / 3.0 → 1.5 / 0.8 s) anchored to itself at β 0.02 and 2e-7; here
+  the 40k teacher's distillation (`--kl-coef 1`) at 1e-6 let them grow.
 
 ## Not yet
 
+- A Stage 2 that keeps the end offset (the teacher's own recipe: anchored to the student at β 0.02, 2e-7; or the
+  latency in the reward), or none: Stage 1's model on to 6-bit Core ML and 4-bit QAT. The user's call.
 - Stage 3 (the frozen-trunk slice refit), then the shipped student's voice gate again and 4-bit QAT.
