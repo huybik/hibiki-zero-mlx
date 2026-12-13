@@ -156,6 +156,18 @@ On-policy distillation from the 40k teacher and z-scored GRPO together (`--kl-co
 --teacher-weight <40k> --kl-coef 1 --park-states --micro-batch 1 2 4 8`; the extra arguments override `anchored`'s
 and are fetched too) to size its generation batch and micro-batch.
 
+- **The profile** (`colab_job.sh A100 41ccb3a 3 grpo-profile ...`, 2026-12-13 23:05–23:55 +07, ~8 units;
+  `stage2-profile.log`, `stage2-profile.json`): resident 25.8 GiB (3.3 while generating, the teacher and AdamW parked).
+  A window's generation per update at 192 / 384 / 512 rows of 1,200 frames 8.83 / 7.50 / 7.22 s (peaks 15.9 / 28.5 /
+  36.7 GiB); π_old's pass and the update at micro-batch 1 / 2 / 4 1.78 + 8.34, 1.42 + 6.75, 1.18 + 5.96 s (peaks
+  25.8 / 29.7 / 35.6 GiB), 8 out of memory. The first update's ratio deviation 0; the start's `kl_text` 0.13–0.16,
+  `kl_audio` 0.46–0.51 (the narrow slices student's 0.76–0.90, [slices-runs](slices-runs.md#on-policy-run)); final
+  BLEU 29.4 on the profile's rollouts.
+- **The run** (`student_40k_grpo`): 384 rows (`--gen-frames 460800`; 512 would leave 3 GiB of 40 for 4% less time)
+  and micro-batch 4, ~14.6 s an update and an evaluation every 200 (~0.8 s an update more): ~1,300 updates in a 7 h
+  segment, ~67 units. grpo.py's defaults otherwise (32 streams of 4, τ 20, 2,000 updates at most), seed 63. Stopped
+  by the plan's rule: 2 evaluations without a new best on the selecting chrF or the mean.
+
 ## Not yet
 
-- Stage 2's run, Stage 3 (the frozen-trunk slice refit), then the shipped student's voice gate again and 4-bit QAT.
+- Stage 3 (the frozen-trunk slice refit), then the shipped student's voice gate again and 4-bit QAT.

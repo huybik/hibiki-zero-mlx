@@ -217,6 +217,15 @@ GRPO_RUNS: dict[str, list[str]] = {
     # τ 20, a pair every 20 updates and an evaluation every 200, 2,000 updates.
     "grpo_40k": GRPO_DATA + anchored("weights/upstream_40k_decay/checkpoints/model_step103198.safetensors")
     + GRPO_SIZES,
+    # The 40k phone student's Stage 2 (04_phone_student.md section 3): on-policy distillation from the 40k teacher and
+    # z-scored GRPO together (--kl-coef 1 with a teacher), from Stage 1's model (its decay's final, student-40k.md).
+    # Sized by its profile on the 40 GB A100: 384 rollouts of 1,200 frames a generation batch (28.5 GiB; 512 peaked
+    # at 36.7 for 4% less time), micro-batch 4 (35.6 GiB; 8 ran out), AdamW's states parked.
+    "student_40k_grpo": GRPO_DATA + [
+        "--config-path", f"{STUDENT_40K}/config.json",
+        "--model-weight", "weights/student_40k_decay/checkpoints/model_step010000.safetensors",
+        "--teacher-weight", TEACHER_40K, "--teacher-config", TOGGLE_CONFIG, "--lr", "1e-6", "--park-states",
+        "--gen-frames", "460800", "--micro-batch", "4", "--seed", "63"],
 }
 GRPO_BENCH_WINDOW = 20  # grpo.py's τ: the bench runs two windows, the first compiling, the second timed
 
