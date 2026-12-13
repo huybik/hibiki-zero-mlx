@@ -149,7 +149,13 @@ row, outputs in `wav/`, `/Volumes/data/hibiki-zero-evals/mac/student40k-voice-ga
 - Not run: the plan's cb8 arm. The student keeps all 16 codebooks and passes; on the 3B dropping codebooks 8–15
   cost 0.06–0.07 on FLEURS and 0.08–0.20 on these clips ([lm-npu](lm-npu.md)).
 
+## Stage 2
+
+On-policy distillation from the 40k teacher and z-scored GRPO together (`--kl-coef 1`, the plan's 1e-6), from Stage
+1's model. Profiled first on the Colab A100 (`box.py grpo-profile START -- --config-path <the student's>
+--teacher-weight <40k> --kl-coef 1 --park-states --micro-batch 1 2 4 8`; the extra arguments override `anchored`'s
+and are fetched too) to size its generation batch and micro-batch.
+
 ## Not yet
 
-- Stage 2 (on-policy distillation and anchored GRPO), Stage 3 (the frozen-trunk slice refit), then the shipped
-  student's voice gate again and 4-bit QAT.
+- Stage 2's run, Stage 3 (the frozen-trunk slice refit), then the shipped student's voice gate again and 4-bit QAT.
