@@ -97,7 +97,7 @@ activations ~10.
 
 - It ended at its 88,000 pair by the user's call (2026-12-13: "can start the decay after the next checkpoint"), the
   gains down to ~0.4 a validation and 88,000 flat (40.49); the stop rule had not fired (48,000 and 72,000 stale, each
-  followed by a gain). The segment was stopped by hand at 19:35 +07 (killing its launcher), ~19 h of VM.
+  followed by a gain). The segment was stopped by hand at 19:32 +07 (killing its launcher), ~19 h of VM.
 - The Hub gets a run's pairs at its validations only (`hf_sync`), and the VM keeps one (`--keep-checkpoints 1`): the
   84,000 pair the user named never reached the Hub, so a run's next pair to branch from is its next validation's.
   The VM's own `job.log` goes with the VM: copy it first (`stage1-seg1.vm-job.log` beside the launcher's output).
