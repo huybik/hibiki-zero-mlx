@@ -63,10 +63,12 @@ if _HAS_TRITON:
         u = x.to(tl.uint32, bitcast=True)
         rand16 = rand.to(tl.uint32) & 0xFFFF
         abs_u = u & 0x7FFFFFFF
-        # Guard NaN/Inf (>= 0x7F800000) and max-bf16-rounding-to-inf (>= 0x7F7F0000).
+        # Guard NaN/Inf (>= 0x7F800000) and clamp finite values >= max bf16 (0x7F7F0000) to max bf16.
         safe = abs_u < 0x7F7F0000
+        is_finite = abs_u < 0x7F800000
         rounded = (u + rand16) & 0xFFFF0000
-        out_u = tl.where(safe, rounded, u)
+        clamped = (u ^ abs_u) | 0x7F7F0000  # preserve sign bit without a >=2^31 literal
+        out_u = tl.where(safe, rounded, tl.where(is_finite, clamped, u))
         return out_u.to(tl.float32, bitcast=True).to(tl.bfloat16)
 
     @triton.jit
@@ -158,9 +160,11 @@ def _cpu_fp32_to_bf16_sr(x: torch.Tensor, generator: torch.Generator) -> torch.T
     rand16 = torch.randint(0, 1 << 16, u.shape, dtype=torch.int32, generator=generator)
     abs_u = u & 0x7FFFFFFF
     safe = abs_u < 0x7F7F0000
+    is_finite = abs_u < 0x7F800000
     # Signed int32 addition wraps identically to uint32 for the lower 31 bits when safe (abs_u < 0x7F7F0000).
     rounded = (u + rand16) & (-65536)  # 0xFFFF0000 in two's complement
-    out_u = torch.where(safe, rounded, u)
+    clamped = (u ^ abs_u) | 0x7F7F0000  # preserve sign bit, clamp finite magnitude to max bf16
+    out_u = torch.where(safe, rounded, torch.where(is_finite, clamped, u))
     return out_u.view(torch.float32).to(torch.bfloat16)
 
 

@@ -74,7 +74,7 @@ def palettized(named: Iterator[tuple[str, torch.Tensor]]) -> list[tuple[str, tor
                                  f"{GROUP_ROWS}")
             chosen.append((name, tensor))
     if not chosen:
-        raise ValueError("no weight to palettize: not a parallel-heads student's names")
+        raise ValueError("no weight to palettize")
     return chosen
 
 
@@ -88,10 +88,11 @@ def _groups(weight: torch.Tensor) -> torch.Tensor:
     return weight.detach().float().reshape(weight.shape[0] // GROUP_ROWS, -1)
 
 
-def _nearest(groups: torch.Tensor, tables: torch.Tensor) -> torch.Tensor:
+def _nearest(groups: torch.Tensor, tables: torch.Tensor, bounds: torch.Tensor | None = None) -> torch.Tensor:
     """Each value's nearest entry of its group's sorted table, as an index."""
-    bounds = (tables[:, 1:] + tables[:, :-1]) / 2
-    return torch.searchsorted(bounds.contiguous(), groups.contiguous())
+    if bounds is None:
+        bounds = ((tables[:, 1:] + tables[:, :-1]) / 2).contiguous()
+    return torch.searchsorted(bounds, groups.contiguous())
 
 
 def _start(ordered: torch.Tensor, entries: int) -> torch.Tensor:
@@ -144,10 +145,10 @@ def fit(weight: torch.Tensor, bits: int, iterations: int = LLOYD_ITERATIONS) -> 
 
 
 @torch.no_grad()
-def snap(weight: torch.Tensor, tables: torch.Tensor) -> torch.Tensor:
+def snap(weight: torch.Tensor, tables: torch.Tensor, bounds: torch.Tensor | None = None) -> torch.Tensor:
     """`weight` with every value replaced by its group's nearest table entry, in its dtype."""
     groups = _groups(weight)
-    return tables.gather(1, _nearest(groups, tables)).reshape(weight.shape).to(weight.dtype)
+    return tables.gather(1, _nearest(groups, tables, bounds)).reshape(weight.shape).to(weight.dtype)
 
 
 class Palettizer:
@@ -163,10 +164,20 @@ class Palettizer:
         self.bits = [part_bits(name, bits, audio_bits) for name in self.names]
         self.full = [torch.empty_like(param) for param in self.params]
         self.tables: list[torch.Tensor] = []
+        self.bounds: list[torch.Tensor] = []
+        self.frozen_snapped: list[torch.Tensor | None] = []
+
+    def _prepare_cache(self) -> None:
+        self.bounds = [((t[:, 1:] + t[:, :-1]) / 2).contiguous() for t in self.tables]
+        self.frozen_snapped = [
+            None if param.requires_grad else snap(exported(name, param.data), tables, bounds)
+            for name, param, tables, bounds in zip(self.names, self.params, self.tables, self.bounds, strict=True)
+        ]
 
     def refit(self) -> None:
         self.tables = [fit(exported(name, param.data), bits)
                        for name, param, bits in zip(self.names, self.params, self.bits, strict=True)]
+        self._prepare_cache()
 
     def state(self) -> dict[str, torch.Tensor]:
         return {name: tables.cpu() for name, tables in zip(self.names, self.tables, strict=True)}
@@ -180,16 +191,19 @@ class Palettizer:
             if tables.shape != (exported(name, param).shape[0] // GROUP_ROWS, 1 << bits):
                 raise ValueError(f"{name}'s saved tables are {tuple(tables.shape)}, not {bits}-bit ones")
             self.tables.append(tables)
+        self._prepare_cache()
 
     @contextlib.contextmanager
     def applied(self) -> Iterator[None]:
         if not self.tables:
             raise RuntimeError("Palettizer.applied before refit")
         with torch.no_grad():
-            for name, param, full, tables in zip(self.names, self.params, self.full, self.tables, strict=True):
+            for name, param, full, tables, bounds, cached in zip(
+                self.names, self.params, self.full, self.tables, self.bounds, self.frozen_snapped, strict=True
+            ):
                 full.copy_(param.data)
                 view = exported(name, param.data)
-                view.copy_(snap(view, tables))
+                view.copy_(cached if cached is not None else snap(view, tables, bounds))
         try:
             yield
         finally:

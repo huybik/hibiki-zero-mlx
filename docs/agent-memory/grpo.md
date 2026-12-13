@@ -89,7 +89,12 @@ Its findings, for tuning:
   first update's ratio would not be 1.
   - Logprobs are taken at the sampling temperature 0.8; top-k is ignored. They are SFT's loss
     kernel negated (`losses.token_ce`, dense over the full logits), so the two trainers share
-    one kernel ([sft-training](sft-training.md#objective)).
+    one kernel ([sft-training](sft-training.md#objective)). When the policy and teacher share
+    delays (`grpo_objective.same_delays`: 3B anchored GRPO and slices/depformer students), π_old's
+    pass, the update and the teacher forward all run `losses.scored_forward` on the delayed
+    timeline (skipping moshi's full-logit undelay copies and eager embedding loop), with
+    `old_logprobs` copied asynchronously into pinned host memory and each window's shard codes
+    read once for both sources and reward references (`grpo_rollout.stream_source_and_sentences`).
   - Text is weighted `--text-weight` 100 against 1 for each audio codebook. A k-codebook student
     so weighs text 100:k; an 8-codebook one passes 50 to keep the 3B's 100:16 (the paper's c_0),
     which the shipped run trained with. Masked positions are the training forward's own.
@@ -246,7 +251,7 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
     the newest pair, the best and the logs (~53 min at update 800: Xet sent ~4.8 GB of the model
     and ~4.5 GB of the trainer state as new data at ~12 MB/s). A group kill (`kill -- -PGID`,
     `restart.sh`) kills `hf_sync` too. Nothing restarts a crashed run. Relaunching a finished run
-    loads the model and exits 0 (`train.py` exits before loading).
+    exits 0 before loading the model, as `train.py` does.
   - No commits or edits to tracked files in the run's worktree while it runs: a resume needs
     `run_id.json`'s commit at HEAD, and the preflight no tracked changes.
 

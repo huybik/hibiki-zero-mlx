@@ -76,7 +76,7 @@ class _ChunkedLinearKL(torch.autograd.Function):
                     dh_s[s:e] = torch.matmul(dz, w_s_mm)
                 if need_w:
                     assert dw_s_acc is not None
-                    dw_s_acc.add_(torch.matmul(dz.T, h_s_mm[s:e]).float())
+                    dw_s_acc.add_(torch.matmul(dz.T, h_s_mm[s:e]))
             else:
                 kl_c = _kl_chunk_fwd_only(z_s, z_t)
             kl_out[s:e] = kl_c
@@ -138,7 +138,7 @@ class _ChunkedBatchedLinearKL(torch.autograd.Function):
                     dh_s[:, s:e] = torch.bmm(dz, w_s_mm)
                 if need_w:
                     assert dw_s_acc is not None
-                    dw_s_acc.add_(torch.bmm(dz.transpose(1, 2), h_s_mm[:, s:e]).float())
+                    dw_s_acc.add_(torch.bmm(dz.transpose(1, 2), h_s_mm[:, s:e]))
             else:
                 kl_c = _kl_chunk_fwd_only(z_s, z_t)
             kl_out[:, s:e] = kl_c
@@ -187,7 +187,8 @@ class _ChunkedSharedInputLinearKL(torch.autograd.Function):
         K, V, D_s = w_s_mm.shape
         N = h_s_mm.shape[0]
         w_s_flat = w_s_mm.reshape(K * V, D_s)
-        w_t_t = w_t_mm.transpose(1, 2)
+        shared_t = h_t_mm.ndim == 2
+        w_t_proj = w_t_mm.reshape(K * V, -1) if shared_t else w_t_mm.transpose(1, 2)
         kl_out = torch.empty((K, N), device=h_s.device, dtype=torch.float32)
         dh_s = torch.empty_like(h_s_mm) if need_h else None
         dw_s_acc = torch.zeros((K * V, D_s), device=w_s.device, dtype=torch.float32) if need_w else None
@@ -195,7 +196,10 @@ class _ChunkedSharedInputLinearKL(torch.autograd.Function):
         for s in range(0, N, chunk_size):
             e = min(s + chunk_size, N)
             C = e - s
-            z_t = torch.bmm(h_t_mm[:, s:e], w_t_t)  # [K, C, V]
+            if shared_t:
+                z_t = torch.nn.functional.linear(h_t_mm[s:e], w_t_proj).view(C, K, V).transpose(0, 1)
+            else:
+                z_t = torch.bmm(h_t_mm[:, s:e], w_t_proj)  # [K, C, V]
             z_s = torch.nn.functional.linear(h_s_mm[s:e], w_s_flat).view(C, K, V).transpose(0, 1)
             if need_h or need_w:
                 kl_c, dz = _kl_chunk_fwd_bwd(z_s, z_t, weights[:, s:e])  # dz: [K, C, V]
@@ -205,7 +209,7 @@ class _ChunkedSharedInputLinearKL(torch.autograd.Function):
                     dh_s[s:e] = torch.matmul(dz_flat, w_s_flat)
                 if need_w:
                     assert dw_s_acc is not None
-                    dw_s_acc.add_(torch.matmul(dz_flat.T, h_s_mm[s:e]).float())
+                    dw_s_acc.add_(torch.matmul(dz_flat.T, h_s_mm[s:e]))
             else:
                 kl_c = _kl_chunk_fwd_only(z_s, z_t)
             kl_out[:, s:e] = kl_c
@@ -375,7 +379,8 @@ def compute_distill_losses_chunked(
         w_par = valid_par.float()
         w_s_par = torch.stack([lm.linears[cb].weight for cb in range(ar_end, dep_q)], dim=0)
         if slices.is_slices(teacher):  # a slices teacher (self-distillation): its last slice feeds them all
-            h_t_par = normed_t[-1][:, d_ac:].reshape(-1, D_t).expand(k_par, -1, -1)
+            h_t_last = normed_t[-1][:, d_ac:].reshape(-1, D_t)
+            h_t_par = h_t_last if is_slices_model else h_t_last.expand(k_par, -1, -1)
         else:
             h_t_par = torch.stack([normed_t[cb][:, d_ac:].reshape(-1, D_t) for cb in range(ar_end, dep_q)], dim=0)
         w_t_par = torch.stack([teacher.linears[cb].weight for cb in range(ar_end, dep_q)], dim=0)

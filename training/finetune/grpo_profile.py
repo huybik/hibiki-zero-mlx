@@ -246,7 +246,7 @@ def teacher_leak(teacher, codes, directions, keep, shifts: dict[int, int], devic
         for start in range(0, len(batch), 2):  # two rollouts a forward, as the smallest micro-batch
             part = batch[start : start + 2].to(device=device, dtype=torch.long)
             kept = keep[start : start + 2].to(device)
-            output = grpo_objective.teacher_forward(teacher, part, directions[start : start + 2])
+            output = grpo_objective.teacher_forward(teacher, part, directions[start : start + 2], delayed=False)
             text_valid = output.text_mask & kept[:, :1]
             audio_valid = output.mask & kept[:, 1:]
             text = token_ce(output.text_logits, part[:, :1], text_valid)
@@ -347,6 +347,7 @@ def main() -> None:
     autocast = torch.autocast("cuda", dtype=torch.bfloat16)
     if args.park_states:
         grpo.park_states(HostOffload(), optimizer)  # as a run's old-logprob pass and micro-batches find them
+    use_scored = grpo_objective.same_delays(lm, teacher)
     for micro in args.micro_batch:
         batch = codes[:micro].to(device=device, dtype=torch.long)
         gc.collect()
@@ -356,17 +357,19 @@ def main() -> None:
         def score():
             with autocast:  # the update's forward, gradients enabled, as grpo.py scores π_old
                 condition = direction.conditions(lm, directions[:micro])  # in each forward's own graph
-                logprobs, mask = grpo_objective.token_logprobs(lm, batch, condition, grpo.TEMPERATURE)
+                logprobs, mask = grpo_objective.token_logprobs(lm, batch, condition, grpo.TEMPERATURE,
+                                                               delayed=use_scored)
             return logprobs.detach(), mask
 
         def update_loss():  # as an update of grpo.py runs it, the teacher's forward included
             teacher_output = (None if teacher is None
-                              else grpo_objective.teacher_forward(teacher, batch, directions[:micro]))
+                              else grpo_objective.teacher_forward(teacher, batch, directions[:micro],
+                                                                  delayed=use_scored))
             with autocast:
                 condition = direction.conditions(lm, directions[:micro])
                 return grpo_objective.update_loss(lm, batch, condition, keep[:micro].to(device),
                                                   objective, old, advantages[:micro].to(device),
-                                                  teacher_output)
+                                                  teacher_output, delayed=use_scored)
 
         def update():
             loss, _ = update_loss()

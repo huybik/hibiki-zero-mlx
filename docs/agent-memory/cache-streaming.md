@@ -65,8 +65,10 @@ Hub folder hf://datasets/<owner>/<repo>/<path>/
 - `fetch.py` runs as a child process of the trainer (its own process group, ended with it), downloads 8 shards at
   a time in plan order from the run's position (a resume's included), checks each against its manifest's SHA-256,
   writes its codes (every row's [33, T] int32 back to back) to `.codes/<stem>.<sha16>.bin` (fsynced, renamed
-  whole; a file of another size is fetched again) and drops the shard. `Fetcher.reach` waits for a block's codes and logs
-  each wait (`[fetch] waited ... for block N`) and each block's arrival with its MB/s.
+  whole; a file of another size is fetched again) and drops the shard. `fetch_position` holds a protected `(low, high)`
+  block range (`wait_block`/`advance` for DataLoader prefetching in `train.py`, `reach_blocks` for multi-block GRPO
+  windows), so blocks still being read by workers are never evicted; `Fetcher` logs each wait (`[fetch] waited ...
+  for block N`) and each block's arrival with its MB/s.
 - Validation's shards are pinned: fetched first and never deleted during the run; validation waits for them
   (`wait_pinned`). `validate.py` fetches its caches the same way before scoring.
 - Disk: the fetcher keeps free what the run has yet to write (`HIBIKI_RUN_DISK_GIB`, the run's whole need, which

@@ -569,8 +569,9 @@ def average(run: str) -> None:
             for step in steps
         ]
         hub([PYTHON, "-m", "training.finetune.average", "--out", str(averaged), *map(str, models)])
+        config = last_value(arguments, "--config-path")[0] if "--config-path" in arguments else TOGGLE_CONFIG
         for name, weight in (("final", models[-1]), ("average", averaged)):
-            score(weight, out / name, *last_value(arguments, "--seed"), *last_value(arguments, "--config-path"))
+            score(weight, out / name, *last_value(arguments, "--seed"), config)
     put_scores(out, f"{run}/average", ["*.safetensors"],
                f"{run}: the average of its last {AVERAGED} models, and its and the final's scores")
     print(f"average: {averaged.name} and its scores on {RUN_REPO}/{run}/average (predictions on {RESTRICTED_REPO})",
@@ -676,7 +677,7 @@ def segment(run: str, hours: float) -> int:
             print(f"segment: pair {local} is not on the Hub (its newest: {remote}); the final sync failed", flush=True)
             return 1
         return STOPPED
-    if launcher.returncode == 0 and run in RUNS and last_value(RUNS[run], "--schedule") == ["decay"]:
+    if launcher.returncode == 0 and run in RUNS and "--schedule" in RUNS[run] and last_value(RUNS[run], "--schedule") == ["decay"]:
         average(run)
     return launcher.returncode
 

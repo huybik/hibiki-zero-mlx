@@ -5,22 +5,88 @@ forward length of each micro-batch; the loss terms' options, which the profiler 
 from __future__ import annotations
 
 import argparse
+import itertools
 import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 
 from training.finetune import direction, streams
-from training.finetune.losses import token_ce, token_kl
+from training.finetune.losses import scored_forward, token_ce, token_kl
 from training.finetune.model import teacher_checkpoint_info
 
 
-def token_logprobs(
-    lm: Any, codes: torch.Tensor, condition_tensors: Any | None, temperature: float
+def same_delays(lm: Any, teacher: Any | None) -> bool:
+    """Whether the policy and teacher share text and target-audio delays (true for 3B anchored
+    GRPO and slices/depformer students, false only for parallel-heads students): both forwards
+    then run on the delayed timeline (`losses.scored_forward`), skipping moshi's logit undelay
+    copies and eager embedding loop."""
+    return teacher is None or list(lm.delays[: 1 + lm.dep_q]) == list(teacher.delays[: 1 + lm.dep_q])
+
+
+def _model_delays(lm: Any) -> list[int]:
+    return [int(lm.delays[0]), *(int(d) for d in lm.delays[lm.audio_offset : lm.audio_offset + lm.dep_q])]
+
+
+def _undelay(x: torch.Tensor, delays: list[int], fill: float | bool = 0.0) -> torch.Tensor:
+    """Map delayed-timeline `[B, K, T]` scalar values (logprobs or masks) back to frame coordinates."""
+    T = x.shape[-1]
+    parts = []
+    start = 0
+    for delay, group in itertools.groupby(delays):
+        end = start + len(list(group))
+        d = min(delay, T)
+        parts.append(x[:, start:end] if d == 0 else F.pad(x[:, start:end, d:], (0, d), value=fill))
+        start = end
+    return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+
+
+def _delay_mask(mask: torch.Tensor, delays: list[int]) -> torch.Tensor:
+    """Map frame-coordinate `[B, K, T]` bool mask onto the delayed timeline."""
+    T = mask.shape[-1]
+    parts = []
+    start = 0
+    for delay, group in itertools.groupby(delays):
+        end = start + len(list(group))
+        d = min(delay, T)
+        parts.append(mask[:, start:end] if d == 0 else F.pad(mask[:, start:end, : T - d], (d, 0), value=False))
+        start = end
+    return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+
+
+def _scored_logprobs(
+    lm: Any,
+    logits: torch.Tensor,
+    audio_targets: torch.Tensor,
+    audio_valid: torch.Tensor,
+    text_logits: torch.Tensor,
+    text_targets: torch.Tensor,
+    text_valid: torch.Tensor,
+    temperature: float,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """`output_logprobs` of a forward of `lm` on `codes`."""
+    text_ce = token_ce(text_logits, text_targets, text_valid, temperature)
+    audio_ce = token_ce(logits, audio_targets, audio_valid, temperature)
+    delays = _model_delays(lm)
+    logprobs = _undelay(-torch.cat([text_ce, audio_ce], dim=1), delays, 0.0)
+    mask = _undelay(torch.cat([text_valid, audio_valid], dim=1), delays, False)
+    return logprobs, mask
+
+
+def token_logprobs(
+    lm: Any, codes: torch.Tensor, condition_tensors: Any | None, temperature: float,
+    delayed: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """`output_logprobs` of a forward of `lm` on `codes` (on the delayed timeline via
+    `losses.scored_forward` when `delayed` is True, skipping moshi's logit undelay copies)."""
+    if delayed:
+        logits, audio_targets, audio_valid, text_logits, text_targets, text_valid = scored_forward(
+            lm, codes, condition_tensors
+        )
+        return _scored_logprobs(lm, logits, audio_targets, audio_valid, text_logits, text_targets,
+                                text_valid, temperature)
     return output_logprobs(lm, lm(codes, condition_tensors=condition_tensors), codes, temperature)
 
 
@@ -35,6 +101,31 @@ def output_logprobs(
     text_ce = token_ce(output.text_logits, codes[:, :1], output.text_mask, temperature)
     audio_ce = token_ce(output.logits, audio, output.mask, temperature)
     return -torch.cat([text_ce, audio_ce], dim=1), torch.cat([output.text_mask, output.mask], dim=1)
+
+
+def _grpo_loss_from_logprobs(
+    logprobs: torch.Tensor,
+    mask: torch.Tensor,
+    old_logprobs: torch.Tensor,
+    advantages: torch.Tensor,
+    keep: torch.Tensor,
+    stream_weights: torch.Tensor,
+    epsilon: float,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    mask = mask & keep
+    ratio = torch.exp(logprobs - old_logprobs)
+    advantage = advantages[:, None, :]
+    objective = torch.minimum(ratio * advantage, ratio.clamp(1 - epsilon, 1 + epsilon) * advantage)
+    objective = (objective * stream_weights[None, :, None] * mask).sum()
+    kept = ratio.detach() * mask  # masked reductions: boolean indexing would sync the host
+    deviation = (kept - mask.float()).abs()
+    stats = {
+        "ratio_sum": kept.sum(),
+        "clipped": (deviation > epsilon).sum(),
+        "tokens": mask.sum(),
+        "max_deviation": deviation.max(),
+    }
+    return -objective, stats
 
 
 def grpo_loss(
@@ -52,20 +143,33 @@ def grpo_loss(
     sums behind its ratio statistics. `output` is `lm`'s forward on `codes`, `advantages`
     [B, T], `keep` [B, 1 + dep_q, T] (from `kept_tokens`), `stream_weights` [1 + dep_q]."""
     logprobs, mask = output_logprobs(lm, output, codes, temperature)
-    mask = mask & keep
-    ratio = torch.exp(logprobs - old_logprobs)
-    advantage = advantages[:, None, :]
-    objective = torch.minimum(ratio * advantage, ratio.clamp(1 - epsilon, 1 + epsilon) * advantage)
-    objective = (objective * stream_weights[None, :, None] * mask).sum()
-    kept = ratio.detach() * mask  # masked reductions: boolean indexing would sync the host
-    deviation = (kept - mask.float()).abs()
+    return _grpo_loss_from_logprobs(logprobs, mask, old_logprobs, advantages, keep, stream_weights, epsilon)
+
+
+def _distill_loss_from_logits(
+    text_logits: torch.Tensor,
+    text_mask: torch.Tensor,
+    audio_logits: torch.Tensor,
+    audio_mask: torch.Tensor,
+    teacher_text_logits: torch.Tensor,
+    teacher_text_mask: torch.Tensor,
+    teacher_audio_logits: torch.Tensor,
+    teacher_audio_mask: torch.Tensor,
+    keep: torch.Tensor,
+    stream_weights: torch.Tensor,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    text_valid = text_mask & teacher_text_mask & keep[:, :1]
+    audio_valid = audio_mask & teacher_audio_mask & keep[:, 1:]
+    text_kl = token_kl(teacher_text_logits, text_logits, text_valid)
+    audio_kl = token_kl(teacher_audio_logits, audio_logits, audio_valid)
+    kl = torch.cat([text_kl, audio_kl], dim=1) * stream_weights[None, :, None]
     stats = {
-        "ratio_sum": kept.sum(),
-        "clipped": (deviation > epsilon).sum(),
-        "tokens": mask.sum(),
-        "max_deviation": deviation.max(),
+        "kl_text_sum": text_kl.sum().detach(),
+        "kl_text_tokens": text_valid.sum(),
+        "kl_audio_sum": audio_kl.sum().detach(),
+        "kl_audio_tokens": audio_valid.sum(),
     }
-    return -objective, stats
+    return kl.sum(), stats
 
 
 def distill_loss(
@@ -77,18 +181,11 @@ def distill_loss(
     same rollouts) score the token: their delays may differ, as a heads student's do. On the
     policy's own samples it is mode-seeking: the policy is pulled off whatever the teacher would
     not say, where SFT's KL(teacher || policy) spreads it over all the teacher might."""
-    text_valid = output.text_mask & teacher.text_mask & keep[:, :1]
-    audio_valid = output.mask & teacher.mask & keep[:, 1:]
-    text_kl = token_kl(teacher.text_logits, output.text_logits, text_valid)
-    audio_kl = token_kl(teacher.logits, output.logits, audio_valid)
-    kl = torch.cat([text_kl, audio_kl], dim=1) * stream_weights[None, :, None]
-    stats = {
-        "kl_text_sum": text_kl.sum().detach(),
-        "kl_text_tokens": text_valid.sum(),
-        "kl_audio_sum": audio_kl.sum().detach(),
-        "kl_audio_tokens": audio_valid.sum(),
-    }
-    return kl.sum(), stats
+    return _distill_loss_from_logits(
+        output.text_logits, output.text_mask, output.logits, output.mask,
+        teacher.text_logits, teacher.text_mask, teacher.logits, teacher.mask,
+        keep, stream_weights,
+    )
 
 
 @dataclass(frozen=True)
@@ -112,13 +209,40 @@ def update_loss(
     old_logprobs: torch.Tensor | None,
     advantages: torch.Tensor,
     teacher_output: Any | None,
+    delayed: bool = True,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """A micro-batch's loss and statistics: one forward of the policy serves both terms. The
     GRPO term needs π_old's logprobs (`old_logprobs`) when `objective.reward_coef` is set, the
-    distillation term the teacher's forward on the same `codes` (`teacher_output`)."""
-    output = lm(codes, condition_tensors=condition_tensors)
+    distillation term the teacher's forward on the same `codes` (`teacher_output`). When `delayed`
+    is True (`same_delays(lm, teacher)`), both forwards run `losses.scored_forward` on the delayed
+    timeline, skipping moshi's full-logit undelay copies."""
     loss = torch.zeros((), device=codes.device)
     stats: dict[str, torch.Tensor] = {}
+    if delayed:
+        logits, audio_targets, audio_valid, text_logits, text_targets, text_valid = scored_forward(
+            lm, codes, condition_tensors
+        )
+        if objective.reward_coef:
+            logprobs, mask = _scored_logprobs(
+                lm, logits, audio_targets, audio_valid, text_logits, text_targets, text_valid,
+                objective.temperature,
+            )
+            policy, stats = _grpo_loss_from_logprobs(
+                logprobs, mask, old_logprobs, advantages, keep, objective.stream_weights, objective.epsilon
+            )
+            loss = loss + objective.reward_coef * policy
+        if teacher_output is not None:
+            t_logits, _, t_audio_valid, t_text_logits, _, t_text_valid = teacher_output
+            delayed_keep = _delay_mask(keep, _model_delays(lm))
+            kl, kl_stats = _distill_loss_from_logits(
+                text_logits, text_valid, logits, audio_valid,
+                t_text_logits, t_text_valid, t_logits, t_audio_valid,
+                delayed_keep, objective.stream_weights,
+            )
+            loss = loss + objective.kl_coef * kl
+            stats.update(kl_stats)
+        return loss, stats
+    output = lm(codes, condition_tensors=condition_tensors)
     if objective.reward_coef:
         policy, stats = grpo_loss(lm, output, codes, old_logprobs, advantages, keep,
                                   objective.stream_weights, objective.epsilon, objective.temperature)
@@ -233,11 +357,15 @@ def teacher_info(args: argparse.Namespace, codebooks: int) -> Any | None:
     return info
 
 
-def teacher_forward(teacher: Any, codes: torch.Tensor, directions: list[str]) -> Any:
+def teacher_forward(
+    teacher: Any, codes: torch.Tensor, directions: list[str], delayed: bool = True
+) -> Any:
     """The teacher's training forward on a micro-batch's rollouts, each under its stream's
     direction, without gradients."""
-    condition = direction.conditions(teacher, directions)
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        condition = direction.conditions(teacher, directions)
+        if delayed:
+            return scored_forward(teacher, codes, condition)
         return teacher(codes, condition_tensors=condition)
 
 
