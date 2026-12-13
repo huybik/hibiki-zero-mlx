@@ -58,9 +58,9 @@ start, and the session log records it per turn.
   mic (Baseus Bowie WM02) and the built-in speakers, voice processing removed none of the translation's echo: in the
   session audio it came 0.27 s late at the speaker's own level (a one-tap fit explained 50-79% of the mic's energy),
   the gate heard it as speech and the turn ran to the stop, the model translating its own English. The two clocks
-  drift (268 → 272 ms in 30 s; a band's best lag flips the sign of its correlation within seconds), and a waveform
+  differ (the delay steps between 269 and 279 ms; a band's best lag flips the sign of its correlation within seconds), and a waveform
   canceller (frequency-domain NLMS) diverged on it. The suppressor works on magnitudes: per 20 ms hop, a per-bin
-  regression of the mic's magnitudes on the speaker's over ~3 s, each delay (≤ 0.5 s) learning only from windows where
+  regression of the mic's magnitudes on the speaker's over ~3 s, each delay (≤ 0.6 s) learning only from windows where
   the speaker sounded (−60 dBFS; the model's silence is −72), regularised (+0.1·E[x²]) and capped at 4, at the delay
   that explains most, ±60 ms. Nothing changes until ~1 s of the speaker is learnt; then bins the predicted echo
   dominates go down (−30 dB floor, the echo taken as 6 times stronger: at 2 the gate still heard it to 34.9 s), and an
@@ -69,8 +69,10 @@ start, and the session log records it per turn.
   the speaker had played little (before the first translation, at a translation's start, after a device switch) and
   silenced 12-13 frames of clean speech per case; now 0-1. On the two recorded sessions the gate's last speech moved
   41.0 → 26.4 s (Whisper's last word 26.4 s) and 10.4 → 6.6 s (the user said only "Xin chào"; the first second of
-  the first translation passes while it learns); sessions with no echo kept their gate to a frame; Whisper reads the
-  user's Vietnamese as before; 1 ms per frame. Not yet run live (2026-12-13). Replay: scratch SwiftPM tools linking
+  the first translation passes while it learns); file sessions playing the translation (a speaker with no echo)
+  silenced no frame and turned none 6 dB down (a session with the speaker silent only moves its gate a hop, 20 ms,
+  late); a non-finite mic sample passes as it came and stays out of the averages (in them, it brought the echo back
+  for the session); Whisper reads the user's Vietnamese as before; 1 ms per frame. Not yet run live (2026-12-13). Replay: scratch SwiftPM tools linking
   the app's `EchoSuppressor` and `VoiceGate` over a mic and translation WAV pair, and the review's scenarios
   (clean speech under an unrelated translation's onset, a new suppressor mid-translation).
 - Why not AVAudioEngine's voice processing (2026-12-12, M4 Pro): it takes the system's default devices only. Chosen
