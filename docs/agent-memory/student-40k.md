@@ -83,12 +83,26 @@ activations ~10.
 | 16,000 | 34.66 | 29.21 / 31.94 | 47.21 / 30.27 | 45.77 / 49.10 | 0.46 / 0.23 | 3.912 / 3.288 |
 | 24,000 | 36.71 | 31.78 / 33.18 | 51.02 / 30.87 | 45.53 / 50.54 | 0.42 / 0.21 | 3.813 / 3.223 |
 | 32,000 | 37.62 | 32.81 / 35.06 | 51.49 / 31.13 | 49.49 / 47.30 | 0.41 / 0.25 | 3.792 / 3.172 |
+| 40,000 | 38.85 | 33.16 / 36.23 | 53.63 / 32.37 | 48.32 / 50.23 | 0.42 / 0.22 | 3.744 / 3.136 |
+| 48,000 | 38.71 | 32.62 / 35.47 | 54.08 / 32.67 | 49.64 / 48.71 | 0.46 / 0.25 | 3.740 / 3.114 |
+| 56,000 | 39.72 | 33.54 / 37.15 | 54.43 / 33.75 | 36.46 / 50.92 | 0.43 / 0.25 | 3.709 / 3.094 |
+| 64,000 | 40.07 | 33.85 / 37.91 | 54.98 / 33.54 | 41.36 / 55.99 | 0.43 / 0.25 | 3.671 / 3.084 |
+| 72,000 | 40.16 | 34.67 / 37.21 | 55.30 / 33.44 | 49.67 / 51.98 | 0.43 / 0.24 | 3.658 / 3.063 |
+| 80,000 | 40.55 | 34.57 / 38.09 | 56.33 / 33.20 | 42.92 / 50.98 | 0.45 / 0.26 | 3.678 / 3.070 |
 
 - The trainer's "best" line is the FLEURS dev pair's mean (27.08, 30.57, 32.48, 33.93). EN→VI's voice stays ~0.2–0.25
   on FLEURS dev against VI→EN's ~0.4: the Stage 1 voice gate's concern. At 24,000 `yodas-en/short` had 10 empty
   turns of 400 and FLEURS VI→EN ended 3.5 s after the source; both were back (1, 3.0 s) at 32,000.
 
+- It ended at its 84,000 pair by the user's call (2026-12-13: "can start the decay after the next checkpoint"), the
+  gains down to ~0.4 a validation and the teacher-forced losses up a little at 80,000; the stop rule had not fired
+  (48,000 and 72,000 stale, each followed by a gain). The segment was stopped once that pair was on the Hub.
+- **The decay** (`student_40k_decay`): from the 84,000 pair, 3e-5 to 0 as 1 - sqrt over 10,000 updates (~12% of the
+  constant phase) on Tier 2 (`curation_anneal.parquet`) and the 40k repeat rows, a third of the streams one sentence,
+  seed 62, a validation every 2,000 and a pair every 1,000; `box.py segment` averages the last 5 when it ends and
+  scores the average and the final.
+
 ## Not yet
 
-- Stage 1's decay on Tier 2 from the run's last pair, and the average of its last 5.
+- The Stage 1 voice gate on the decay's better model, then Stage 2.
 - The Stage 1 voice gate ([04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13)).
