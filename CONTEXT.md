@@ -62,7 +62,9 @@ app/ (Speech Live) ─► ios/ (iPhone and Mac), android/, vad/ (the Silero weig
   moved to the Hub's `archive/`, out of the app's list
   ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)). The whole 3B runs
   on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
-  on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)).
+  on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)). The 40k at 4 bits
+  after QAT (`weights/qat4_3b/qat4_step006000/ane4_ctx750`, not on the Hub) takes 88 ms there with 750 KV slots,
+  still past the 80 ms frame ([qat-3b](docs/agent-memory/qat-3b.md#on-the-a15)).
 - The next teacher trains from upstream's 3B on the curated data, by `docs/upstream_3b_plan/` (refreshed 2026-12-11
   with the clean-start phone student and 4-bit QAT plans), real speech in both ways, its direction a toggle the user
   sets ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`

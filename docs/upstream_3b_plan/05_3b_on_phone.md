@@ -67,6 +67,10 @@ Unmodified 3B (6-bit, 16-step dep):    2,653 MB/frame  (123 ms measured on A15) 
 ```
 
 ### Lever 1 — Eliminate the 8× redundant slice-8 reads (biggest free win: −20.5 ms on A15)
+- **Measured 2026-12-14: no gain on the A15.** The 4-bit QAT 3B with slice 8 emitting codebooks 8–15 at once (the
+  same weights, untrained) ran its depformer in 38.7 ms against the sequential 40.0, and roughened the voice (HNR
+  −1.2 to −1.9 dB on the Mac gate and the phone). The 24.0 ms the chunk took alone never showed in a frame, so no
+  refit ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)). The estimate below stands as it was written.
 - On A15, `lm-depformer-2` (slices 8–15) took **`24.0 ms` alone** because slice 8 ran sequentially
   8 times.
 - Convert the 3B's depformer to `depformer_parallel` (`parallel_codebooks = 8`, 9 sequential steps;
@@ -117,6 +121,9 @@ Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
   embeddings from `626 → ~405 MB` fp16 (`~200 MB` with per-row int8 dequantized on CPU).
 
 ### Lever 5 — Shorten KV ring (`context: 3,000 → 1,500`)
+- **Measured 2026-12-14 at 750 slots:** the 4-bit QAT 3B's trunk 9.5 ms faster on the A15 (frame 100 → 89 ms hot,
+  88 rested), its footprint 1.06 GB → 567 MB, its output byte-identical on the Mac gate (Speech Live resets each
+  turn) ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)).
 - Cuts 28-layer fp16 Core ML `MLState` KV cache from **`344 → 172 MB`**, halves KV attention reads
   and `_ATTN_CHUNK = 250` chunk count (12 → 6 chunks), and reduces long-context fp16 drift
   (Hibiki already resets during silence and degrades past ~96 s / 1,200 frames).
@@ -166,8 +173,9 @@ your target phones:
      ([qat-3b](../agent-memory/qat-3b.md)).
    - **Done for 4 bits throughout (2026-12-14):** 1e-6 chosen, then 7,000 more updates frozen from 5,000; its
      best is a FLEURS dev pair of 46.06 against bf16's 47.09, its Core ML build all 369 weights exact (1.33 GiB of
-     models) and level with the 6-bit build on the Mac gate ([qat-3b](../agent-memory/qat-3b.md#runs)). The phone
-     timing and the test-set gates are open.
+     models) and level with the 6-bit build on the Mac gate ([qat-3b](../agent-memory/qat-3b.md#runs)). On the A15
+     it takes 100 ms a frame, 88 with 750 KV slots, against the 6-bit build's 130
+     ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)); the test-set gates are open.
 4. **Step 4 — Optional vocab prune (`48k → ~12k`) + `ctx=1500`:**
    - Apply once 4-bit QAT proves clean to shave another ~37 MB/frame and ~390 MB RAM (KV + host
      embeddings) across both 3B and phone students.
