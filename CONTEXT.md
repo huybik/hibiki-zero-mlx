@@ -1,4 +1,4 @@
-# Hibiki MLX — project context
+# Live Speech — project context
 
 Last verified: 2026-12-12
 
@@ -22,7 +22,8 @@ training/ (CUDA boxes; the Mac voices and publishes the EN-VI dataset and can bu
 inference/ (Apple Silicon)
   checkpoint ─► tools/convert_mlx ─► weights/ ─► main.py, hibiki_mlx/ (MLX), macos/ app, tools/gate
   student ─► tools/export_lm_coreml, Mimi ─► tools/export_mimi_coreml ─► swift/ (Core ML LM, iOS)
-  student, teacher ─► onevoice-ai-challenge's ONNX + AI Hub w8/w4a16 build ─► its apps/android (Snapdragon NPU)
+  student, teacher ─► onevoice-ai-challenge's ONNX + AI Hub w8/w4a16 build ─► apps/android (Snapdragon NPU)
+apps/ (Speech Live) ─► ios/ (iPhone and Mac), android/
 ```
 
 - `training/` also holds `h100.sh`, shared `paths.py`, `hub.py`, `decode_attention.py`, `audio/`
@@ -30,8 +31,11 @@ inference/ (Apple Silicon)
   each docstring says what it does and how to run it.
 - `inference/`: `main.py`, `hibiki_mlx/` (its LM in `lm/`, vendored from moshi-mlx), `tools/`
   (`python -m inference.tools.<tool>`), `macos/`, `swift/`.
-- The phone apps live in onevoice-ai-challenge, the one repository for the apps' code (user,
-  2026-12-05): Speech Live for iPhone (`apps/ios`) and for Android (`apps/android`).
+- `apps/`: Speech Live for iPhone and Mac (`ios/`) and for Android (`android/`), the one place for the
+  apps' code. They moved back from onevoice-ai-challenge (user, 2026-12-14: "move the macapp, phone app,
+  android app etc back to my own code repo hibiki zero. leave only old version there"), which keeps them as
+  of its `c596c0f` and keeps An Quach's phone graph build (`scripts/`, `hz/`, `snapdragon/`): it is private
+  and An's, so it stays there. The repository was hibiki-zero-mlx until it became live-speech the same day.
 - `docs/`: the pod guide (`finetune.md`), the technical report, the vision, and these notes.
 - Gitignored: `weights/`, `data/` (pairs, caches), `runs/`, `translations/`.
 
@@ -123,7 +127,7 @@ inference/ (Apple Silicon)
 | Mimi on the Neural Engine | [mimi-npu](docs/agent-memory/mimi-npu.md) | `tools/{mimi_step,export_mimi_coreml}.py` |
 | A student's LM or the 3B on the Neural Engine | [lm-npu](docs/agent-memory/lm-npu.md) | `tools/{lm_step,export_lm_coreml}.py` |
 | The 3B at 4 bits for the phone: its QAT runs, the export's palettization check | [qat-3b](docs/agent-memory/qat-3b.md) | `box.py` `qat4_3b*`, `tools/coreml.py` |
-| Speech Live for Android: the student and the 3B on Snapdragon NPUs | [android-app](docs/agent-memory/android-app.md) | onevoice `apps/android/` |
+| Speech Live for Android: the student and the 3B on Snapdragon NPUs | [android-app](docs/agent-memory/android-app.md) | `apps/android/` |
 | **Training** | | |
 | SFT trainer: streams, defaults, objective, schedules | [sft-training](docs/agent-memory/sft-training.md) | `training/finetune/` |
 | Caches as Hub folders: manifests, codes fetched as a run goes, a run's disk | [cache-streaming](docs/agent-memory/cache-streaming.md) | `finetune/{manifest,fetch}.py` |
@@ -144,7 +148,7 @@ inference/ (Apple Silicon)
 | The 3B from upstream on the curated data: its run and when it ends, the direction toggle and its repeat rows, its GRPO, the H100's speed, its box | [upstream-sft](docs/agent-memory/upstream-sft.md) | `restart.sh upstream-*`, `upstream_grpo.sh`, `training/finetune/direction.py` |
 | **Phone students** | | |
 | Any phone student: which ships, cut, distillation, on-policy, 6-bit, export | [phone-student](docs/agent-memory/phone-student.md) | `student/{cut,palettize}.py` |
-| Speech Live, the iPhone app: its voice gate, turn ending, headphones | [speech-live](docs/agent-memory/speech-live.md) | onevoice-ai-challenge `apps/ios/` |
+| Speech Live, the iPhone app: its voice gate, turn ending, headphones | [speech-live](docs/agent-memory/speech-live.md) | `apps/ios/` |
 | Speech Live on the Mac: its audio devices and echo removal, Settings, replaying its turn loop | [speech-live-mac](docs/agent-memory/speech-live-mac.md) | `apps/ios/SpeechLive/AudioDevices.swift` |
 | The parallel-heads student and its runs | [student-heads](docs/agent-memory/student-heads.md) | `student/heads.py` |
 | The slices student: design, recipe, speed | [student-slices](docs/agent-memory/student-slices.md) | `student/slices.py`, `restart.sh` |

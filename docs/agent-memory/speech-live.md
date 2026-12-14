@@ -1,7 +1,6 @@
 # Speech Live
 
-Read when touching Speech Live, the iPhone app in
-[onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge) (`apps/ios/`), or judging
+Read when touching Speech Live, the iPhone app in `apps/ios/`, or judging
 how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
 level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
 [Session files](#session-files) · [The screen's cost](#the-screens-cost) · [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·

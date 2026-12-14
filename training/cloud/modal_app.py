@@ -39,7 +39,7 @@ MOUNTED = "/root/hibiki"  # this checkout's code, mounted at each start
 # name their audio by that path.
 WORK = Path("/workspace/hibiki-zero")
 VOL = Path("/vol")
-REPO_URL = "https://github.com/huybik/hibiki-zero-mlx"
+REPO_URL = "https://github.com/huybik/live-speech"
 RUN_REPO = "huybik/hibiki-zero-vi-full-sft"
 SEGMENT_HOURS = 22.5  # under Modal's 24 h timeout, with the final sync's upload after it
 MIN_HOURS = 1.0  # a shorter segment would spend most of itself starting (restore, compile, warm-up)

@@ -12,7 +12,7 @@
 #
 #   hf jobs run --flavor h200 --timeout 30h --secrets-file F --detach ubuntu:24.04 bash -c \
 #     "apt-get update -qq && apt-get install -y -qq curl > /dev/null && curl -fsSL \
-#      https://raw.githubusercontent.com/huybik/hibiki-zero-mlx/COMMIT/training/cloud/hf_job.sh | bash -s COMMIT 30 segment RUN"
+#      https://raw.githubusercontent.com/huybik/live-speech/COMMIT/training/cloud/hf_job.sh | bash -s COMMIT 30 segment RUN"
 set -euo pipefail
 if [[ $# -lt 4 || ( $3 != segment && $3 != grpo-profile && $3 != validate && $3 != test )
       || ( $3 == test && ( $# -lt 6 || " $* " != *" --name "* || ${!#} == --name ) ) ]]; then  # before the setup's paid half hour
@@ -28,7 +28,7 @@ apt-get update -qq
 apt-get install -y -qq git curl ca-certificates build-essential cmake pkg-config procps > /dev/null
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
-git clone -q --filter=blob:none https://github.com/huybik/hibiki-zero-mlx /workspace/hibiki-zero
+git clone -q --filter=blob:none https://github.com/huybik/live-speech /workspace/hibiki-zero
 cd /workspace/hibiki-zero
 git checkout -q "$commit"
 bash training/h100.sh setup

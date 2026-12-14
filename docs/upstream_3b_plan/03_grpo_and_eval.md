@@ -120,8 +120,8 @@ runtimes:
   Live iOS/macOS all wire the user toggle ([lm-npu](../agent-memory/lm-npu.md#export),
   [upstream-sft](../agent-memory/upstream-sft.md#direction)). Note: MLX inference currently refuses
   the direction table (`convert_mlx.py` stages `direction.weight` for Core ML export).
-- **Android app (port before Android release):** `onevoice-ai-challenge`'s `apps/android/` C++
-  engine (`engine.h`) and ONNX export need the `direction.weight` host table added to every frame's
+- **Android app (port before Android release):** `apps/android/`'s C++ engine (`engine.h`) and
+  `onevoice-ai-challenge`'s ONNX export need the `direction.weight` host table added to every frame's
   input embedding sum (identical 1-vector addition as Swift `NeuralLM+Host.swift`).
 
 ---

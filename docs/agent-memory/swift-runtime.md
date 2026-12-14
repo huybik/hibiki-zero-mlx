@@ -71,8 +71,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
 - The public API is `Translator`, `Bench`, `Audio`, `Sampler`, `Vocabulary`, `HibikiConfig` and
   `HibikiError`; the vendored and LM types are internal (`@testable import` reaches them).
 - Hibiki Edge (An Quách's 1B Swift app) has no licence file, so none of its code is used here.
-- Speech Live, the iPhone app in [onevoice-ai-challenge](https://github.com/anthoai97/onevoice-ai-challenge)
-  (`apps/ios/`), copies `HibikiCore` by hand, adding `Translator.mlxMemoryMB()` and keeping the
+- Speech Live, the iPhone app in `apps/ios/`, copies `HibikiCore` by hand, adding `Translator.mlxMemoryMB()` and keeping the
   −20 dBFS level stage (+14 dB cost the phone EN→VI). It downloads the Hub's releases: the depformer
   student's Core ML `release/student_grpo2000_coreml6` ([phone-student](phone-student.md#depformer-student))
   or the 3B's `release/twoway_grpo1400_coreml6` ([lm-npu](lm-npu.md#the-3b)) and samples as `lm_gen_config` says

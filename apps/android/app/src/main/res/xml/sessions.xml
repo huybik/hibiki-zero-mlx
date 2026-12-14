@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The files Recordings shares: the session folder in the app's external files (SessionFiles.kt). -->
+<paths>
+    <external-files-path name="sessions" path="Sessions/" />
+</paths>

@@ -1,6 +1,6 @@
 # Speech Live on the Mac
 
-Read when touching Speech Live's macOS build (onevoice-ai-challenge `apps/ios/`, `AudioDevices.swift` and the
+Read when touching Speech Live's macOS build (`apps/ios/`, `AudioDevices.swift` and the
 `#if os(macOS)` paths), its audio devices on the Mac, or replaying its gate and turn loop over WAVs on the Mac.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Replay on the Mac](#replay-on-the-mac) · [On the Mac](#on-the-mac). The app
 itself, its gate and turn ending: [speech-live](speech-live.md).
