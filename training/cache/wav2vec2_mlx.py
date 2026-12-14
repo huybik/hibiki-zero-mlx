@@ -23,7 +23,7 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 
-from training.cache.timing import CTC_CONVS, ctc_frames
+from training.core.data.timing import CTC_CONVS, ctc_frames
 
 KERNELS, STRIDES = zip(*CTC_CONVS, strict=True)  # feature-encoder convolutions, 16 kHz -> 50 Hz
 BUCKET_SAMPLES = 20_480  # 1.28 s at 16 kHz

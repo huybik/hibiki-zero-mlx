@@ -81,7 +81,7 @@ At 24 kHz, Mimi consumes 1,920 PCM samples per frame. The runtime performs four 
 3. **The text head and codebook head** emit English text plus target-audio codebooks.
 4. **Mimi decode** reconstructs 24 kHz English audio.
 
-The runtime implementation is intentionally small. [`inference/main.py`](../../inference/main.py) handles the CLI and live audio callbacks; [`inference/hibiki_mlx/model.py`](../../inference/hibiki_mlx/model.py) owns model loading and quantization, and [`file_mode.py`](../../inference/hibiki_mlx/file_mode.py) the file pipeline and tail flushing (the opt-in parallel head it carried at the time has since been removed). Model-specific architecture support belongs in the vendored moshi-mlx fork ([`inference/hibiki_mlx/lm/`](../../inference/hibiki_mlx/lm/)) rather than in per-script monkey patches.
+The runtime implementation is intentionally small. [`inference/translate/main.py`](../../inference/translate/main.py) handles the CLI and live audio callbacks; [`inference/core/model.py`](../../inference/core/model.py) owns model loading and quantization, and [`file_mode.py`](../../inference/core/file_mode.py) the file pipeline and tail flushing (the opt-in parallel head it carried at the time has since been removed). Model-specific architecture support belongs in the vendored moshi-mlx fork ([`inference/core/lm/`](../../inference/core/lm/)) rather than in per-script monkey patches.
 
 ## 2.1 The hierarchical bottleneck
 
@@ -647,7 +647,7 @@ These are not embarrassing footnotes. Each failure identified an ownership bound
 
 ![Native Hibiki Test macOS prototype](assets/macos-prototype.png)
 
-The screenshot shows the repository-built prototype running with the Vietnamese MLX checkpoint and a FLEURS validation clip; it demonstrates application integration, not Vietnamese model qualification. [`inference/macos/HibikiTestApp/`](../../inference/macos/HibikiTestApp/) implements the first desktop stage as a small native shell. It locates the repository, launches [`inference/main.py`](../../inference/main.py) through the project's fixed conda Python, and keeps inference in a separate local process. The prototype provides:
+The screenshot shows the repository-built prototype running with the Vietnamese MLX checkpoint and a FLEURS validation clip; it demonstrates application integration, not Vietnamese model qualification. [`inference/macos/HibikiTestApp/`](../../inference/macos/HibikiTestApp/) implements the first desktop stage as a small native shell. It locates the repository, launches [`inference/translate/main.py`](../../inference/translate/main.py) through the project's fixed conda Python, and keeps inference in a separate local process. The prototype provides:
 
 - selection of a staged q4 or bf16 MLX model and a WAV, MP3, or FLAC input;
 - file translation with English transcript capture, output playback, and Finder reveal;
@@ -755,14 +755,14 @@ The largest uncertainties are dispatch overhead on a phone GPU, sustained clocks
 
 | Boundary | Source |
 |---|---|
-| CLI and live audio | [`inference/main.py`](../../inference/main.py) |
+| CLI and live audio | [`inference/translate/main.py`](../../inference/translate/main.py) |
 | native macOS prototype | [`inference/macos/HibikiTestApp/`](../../inference/macos/HibikiTestApp/) |
 | external native iOS runtime and app | [An Quách's `hibiki-inference`](https://github.com/anthoai97/hibiki-inference) |
-| model loading, quantization, pipeline | [`inference/hibiki_mlx/model.py`](../../inference/hibiki_mlx/model.py), [`file_mode.py`](../../inference/hibiki_mlx/file_mode.py) |
-| model architecture deltas | [`inference/hibiki_mlx/lm`](../../inference/hibiki_mlx/lm/) |
-| benchmark and silence gate | [`inference/tools/bench.py`](../../inference/tools/bench.py) |
+| model loading, quantization, pipeline | [`inference/core/model.py`](../../inference/core/model.py), [`file_mode.py`](../../inference/core/file_mode.py) |
+| model architecture deltas | [`inference/core/lm`](../../inference/core/lm/) |
+| benchmark and silence gate | [`inference/gate/bench.py`](../../inference/gate/bench.py) |
 | Swift artifact contract (removed) | [`check_swift_compat.py` at `5ff5a4e`](https://github.com/huybik/hibiki-zero-mlx/blob/5ff5a4e/inference/tools/check_swift_compat.py) |
-| translation benchmark data | [`training/finetune/eval_sets.py`](../../training/finetune/eval_sets.py) |
+| translation benchmark data | [`training/tranche/eval_sets.py`](../../training/tranche/eval_sets.py) |
 | Vietnamese cache/train/eval | [`training/`](../../training/) |
 | student and parallel-head training (removed) | [`student/` at `6a48332`](https://github.com/huybik/hibiki-zero-mlx/tree/6a48332/student) |
 | historical synthetic and VIVOS data pipeline | [`training-data/` at `b4ba8b8`](https://github.com/huybik/hibiki-zero-mlx/tree/b4ba8b8/training-data) |

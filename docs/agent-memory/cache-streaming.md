@@ -1,6 +1,6 @@
 # Cache streaming: manifests and fetched codes
 
-Read when touching `training/finetune/{manifest,fetch}.py`, `rows.Codes`, `streams.plan_blocks`, a run's
+Read when touching `training/core/data/{manifest,fetch}.py`, `rows.Codes`, `streams.plan_blocks`, a run's
 `--cache-dir`/`--pair-cache-dir`/`--repeat-cache-dir`/`--val-cache-dir`, or a box's disk during a run.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Manifests](#manifests) · [Blocks](#blocks) ·
 [The fetcher](#the-fetcher) · [Building manifests](#building-manifests)
@@ -35,7 +35,7 @@ Hub folder hf://datasets/<owner>/<repo>/<path>/
   repository; `checkpoints.run_revisions`), so a resume plans and fetches the same shards whatever was pushed
   since. A new run on a folder whose build is still pushing shards is refused until the build pushes its manifest.
 - `MANIFEST_VERSION` (1) changes when what a manifest holds does: `OCR_MARK`, the capacity reasons
-  (`cache.timing.CAPACITY_REASONS`, their wording included) or the columns. Every folder is then built again: a
+  (`timing.CAPACITY_REASONS`, their wording included) or the columns. Every folder is then built again: a
   manifest or saved entry of another version is not reused, and a run refuses one.
 - Pair-only folders (`--pair-cache-dir`, read for their text alone) never fetch codes: their manifests hold all a
   run reads of them.
@@ -86,10 +86,10 @@ Hub folder hf://datasets/<owner>/<repo>/<path>/
 
 ## Building manifests
 
-- `python -m training.finetune.manifest build [--push] FOLDER...` reads each shard of the folder from the Hub once
+- `python -m training.core.data.manifest build [--push] FOLDER...` reads each shard of the folder from the Hub once
   (8 at a time; a shard the folder's current manifest holds at the same SHA-256 is skipped) and with `--push`
   commits the manifest (anquachdev's repositories with `HF_TOKEN_AN`, huybik's with the default token).
-- The tranche cache build (`tranche/cache.py`) needs no such pass: `repo.Pushes` keeps each shard's manifest rows
+- The tranche cache build (`cache/tranche.py`) needs no such pass: `repo.Pushes` keeps each shard's manifest rows
   in `<root>/cache/<key>/.manifest/<stem>.parquet` before it drops the pushed shard, and the build ends by building
   the manifest of every folder it pushed to from them (a shard without one, built on another box, is downloaded).
 - Folders built before manifests existed need the pass once: on the Mac's ~7–15 MB/s line the ~650 GB of the

@@ -1,8 +1,8 @@
 # SFT grounded caches
 
 Read when touching `training/cache/en_speech.py`, `training/cache/publish.py` (its Hub commits in
-`training/hub.py`) or
-`training/paths.py`: the EN-VI dataset's caches, their builds and publishing, the PhoMT cache and
+`training/core/hub.py`) or
+`training/core/paths.py`: the EN-VI dataset's caches, their builds and publishing, the PhoMT cache and
 the row layout every cache shares. How rows are built and the models run, on either device, is in
 [cache-build](cache-build.md).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Flow](#flow) · [Builds](#builds) ·
@@ -16,13 +16,13 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Flow](#flow) · [Builds](#builds) ·
        read: every row, no gates of its own; the build is cache.build's (cache-build)
   ─► cache.publish ─► HF cache repo <out-dir name>/<split>/shard_<name>.pt ◄─ second machine
   ─► manifest build --push ─► <prefix>/<split>/manifest.parquet (cache-streaming)
-hf://datasets/<repo>/<prefix>/train ─► training.finetune.train --cache-dir (several, streamed)
+hf://datasets/<repo>/<prefix>/train ─► training.sft.train --cache-dir (several, streamed)
 hf://datasets/<repo>/<prefix>/validation ─► --val-cache-dir (several)
 ```
 
 - The trainer runs on the H100 pod; the caches reach it through the cache repo
   ([Publishing](#publishing), [docs/finetune.md](../finetune.md)). `CACHE_FORMAT` lives in
-  `training/paths.py` so the trainer never imports the build.
+  `training/core/paths.py` so the trainer never imports the build.
 
 - The source is the EN-VI dataset ([en-vi-speech-dataset](en-vi-speech-dataset.md)), read
   straight from its parquet shards, the split taken from the folder. FLEURS is dropped.
@@ -44,7 +44,7 @@ hf://datasets/<repo>/<prefix>/validation ─► --val-cache-dir (several)
     ~246k of which the old rule kept with a longer delay. PhoMT's cache was filtered under the old rule (rows over the cap dropped);
   - English text word-timed by CTC alignment with `facebook/wav2vec2-base-960h`; rows that
     fail alignment or score below 0.5 are rejected.
-- `training/paths.py` holds the repo defaults (`weights/` artifacts), file guards, `durable` and
+- `training/core/paths.py` holds the repo defaults (`weights/` artifacts), file guards, `durable` and
   `cpu_budget`.
 - A sample also holds `text_vi` and `cross_lingual_timbre_matched`; a shard's `source` holds the
   file and its byte size.
@@ -139,7 +139,7 @@ both: cache.publish --follow ─► huybik/hibiki-zero-vi-full-sft (dataset) <ou
 - With `--follow` it looks again every 10 min and ends once every source shard is cached here
   and on the Hub. It stops when the out-dir is gone (a dropped drive), rather than download onto
   the internal disk.
-- Each direction's aligner is pinned (`cache.timing.ALIGNERS`: `facebook/wav2vec2-base-960h` at
+- Each direction's aligner is pinned (`timing.ALIGNERS`: `facebook/wav2vec2-base-960h` at
   `22aad52` for English text, `nguyenvulebinh/wav2vec2-base-vietnamese-250h` at `bb07d01` for
   Vietnamese, [two-way](two-way.md#vietnamese-aligner)),
   its weights, `config.json` and `vocab.json` only, so every machine times with the same model. The builder no longer sets `HF_HUB_OFFLINE`, so a

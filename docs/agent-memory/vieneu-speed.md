@@ -1,7 +1,7 @@
 # Optimizing VieNeu
 
 Read when speeding up the production voicer (`training/tranche/vieneu/`: `engine.py`, `frame.py`, `onnx_graph.py`;
-its attention kernel `training/decode_attention.py`) or judging a lever against its bench: what each lever does,
+its attention kernel `training/core/model/decode_attention.py`) or judging a lever against its bench: what each lever does,
 what gave nothing, what is open. Back to [CONTEXT.md](../../CONTEXT.md) · part of [tranche-tts](tranche-tts.md),
 which owns running it.
 
@@ -39,7 +39,7 @@ which owns running it.
 - What each lever does (all in production):
   - Enrolment on the GPU: the SDK's ONNX denoiser and speaker encoder in PyTorch (`onnx_graph.py`: on the speaker
     encoder cosine ≥ 0.99997 to onnxruntime, on the denoiser bit-exact to the bench's runner), its Kaldi fbank
-    batched on the GPU (`training/audio/kaldi.py`, shared with the WeSpeaker scores: 0.019 ms a clip, embeddings at
+    batched on the GPU (`training/core/audio/kaldi.py`, shared with the WeSpeaker scores: 0.019 ms a clip, embeddings at
     cosine 0.999999 to the SDK's kaldi-native-fbank), clips trimmed to whole 0.25 s and batched by length (81% are
     the full 8 s). Without the denoiser at all VieNeu breaks 11.9% against 6.8%: it stays.
   - The gate (`CLEAN_SPREAD_DB`): a reference whose 20 ms frame levels spread at least 40 dB (95th minus 10th
@@ -72,7 +72,7 @@ which owns running it.
     (attention as math), through Inductor; the cache writes stay eager, since compiling the whole frame copies the
     1.5 GB cache and runs out of memory. The top-k-first sampler draws from the 25 top-k values, the SDK's
     distribution without its sort over 1,024 codes. 10.1 → 6.0 ms a frame at 256 slots, 9.9 ms at 512.
-  - The backbone's attention (`training/decode_attention.py`): a Triton kernel over each slot's live keys only, a
+  - The backbone's attention (`training/core/model/decode_attention.py`): a Triton kernel over each slot's live keys only, a
     program per slot and KV head, its 3 query heads padded to `tl.dot`'s 16 rows; the SDK's attends all 1,024
     positions under a mask. 0.404 → 0.170 ms a layer, the frame 9.7 → 6.0 ms at 512 slots. The SDK's prompt cache
     is left-padded: `SlotBackbone.load` (`frame.py`) moves each row's keys to its slot's start in one gather.

@@ -1,6 +1,6 @@
 # GRPO
 
-Read when touching `training/finetune/grpo.py`, `grpo_rollout.py`, `grpo_objective.py`,
+Read when touching `training/grpo/grpo.py`, `grpo_rollout.py`, `grpo_objective.py`,
 `grpo_profile.py`, `rewards.py` or `h100.sh grpo`.
 Back to [CONTEXT.md](../../CONTEXT.md) · [The paper](#the-paper) · [Design](#design) ·
 [Checks](#checks) · [Running](#running)
@@ -234,7 +234,7 @@ On the Mac (MPS, bf16 upstream model, 2026-11-04; the CUDA ones are under [Runni
   - **Its LAAL** (2026-11-15, `eval.py --laal`, FLEURS test, seed 43, batch 16): text LAAL 4.06 → 2.18 s VI→EN and
     5.04 → 2.52 s EN→VI from update 0 to 1,400 (medians 3.80 → 2.11, 4.80 → 2.38). The paper's
     short-form Table 1, on spoken words (later than text): LAAL 2.8–3.1 s, End Offset 1.9–2.4 s.
-- **The run:** `training/tranche/box/grpo_launch.sh RUN START [ARGS…]` runs `./training/h100.sh
+- **The run:** `training/launch/box/grpo_launch.sh RUN START [ARGS…]` runs `./training/launch/h100.sh
   grpo RUN` on its caches at the 3B's sizes, ARGS after them winning (a phone student adds its
   `--config-path`, `--text-weight 50` and its profile's sizes). `h100.sh` claims, locks,
   preflights and syncs as `run` does ([sft-recovery](sft-recovery.md#launcher)); its boot-hook

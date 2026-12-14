@@ -76,7 +76,7 @@ won over `both_heads_z2`'s noisy EN→VI copies; the launcher's `--pair-cache-di
 
 ```bash
 T=/workspace/tranche/repo/cache
-HF_HUB_DISABLE_XET=1 ./training/tranche/box/grpo_launch.sh both_slices_z \
+HF_HUB_DISABLE_XET=1 ./training/launch/box/grpo_launch.sh both_slices_z \
   weights/student_slices14_decay8000.safetensors \
   --cache-dir $T/pho $T/vivoice $T/giga $T/en-vi/pho $T/en-vi/vivoice $T/en-vi/giga \
     data/cache/en-vi/en-vi-grounded-v2/train \

@@ -11,3 +11,12 @@ repos:
   rev: 0.8.22
   hooks:
     - id: uv-lock
+- repo: local
+  hooks:
+    - id: lint-imports
+      name: lint-imports (a feature imports only itself and the core folders)
+      entry: lint-imports
+      language: python
+      additional_dependencies: [import-linter==2.17]
+      pass_filenames: false
+      types: [python]

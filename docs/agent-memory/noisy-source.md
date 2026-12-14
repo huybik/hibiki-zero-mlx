@@ -1,6 +1,6 @@
 # Noisy source
 
-Read when touching `training/audio/augment.py`, `training/cache/noisy.py`, the
+Read when touching `training/core/audio/augment.py`, `training/cache/noisy.py`, the
 `en-vi-val-noisy` or `en-vi-val-en-noisy` evaluation set, a `*-noisy` cache or the rooms of GRPO
 and SFT (`rooms.run_rooms`, `--room-share`).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) · [Conditions](#conditions) ·
@@ -121,7 +121,7 @@ encode (--device cuda or mlx)                .sources + clean shard ─► shard
 
 - The source is the cache's (`direction`): `vi_audio` and `vi_frames` in a `vi-en` cache,
   `en_audio` and `en_frames` in an `en-vi` one (Common Voice's MP3 and Libriheavy's Opus decode
-  through the same `training.audio.decode`).
+  through the same `training.core.audio.decode`).
 - `fetch` reads the clips from the file each clean shard names as its `source` (`clip_file`): a `cache.en_speech`
   shard's EN-VI parquet, or a tranche `en-vi` shard's `<source>/en_audio/` part beside the segments it was built
   from (`anquachdev/en-vi-speech-20k`, rows in the segments' order; a tranche `vi-en` source is real speech and has
@@ -139,7 +139,7 @@ encode (--device cuda or mlx)                .sources + clean shard ─► shard
   writes `manifest.json` (seed, fraction, the cache's direction, the dataset, bank SHA-256); a
   later fetch with other values stops, and `encode` refuses a shard of another direction.
 - `encode` re-encodes the rows whose source holds audio:
-  - the clip is decoded by the builder's own code, `training.audio.decode` (PyAV), and resampled with
+  - the clip is decoded by the builder's own code, `training.core.audio.decode` (PyAV), and resampled with
     soxr, so it has the samples and frame count the cache was built from. Any other decoder is
     wrong here ([Checks](#checks));
   - the clip goes under `Bank.draw(f"{seed}:{id}")`, stored as `source_conditions` (None for a
@@ -249,7 +249,7 @@ The speed per GPU is in [cache-speed-cuda](cache-speed-cuda.md#blackwell-kernels
 
 ## Evaluation
 
-`training.finetune.eval_sets --sets en-vi-val-noisy` writes `en-vi-val-noisy/{cv27,libriheavy}.jsonl`
+`training.tranche.eval_sets --sets en-vi-val-noisy` writes `en-vi-val-noisy/{cv27,libriheavy}.jsonl`
 from the built `en-vi-val` rows: every clip under `Bank.draw(f"0:{id}")` (always applied, unlike
 training's 60%), as 24 kHz WAV, with the drawn `conditions` in the row. It resamples the clean
 48 kHz clip with `sphn.resample`, as `eval.py` resamples the clean set, so the two sets differ by

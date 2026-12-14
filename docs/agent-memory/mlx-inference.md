@@ -8,18 +8,18 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Entry points](#entry-points) · [Runt
 
 ## Entry points
 
-- `python inference/main.py INPUT` writes `translations/<stem>_translated.wav` (repo root) and
+- `python -m inference.translate.main INPUT` writes `translations/<stem>_translated.wav` (repo root) and
   a matching `.txt`; `--mic` plays the translation live, capped by `--minutes` (default 30).
 - `--model` takes `3b` (`weights/hibiki-zero-3b-q4`, upstream's 3B staged by `convert_mlx.py
   --bits 4` from the files in `weights/`, the symlink to `/Volumes/data/models/hibiki/weights`) or
   any staged model directory. Sampling is the model's `config.json` `lm_gen_config`; the seed,
   299792458, is set after loading, so a file samples as the gate's row of that seed does, up to
   the quiet stop.
-- `inference/macos/HibikiTestApp/` is a SwiftUI wrapper that runs `inference/main.py` (file mode,
+- `inference/macos/HibikiTestApp/` is a SwiftUI wrapper that runs `inference/translate/main.py` (file mode,
   which it can stop, or the mic) with the conda Python path hard-coded. It finds the repo root by
   walking up from the current directory, then from its bundle, to a directory holding
-  `inference/main.py` and `inference/hibiki_mlx/`, whose `main.py` imports the `hibiki_mlx` beside
-  it first, so an app built in a worktree runs the worktree's runtime. It opens on the model last
+  `inference/translate/main.py` and `inference/core/`, and runs `python -m inference.translate.main` there,
+  so an app built in a worktree runs the worktree's runtime. It opens on the model last
   chosen (user defaults `com.huybik.hibiki-test` `modelPath`, written only by a choice, so a model
   on an unmounted drive is kept), else `weights/release/twoway_grpo1400_mlx_q6` (the README's
   download). Closing its window quits it, and quitting ends its backend. The mic transcript starts
@@ -38,11 +38,12 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Entry points](#entry-points) · [Runt
 
 ## Runtime
 
-`inference/hibiki_mlx/` is the runtime, a module per job: `model.py` (load, quantize, `Model`, the
+`inference/core/` is the runtime, a module per job: `model.py` (load, quantize, `Model`, the
 repo-root paths `W`, `UPSTREAM` (`weights/hibiki-zero-3b-q4`) and `SAMPLE` (`leon.wav`)),
 `file_mode.py` (`translate`, `run`), `mic.py` (`run_mic`), `primer.py`, `text.py`, `level.py`,
-`voice.py`, `echo.py` and `lm/`, the LM ([Vendored moshi-mlx](#vendored-moshi-mlx)); `main.py`
-parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from `inference/`.
+`voice.py`, `echo.py`, `lm/`, the LM ([Vendored moshi-mlx](#vendored-moshi-mlx)), and `assets/` (the gate clip, the
+primers); `inference/translate/main.py` parses arguments and picks a mode. `pip install -e .` puts the repo root
+on the path.
 
 - `load()` returns a `Model`: the LM, its config, tokenizer and the samplers `lm_gen_config` sets,
   which `Model.generator` gives a stream's `LmGen`. `Model.mimi()` makes a fresh
@@ -51,13 +52,14 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
 - `translate()` overlaps CPU Mimi encoder and decoder threads with the GPU LM on the main thread;
   queues carry NumPy arrays (lazy MLX graphs are bound to their thread). `audio=False` skips the
   decoder; `run()` writes its WAV and text. A frame (`level.FRAME`) is 1920 samples at 24 kHz.
-- The source goes through the input level stage (`hibiki_mlx/level.py`, `Leveller`) before
-  Mimi: a file's first channel as one stream, a mic session as another, and `tools/bench`'s
+- The source goes through the input level stage (`inference/core/level.py`, `Leveller`) before
+  Mimi: a file's first channel as one stream, a mic session as another, and `gate/bench`'s
   frames (timed in "level + mimi encode"). It raises quiet speech toward −6 dBFS; how and why
-  in [sft-evaluation](sft-evaluation.md#input-level). The evaluation (`training/finetune/
-  eval_rows.py`) imports it as `inference.hibiki_mlx.level`, so the module needs only NumPy.
-- `hibiki_mlx` is installed editable from the main checkout, so in a worktree run the tools with
-  `PYTHONPATH=<worktree>/inference`, or they run main's runtime (`main.py` finds its own first).
+  in [sft-evaluation](sft-evaluation.md#input-level). The evaluation (`training/core/scoring/
+  eval_rows.py`) imports it as `inference.core.level`, so the module needs only NumPy.
+- Run the runtime and its tools from the checkout's root (`python -m inference.<feature>.<module>`): Python
+  looks in the current directory before the editable install's checkout and every folder is a regular package, so
+  a worktree runs its own code and never the installed checkout's.
 - File mode feeds a file as training's free-running evaluation does
   (`generation.generate_batch`), so its scores compare with the box's: the levelled first channel
   zero-padded to whole frames, then one frame whose 16 source codes are all the source EOS
@@ -104,13 +106,13 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   Vietnamese sentences, on both tokenizers, PADs between pieces); an invalid run of bytes is one
   U+FFFD where SentencePiece writes one per byte. `<s>` is printed. Mic mode prints the flushed
   tail before `[stopping]`.
-- The voice gate (`hibiki_mlx/voice.py`, `VoiceGate`; `translate(voice_gate=True)` from `run`, and
+- The voice gate (`inference/core/voice.py`, `VoiceGate`; `translate(voice_gate=True)` from `run`, and
   `run_mic`'s encoder) passes the levelled source only near speech and digital silence elsewhere:
   Silero VAD v6 (MIT, ONNX, 0.1 ms per 32 ms window, run at 16 kHz through a streaming 24→16 kHz
   resampler, since `sphn.resample` returns a different length per frame) marks an 80 ms frame as
   speech when a window reaches 0.5; a frame passes with speech in it, in the 10 frames before
   (pauses) or the 2 after (word starts), so the model hears the source 160 ms late. The gate
-  (`tools/gate.py`) never gates. Measured 2026-11-14 (the first level stage) at main.py's seed:
+  (`gate/gate.py`) never gates. Measured 2026-11-14 (the first level stage) at main.py's seed:
   OneVoice 25 Vietnamese rows chrF 41.9 → 47.0, 25 English 32.9 → 34.2, no empty rows; the user's
   first recording (a short sound, then the room) went from "Nom sạo, Nom, Nom, Nom." to the sound's
   words alone. That room's noise alone (−54 dBFS) gave no words either way: the gate is for noise
@@ -125,7 +127,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   screened on the two-way model only).
 - `--speaking vi|en` (`translate(speaking=)`, `run_mic`) primes the two-way model's direction (a direction
   input trained into it did not control it: [two-way](two-way.md#wrong-language)): `prime` steps a short sentence in that language
-  (`PRIMERS`: `inference/assets/primer_{vi,en}.wav`, FLEURS dev, CC BY 4.0: "Nửa giờ để đi dạo đến
+  (`PRIMERS`: `inference/core/assets/primer_{vi,en}.wav`, FLEURS dev, CC BY 4.0: "Nửa giờ để đi dạo đến
   ngôi làng thú vị này thật xứng đáng." and "U.S. President George W. Bush welcomed the
   announcement.") and then silence until the model has written no word for `PRIMER_SETTLE_S`
   (1.5 s, at most `PRIMER_MAX_GAP_S`, 4 s) through the stream's own Mimi and LM, and drops their
@@ -153,7 +155,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
     the same on both runs. Vietnamese priming showed none of it on 8 clips.
 - Mic mode keeps the LM and generator on the main thread; only Mimi encode/decode run in
   workers (one frame more latency). A worker's error ends the session and is raised after it.
-- The echo canceller (`hibiki_mlx/echo.py`; `run_mic` only) removes the speakers' echo, which the
+- The echo canceller (`inference/core/echo.py`; `run_mic` only) removes the speakers' echo, which the
   level stage would raise and the gate pass: the model translated itself without end. WebRTC's AEC3
   (livekit) takes each 20 ms block heard with the block played in the same duplex `sd.Stream`
   callback and finds the delay itself, up to ~450 ms only: the MacBook Pro's echo is 132 ms at
@@ -194,7 +196,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   and the base share `text_card`, so a wrong one loads and prints the wrong words,
   [vi-tokenizer](vi-tokenizer.md#runtimes)); its vocabulary must equal `text_card`. The Mimi
   file is `mimi_name` (default `mimi-pytorch-e351c8d8@125.safetensors`).
-- `python -m inference.tools.convert_mlx --checkpoint --config --mimi [--tokenizer]
+- `python -m inference.convert.convert_mlx --checkpoint --config --mimi [--tokenizer]
   [--bits {4,6}] --out-dir` stages an exact PyTorch checkpoint (upstream's, or an SFT or GRPO
   `*_step*.safetensors`, fp32 or bf16) into a new directory, quantized or BF16, and refuses to
   overwrite. It ships the tokenizer the checkpoint is on: its safetensors metadata `text_tokenizer`
@@ -205,7 +207,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
 
 ## Vendored moshi-mlx
 
-- `inference/hibiki_mlx/lm/` is moshi_mlx 0.3.0's LM (MIT, its `LICENSE` there; `mlx>=0.31`) cut
+- `inference/core/lm/` is moshi_mlx 0.3.0's LM (MIT, its `LICENSE` there; `mlx>=0.31`) cut
   to what Hibiki-Zero's models use: `lm.py`, `transformer.py` with its `RotatingKVCache` (one step
   a call), `generate.py` (`LmGen`, one stream a frame at a time) and `sampling.py` (top-k); no
   guidance, and of conditioning only the direction table (`directions()`: moshi's `lut` conditioner
@@ -226,7 +228,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
 
 ## Gates
 
-- `inference/tools/gate.py` (`python -m inference.tools.gate --model DIR --pairs … [--limit N]
+- `inference/gate/gate.py` (`python -m inference.gate.gate --model DIR --pairs … [--limit N]
   [--seed S] --out-dir DIR`, from the repo root, since it imports `training`) scores a model
   directory as training's free-running evaluation scores a checkpoint, to gate a quantization
   against BF16. It translates each row alone in file mode, the MLX seed set to `--seed` + the
@@ -239,7 +241,7 @@ parses arguments and picks a mode. `pip install -e .` installs `hibiki_mlx` from
   with the box's in sampling and input, not in batching: training samples rows 64 at a time. The
   pairs are `data/eval/` files ([sft-evaluation](sft-evaluation.md#evaluation-sets)), their audio
   paths relative to the repo root.
-- `python -m inference.tools.bench --model M` reports per-stage milliseconds (Mimi encode, LM, audio head,
+- `python -m inference.gate.bench --model M` reports per-stage milliseconds (Mimi encode, LM, audio head,
   Mimi decode), the RT factor and the artifact size. `--silence` gates rms < 0.10 and peak < 1.1. Its GPU idles
   on Mimi between steps and clocks down, as live steps do ([student-heads](student-heads.md#speed)).
 
@@ -257,8 +259,8 @@ These rules hold for every MLX model here (the Hibiki LM, VieNeu, Mimi, wav2vec2
   output changes with padding needs the padding masked first (`training/cache/wav2vec2_mlx.py`
   masks wav2vec2-base's GroupNorm, positional convolution and attention keys).
 - Every compiled function in the repo sees fixed shapes: the depformer step, one compile per
-  slice (`hibiki_mlx/lm/lm.py`); the attention regions of a single-token step, with the RoPE
-  offset passed as an array (`hibiki_mlx/lm/transformer.py`); the samplers; the VieNeu
+  slice (`inference/core/lm/lm.py`); the attention regions of a single-token step, with the RoPE
+  offset passed as an array (`inference/core/lm/transformer.py`); the samplers; the VieNeu
   frame (`training/en_vi_dataset/vieneu_mlx.py`); the bucketed Mimi encoder (`mimi_mlx.py`) and wav2vec2
   (`wav2vec2_mlx.py`). Hold any new compiled path to the same rule.
 - MLX also keeps freed buffers across shapes; cap the cache with `mx.set_cache_limit` when shapes

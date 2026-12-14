@@ -30,7 +30,7 @@ from pathlib import Path
 import sentencepiece as spm
 from sentencepiece import sentencepiece_model_pb2 as pb
 
-from training.paths import DEFAULT_TOKENIZER, cpu_budget
+from training.core.paths import DEFAULT_TOKENIZER, cpu_budget
 from training.vi_tokenizer import corpus
 
 WORDS = Path(__file__).with_name("english_words.txt.gz")  # macOS /usr/share/dict/words (Webster's 2nd)

@@ -22,7 +22,7 @@ What a GRPO update costs and how it was made cheaper; the run itself is [grpo](g
   Packed micro-batches came next ([the bench](#the-bench)). Compare on the same streams by updates per GPU-hour.
   8-bit AdamW states were measured and rejected ([sft-speed](sft-speed.md#measurements)).
 - **Profile first, on the pod**, with `nvidia-smi` sampled beside it: `python -m
-  training.finetune.grpo_profile --cache-dir … --pair-cache-dir … --model-weight START --out-dir …`
+  training.grpo.grpo_profile --cache-dir … --pair-cache-dir … --model-weight START --out-dir …`
   times generation at each `--gen-batch` (after compilation, graph captures in), the rewards
   serially and in workers, and the old-logprob pass and update at each `--micro-batch`, holding the
   states as a run does; an out-of-memory size is recorded and skipped, `profile.json` rewritten
@@ -78,7 +78,7 @@ What a GRPO update costs and how it was made cheaper; the run itself is [grpo](g
 
 ## The bench
 
-`modal run training/cloud/modal_app.py::grpo_bench [--profile] [--extra "ARGS"] [--out FILE]` runs `box.py grpo-bench
+`modal run training/launch/cloud/modal_app.py::grpo_bench [--profile] [--extra "ARGS"] [--out FILE]` runs `box.py grpo-bench
 grpo_40k` on a Modal H200 (`grpo_bench_run`, the mounted checkout's code, the start model from the volume): the run's
 own command (`GRPO_RUNS`) for 40 updates, two windows of τ 20, with no Hub sync; ~23 min and ~$2.2 a run. Its metric
 is window 2's seconds an update plus an evaluation's share (its seconds over `--eval-every`, 200): window 1 pays the

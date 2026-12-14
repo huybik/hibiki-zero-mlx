@@ -1,6 +1,6 @@
 # Heads student
 
-Read when touching `training/student/heads.py`, or running, scoring or judging the parallel-heads
+Read when touching `training/core/model/heads.py`, or running, scoring or judging the parallel-heads
 phone student (`student_heads14_cb16`), its on-policy runs (`both_heads_z*`), its 6-bit finish or
 `archive/student_heads_coreml6`. Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) ·
 [Codebooks](#codebooks) · [Voice](#voice) · [Speed](#speed) · [SFT run](#sft-run) ·

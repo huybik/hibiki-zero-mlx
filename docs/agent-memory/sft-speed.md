@@ -1,6 +1,6 @@
 # SFT training speed
 
-Read when touching `training/finetune/lm_training.py`, or when choosing a GPU pod or measuring
+Read when touching `training/core/model/lm_training.py`, or when choosing a GPU pod or measuring
 training, validation or checkpoint speed.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Fast path](#fast-path) ·
 [Measurements](#measurements) · [By GPU](#by-gpu)
@@ -23,7 +23,7 @@ host syncs: [cloud-sft](cloud-sft.md#bench)):
 - grouped-query attention runs in SDPA (`enable_gqa`) instead of copying each key and value to 16
   heads (validation, and steps past the ring; generation steps are the next item);
 - a generation step's attention (`_step_attention`, from `LMGen._step`) reads only the written
-  slots of the KV cache, in the Triton kernel `training/decode_attention.py` (shared with VieNeu),
+  slots of the KV cache, in the Triton kernel `training/core/model/decode_attention.py` (shared with VieNeu),
   which reads their count on the device, so the main transformer's CUDA graph replays at every
   step; the query heads that share a key/value head read its cache once, together (see below);
 - the depformer's training forward runs its 16 codebook steps step-major (`unbind`/`stack`,
@@ -43,7 +43,7 @@ host syncs: [cloud-sft](cloud-sft.md#bench)):
   shape class, and past the limit a function's new variants run eagerly for the rest of the
   process. Training builds two graphs of `_rms_norm` (the LM's output norm); a process that
   resumes, validates, trains and validates again built 8 (2026-11-03, H200 NVL);
-- non-streaming CUDA `MimiModel.encode` runs `training.cache.mimi_cuda.FastMimiEncoder.from_moshi`
+- non-streaming CUDA `MimiModel.encode` runs `training.core.model.mimi_cuda.FastMimiEncoder.from_moshi`
   (8 × 16 s in 8.01 ms on the RTX 5090, 15,976× real time; `rooms.room_codes`' batches of 8 use it,
   [noisy-source](noisy-source.md#speed)), and `MimiModel._apply` drops `_fast_encoder` when Mimi
   moves to the CPU, so parking Mimi frees its GPU weights at once. `generation.decode_wavs` decodes

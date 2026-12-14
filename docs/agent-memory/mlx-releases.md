@@ -30,7 +30,7 @@ Back to [CONTEXT.md](../../CONTEXT.md). Staging and the quantization recipes:
   and a model card (results, MLX and moshi loading, porting notes, the licence's research-only use).
   It is the one public place the vi6k tokenizer is; the folder alone stages or loads the model.
   Beside it, `release/twoway_grpo1400_mlx_q6/` is the 6-bit bundle as staged and checked on the Mac
-  (with a short card): `inference/main.py --model <it>` runs it, nothing to stage.
+  (with a short card): `inference/translate/main.py --model <it>` runs it, nothing to stage.
 - **The 40k builds** (user, 2026-12-12: "core ml 6 + mlx 6"): `release/upstream40k_grpo1800_mlx_q6/` is
   `release/40k` (GRPO update 1,800, [upstream-sft](upstream-sft.md#grpo)) at `--bits 6` with Mimi and
   `mimi-decoder.mlmodelc` (3.28 GB of weights, `direction.weight` bf16 [2, 2048]). Its Core ML twin

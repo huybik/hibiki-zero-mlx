@@ -36,8 +36,8 @@ def group_rows(source: str, shard: str, parquet: str, group: int, first: int,
     import soundfile as sf
     import soxr
 
-    from training.audio.bandwidth import bandwidth_hz
-    from training.audio.decode import encode_opus
+    from training.core.audio.bandwidth import bandwidth_hz
+    from training.core.audio.decode import encode_opus
     from training.tranche.asr import wav_16k
     from training.tranche.yodas import RATE, SHORT_S, spread_db
 

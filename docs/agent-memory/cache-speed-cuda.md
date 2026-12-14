@@ -163,7 +163,7 @@ path (TF32 moshi + transformers, `NO_TORCH_COMPILE=1`) on 4 shards × 1,080 real
 ## The 40k build on the RTX 5090
 
 Vast 64380350 (RTX 5090 32 GB, capped by its host at 431 W, an 11.52-CPU quota, 58 GiB of RAM, 30 GB of
-`/dev/shm`), `tranche.cache build --direction both` on six shards of the 40k sources (yodas_en 0100, yodas2
+`/dev/shm`), `cache.tranche build --direction both` on six shards of the 40k sources (yodas_en 0100, yodas2
 vi000-00000300 and vi101-00000235, vietspeech train-00005, yodas 0040, yodas_more 0040; 636.5 h of Mimi audio),
 inputs local, pushes stubbed, 2026-12-08:
 

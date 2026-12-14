@@ -1,7 +1,7 @@
 # Mimi on neural accelerators
 
-Read when touching `inference/tools/mimi_step.py`, `inference/tools/export_mimi_coreml.py`,
-`inference/tools/coreml.py` or `inference/swift/Sources/HibikiCore/NeuralDecoder.swift`, or when
+Read when touching `inference/coreml/mimi_step.py`, `inference/coreml/export_mimi_coreml.py`,
+`inference/coreml/coreml.py` or `inference/swift/Sources/HibikiCore/NeuralDecoder.swift`, or when
 moving Mimi onto an NPU: the Apple Neural Engine now, Qualcomm's later. The heads student's LM on
 the Neural Engine is [lm-npu](lm-npu.md).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Step module](#step-module) · [Core ML](#core-ml) ·
@@ -34,8 +34,8 @@ mimi_step.py (PyTorch, fp32 exact) ─► export_mimi_coreml.py ─► mimi-deco
 
 ## Core ML
 
-- `python -m inference.tools.export_mimi_coreml CHECKPOINT MODEL_DIR --decoder-codebooks N` traces
-  the decoder step at one frame per call, converts it (`tools/coreml.py`, shared with the LM's
+- `python -m inference.coreml.export_mimi_coreml CHECKPOINT MODEL_DIR --decoder-codebooks N` traces
+  the decoder step at one frame per call, converts it (`coreml/coreml.py`, shared with the LM's
   export) to an fp16 ML program (iOS 18, CPU and Neural Engine) and compiles it, in ~10 s;
   `--encoder-frames K` adds the encoder for experiments. N is the LM's `dep_q`; the Swift runtime
   checks it. A new model replaces the old only once it compiled. The compiled `.mlmodelc` is what an

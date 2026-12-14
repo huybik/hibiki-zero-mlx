@@ -1,6 +1,6 @@
 # Tranche cache
 
-Read when touching `training/tranche/cache.py`: the real-Vietnamese tranche's grounded caches, its
+Read when touching `training/cache/tranche.py`: the real-Vietnamese tranche's grounded caches, its
 row gates and their thresholds, and running the build on the box (CUDA) or the Mac (MLX). The
 build itself, on either device, and what its speed depends on are in [cache-build](cache-build.md);
 the tranche and its other steps in [real-vi-tranche](real-vi-tranche.md); the row layout in
@@ -8,7 +8,7 @@ the tranche and its other steps in [real-vi-tranche](real-vi-tranche.md); the ro
 Back to [CONTEXT.md](../../CONTEXT.md) · [Gates](#gates) · [Running](#running) · [Scale-up](#scale-up) ·
 [The validation cache](#the-validation-cache)
 
-`training/tranche/cache.py build <sources>` turns each segments shard whose `text_en`, `en_audio`
+`training/cache/tranche.py build <sources>` turns each segments shard whose `text_en`, `en_audio`
 and `asr_vi` are on the Hub into `<root>/cache/<source>/shard_<shard>.pt`, pushed to `<source>/`
 of the cache repo (`repo.CACHE_REPO`), one cache per source (see
 [Decision](real-vi-tranche.md#decision)); `--direction en-vi` (its tokenizer the Vietnamese swap, `paths.DIRECTION_TOKENIZERS`) builds
@@ -104,14 +104,14 @@ draws use split `train`. It skips the shards held out for evaluation
 ## Running
 
 - On the box: `restart.sh cache` ([tranche-box](tranche-box.md)), which runs
-  `/workspace/envs/cache/bin/python -m training.tranche.cache build yodas yodas_more yodas2 vietspeech yodas_en
+  `/workspace/envs/cache/bin/python -m training.cache.tranche build yodas yodas_more yodas2 vietspeech yodas_en
   --direction both --drop-inputs` (the 40k run's sources, tried again after a failure as voice is; `--device cuda`, the
   default): both directions in one pass, each shard read and decoded once, on
-  Python 3.14t with Triton from `box/envs.sh` (the `.venv` runs it too) ([cache-speed-cuda](cache-speed-cuda.md)). Needs `data/eval` (`.venv/bin/python -m training.finetune.eval_sets --sets fleurs
+  Python 3.14t with Triton from `box/envs.sh` (the `.venv` runs it too) ([cache-speed-cuda](cache-speed-cuda.md)). Needs `data/eval` (`.venv/bin/python -m training.tranche.eval_sets --sets fleurs
   multimed`, 41 s; add `fleurs-en` to build an English source) and `weights/` ([docs/finetune.md](../finetune.md)). With the TTS and the ASR
   server on the GPU, ~1.3 GB of it is free, so the build runs after them.
 - On the Mac, when no box runs: from the repo root with `HF_TOKEN_AN` in the environment,
-  `nice -n 19 python -m training.tranche.cache build giga --device mlx --root <dir> --limit <n>`
+  `nice -n 19 python -m training.cache.tranche build giga --device mlx --root <dir> --limit <n>`
   (the conda Python, as `cache.en_speech`). Its parts come from the Hub into the HF
   cache on `/Volumes/data`; the caches go to `<root>/cache/` and the cache repo. Give it `--limit`
   when the box builds too: each run lists the Hub once at its start, so both would build the same
@@ -181,7 +181,7 @@ training's EN→VI.
   1,148 rows of the 44,038 the gate keeps (1.9 h, median 5.4 s, 250 recordings; 627 of the 1,007 recordings
   report), in 16 min on the Mac, most of it reading the training text: the overlap rule drops most rows, since
   GigaSpeech 2 and YODAS both crawled YouTube, and a row whose text trained elsewhere would read low.
-- Built by `training/cloud/hf_heldout.sh COMMIT giga` on HF Jobs (its docstring has the command): the tranche
+- Built by `training/launch/cloud/hf_heldout.sh COMMIT giga` on HF Jobs (its docstring has the command): the tranche
   box's envs, `voice.py run giga --heldout` (the listed rows alone voiced under the ASR check, the rest of the two
   archives' `en_audio` null, to the tranche repo), then `cache.py build giga --heldout --direction both`, which
   keeps only the listed rows and drops a row whose voiced clip failed its check (`en_broken`): no curation reads

@@ -1,6 +1,6 @@
 # SFT and distillation speed on the RTX 5090
 
-Read when touching `training/finetune/bf16_adamw.py`, `training/finetune/fp8_linear.py`, `train.py
+Read when touching `training/core/model/bf16_adamw.py`, `training/core/model/fp8_linear.py`, `train.py
 --bf16-adamw`, `--fp8` or `--fp8-teacher`, or measuring training on a 32 GB Blackwell card.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Levers](#levers) · [Measured](#measured) ·
 [Slices distillation kernels](#slices-distillation-kernels). The trainer's fast path and the other
@@ -15,7 +15,7 @@ RTX 5090: 32 GB, sm_120, $0.511/h, ~515 W (2026-11-26, box 62513802). Full-model
 - Ruled out (2026-11-23): 3B fp32 SFT (46.7 GiB of static states), host-offload AdamW (~94 GB host
   traffic a step, estimated 1,400–2,700 fr/s) and 8-bit blockwise moments (29 GiB static, broke a
   tensor, [sft-speed](sft-speed.md#measurements)).
-- **`--bf16-adamw`** (`training/finetune/bf16_adamw.py`): keeps 2D+ weights, gradients, and AdamW
+- **`--bf16-adamw`** (`training/core/model/bf16_adamw.py`): keeps 2D+ weights, gradients, and AdamW
   moments (`m`, `v`) in bf16 (8 bytes/param = **23.3 GiB** on 3B, **15.4 GiB** on student + 3B
   bf16 teacher), keeping 1D norms/scales/biases in fp32. A single fused Triton kernel runs each
   AdamW update in fp32 registers with fused gradient clipping (no separate grad-scaling pass or
@@ -33,7 +33,7 @@ RTX 5090: 32 GB, sm_120, $0.511/h, ~515 W (2026-11-26, box 62513802). Full-model
     while the bf16 model barely moves (H100, 2026-12-05, [upstream-sft](upstream-sft.md#speed)). The parity above
     started from fp32-trained weights.
 - **Selective checkpointing (`--grad-checkpoint --grad-checkpoint-layers N`) and `--fp8`**
-  (`training/finetune/fp8_linear.py`, rowwise E4M3 `torch._scaled_mm` on the main transformer's
+  (`training/core/model/fp8_linear.py`, rowwise E4M3 `torch._scaled_mm` on the main transformer's
   linears, and a depformer's or its slices' with `depformer_in`, in training): whole-loop compiled
   checkpointing in bf16 fuses norms/residuals across layers; per-layer compile under `--fp8`
   avoids unrolling 28 quantize+scaled_mm blocks (~20× faster compile). Keeping Mimi on CPU during

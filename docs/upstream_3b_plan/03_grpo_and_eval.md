@@ -17,7 +17,7 @@ overwrites GRPO's timing gains).
 
 ## 1. 40k GRPO rollout data (`box.py` `GRPO_DATA`)
 
-`training/cloud/box.py` already wires the full 40k GRPO rollout config (`GRPO_DATA`):
+`training/launch/cloud/box.py` already wires the full 40k GRPO rollout config (`GRPO_DATA`):
 
 - **Translation rollouts (`DATA_40K`, Tier 1 `curation-40k.parquet`):** all real Vietnamese
   (`giga`, `pho`, `vivoice`, `yodas`, `yodas_more`, `yodas2`, `vietspeech`) for VI→EN and all real
@@ -61,7 +61,7 @@ and `s/update` (~8–10 s on H100/H200) at `0.3` share.
 
 ### Step 2 — Full anchored GRPO run
 Add the winning decay checkpoint (final or 5-checkpoint average) into `GRPO_RUNS` in
-`training/cloud/box.py` and run through `box.py segment`:
+`training/launch/cloud/box.py` and run through `box.py segment`:
 
 ```text
 GRPO_DATA (40k Tier 1 + REPEAT_40K + --room-share 0.5 + --single-row-share 0.3 + EVALS)
@@ -87,7 +87,7 @@ Score the winning GRPO checkpoint alongside the current shipping baseline (`rele
 1,000 resamples; each clip evaluated under its explicit direction toggle), and archive raw outputs
 to `/Volumes/data/hibiki-zero-evals/` before releasing the machine: `box.py test <GRPO best>
 grpo_twoway/best/best_step001400.safetensors --name NAME` on an HF Jobs H200 (each under its run's config; `grpo1400` as
-its run saved it), then `python -m training.finetune.bootstrap <grpo1400's> <the GRPO best's>`
+its run saved it), then `python -m training.eval.bootstrap <grpo1400's> <the GRPO best's>`
 on their `tests/NAME/<model>/predictions.csv` on the Mac (on the restricted repo, a dataset: GigaSpeech 2's rows).
 
 | Gate | Benchmark / set | Reference (`grpo1400` / `40k_rep` 171k) | Pass criterion |
@@ -113,14 +113,14 @@ Vietnamese (never VieNeu TTS Vietnamese), `en-vi-val` and `en-vi-val-noisy` read
 
 The explicit `direction` LUT conditioner is now implemented end to end across training and Apple
 runtimes:
-- **Training & GRPO:** `training/finetune/direction.py` (`direction.conditions` pinned non-blocking
+- **Training & GRPO:** `training/core/model/direction.py` (`direction.conditions` pinned non-blocking
   on CUDA), `--repeat-cache-dir` (`REPEAT_40K`), and repeat eval sets (`eval_rows.repeat_sets`).
 - **Core ML & Apple apps (done):** `export_lm_coreml.py` writes `lm-direction.bin` and
   `lm_coreml.direction`; Swift `NeuralLM`, `Translator.direction`, `hibiki --direction`, and Speech
   Live iOS/macOS all wire the user toggle ([lm-npu](../agent-memory/lm-npu.md#export),
   [upstream-sft](../agent-memory/upstream-sft.md#direction)). Note: MLX inference currently refuses
   the direction table (`convert_mlx.py` stages `direction.weight` for Core ML export).
-- **Android app (port before Android release):** `apps/android/`'s C++ engine (`engine.h`) and
+- **Android app (port before Android release):** `app/android/`'s C++ engine (`engine.h`) and
   `onevoice-ai-challenge`'s ONNX export need the `direction.weight` host table added to every frame's
   input embedding sum (identical 1-vector addition as Swift `NeuralLM+Host.swift`).
 

@@ -7,38 +7,50 @@ Hibiki-Zero speech translation, Vietnamese ↔ English, from training to the pho
   as Core ML on the Neural Engine;
 - training in PyTorch on one CUDA GPU: full-model SFT and GRPO of the 3B for Vietnamese ↔
   English in one two-way model, and the phone students cut from it;
-- Speech Live, the live translation app: for iPhone and Mac ([`apps/ios`](apps/ios/README.md)) and
-  for Android on Snapdragon NPUs ([`apps/android`](apps/android/README.md)).
+- Speech Live, the live translation app: for iPhone and Mac ([`app/ios`](app/ios/README.md)) and
+  for Android on Snapdragon NPUs ([`app/android`](app/android/README.md)).
 
 Upstream: [kyutai-labs/hibiki-zero](https://github.com/kyutai-labs/hibiki-zero) ·
 [paper](https://arxiv.org/abs/2602.11072) · weights license CC BY-NC-SA 4.0.
 
 ## Layout
 
+Three roots, each a `core/` its features share and one folder per feature. A feature imports
+only itself and the core folders (`lint-imports` checks it), and Python runs from the repo root as
+`python -m <root>.<feature>.<module>`.
+
 ```text
 inference/            Apple Silicon
-  main.py             file and microphone translation CLI (MLX)
-  hibiki_mlx/         runtime: model loading, file mode (CPU Mimi codec overlapped with the GPU
+  core/               the MLX runtime: model loading, file mode (CPU Mimi codec overlapped with the GPU
                       LM), mic mode, level stage, voice gate, echo canceller, direction primers
     lm/               the LM: vendored moshi_mlx with the Hibiki-Zero deltas
-  tools/              quantized/BF16 staging, the quantization gate, benchmark, Core ML export
-  assets/             leon.wav (French gate clip), the direction primers
+    assets/           leon.wav (French gate clip), the direction primers
+  translate/          file and microphone translation CLI (MLX)
+  convert/            quantized/BF16 staging of a PyTorch checkpoint
+  gate/               the quantization gate and the stage benchmark
+  coreml/             a phone student's LM and Mimi as Core ML models
   macos/              native SwiftUI file and microphone test app
   swift/              Swift runtime for the phone students (Core ML LM): CLI, iOS bench app
-apps/                 Speech Live
+app/                  Speech Live
   ios/                the iPhone and Mac app (SwiftUI; the LM in Core ML or MLX)
   android/            the Android app (Kotlin, a C++ engine on the Snapdragon NPU)
-  export_silero.py    the apps' Silero VAD weights
+  vad/                the apps' Silero VAD weights
 training/             CUDA · PyTorch
-  h100.sh             pinned GPU setup, preflight, SFT and GRPO runs and resume with HF recovery
-  paths.py            repository defaults and file guards
-  cache/              grounded Mimi + CTC caches (one engine, MLX or CUDA), their publishing, noisy copies
-  audio/              decoding, room/noise augmentation, Kaldi features
+  core/               paths, Hub commits; audio/ decoding, augmentation and measures; model/ the LM,
+                      its students' parts, the direction toggle, losses and kernels; data/ cache
+                      manifests, rows, streams, word timing, the tranche repos; run/ checkpoints and
+                      HF recovery; scoring/ evaluation rows, generation, metrics, voice scores
+  launch/             h100.sh (pinned GPU setup, preflight, SFT and GRPO runs, resume), the box's
+                      launchers (box/), Modal and HF Jobs (cloud/)
   en_vi_dataset/      the EN-VI dataset: its publisher and the Mac's MLX VieNeu TTS
-  finetune/           full-model SFT and GRPO trainers, evaluation, HF recovery sync
-  tranche/            the real-Vietnamese tranche: ingest, ASR check, translation, TTS, caches
+  tranche/            the real-Vietnamese tranche: ingest, cleaning, ASR check, translation, TTS; eval sets
+  cache/              grounded Mimi + CTC caches (one engine, MLX or CUDA), their publishing, noisy copies
+  curation/           the rows each direction leaves out
   vi_tokenizer/       the Vietnamese tokenizer swap for two-way text
-  student/            the phone students cut from the two-way model, their Core ML palettization
+  sft/                full-model SFT
+  grpo/               GRPO after SFT
+  eval/               free-running evaluation and paired bootstrap
+  student/            the phone students cut from the two-way model, snapped onto their palettization
 docs/                 the pod guide, the technical report, the vision, agent notes
 weights → …           upstream and staged models (gitignored, shared by both paths)
 data/  runs/          caches and training runs (gitignored)
@@ -61,7 +73,7 @@ hf download kyutai/hibiki-zero-3b-pytorch-bf16 \
   "mimi-pytorch-e351c8d8@125.safetensors" \
   tokenizer_spm_48k_multi6_2.model \
   --local-dir weights
-python -m inference.tools.convert_mlx --bits 4 \
+python -m inference.convert.convert_mlx --bits 4 \
   --checkpoint "weights/hibiki-pytorch-77f82164@110.safetensors" --config weights/config.json \
   --mimi "weights/mimi-pytorch-e351c8d8@125.safetensors" --out-dir weights/hibiki-zero-3b-q4
 ```
@@ -77,8 +89,8 @@ and how to sample (`lm_gen_config`).
 Run file or microphone translation:
 
 ```bash
-python inference/main.py inference/assets/leon.wav
-python inference/main.py --mic
+python -m inference.translate.main inference/core/assets/leon.wav
+python -m inference.translate.main --mic
 ```
 
 `--model` accepts `3b` or a staged model directory. File mode feeds the source as training's
@@ -105,7 +117,7 @@ open "inference/macos/HibikiTestApp/build/Hibiki Test.app"
 The SwiftUI app provides model and audio pickers, the spoken language (Auto, or `--speaking`),
 file translation (with stop) and playback, live microphone start/stop, the translated text, and
 the backend log. It runs its own checkout's
-`inference/main.py` with the conda Python at `/opt/homebrew/Caskroom/miniconda/base/bin/python`,
+`python -m inference.translate.main` with the conda Python at `/opt/homebrew/Caskroom/miniconda/base/bin/python`,
 and opens on the model last chosen, else the shipping two-way bundle where this puts it,
 `weights/release/twoway_grpo1400_mlx_q6`:
 
@@ -113,16 +125,15 @@ and opens on the model last chosen, else the shipping two-way bundle where this 
 hf download huybik/hibiki-zero-vi-full-sft --include "release/twoway_grpo1400_mlx_q6/*" --local-dir weights
 ```
 
-The inference tools in `inference/tools/` run from the repo root as
-`python -m inference.tools.<tool>`:
+The inference tools run from the repo root as `python -m inference.<feature>.<tool>`:
 
-- `convert_mlx`: stage an exact PyTorch checkpoint as an MLX model directory, quantized
+- `convert.convert_mlx`: stage an exact PyTorch checkpoint as an MLX model directory, quantized
   (`--bits`) or BF16, with the tokenizer it is on.
-- `gate`: score a model directory on evaluation pairs through the runtime's file mode, as
+- `gate.gate`: score a model directory on evaluation pairs through the runtime's file mode, as
   training scores its checkpoints.
-- `bench`: stage timing and silence-input gate.
-- `export_lm_coreml` and `export_mimi_coreml`: a phone student's LM (`lm_step`) and Mimi's
-  decoder (`mimi_step`) as Core ML models (`coreml`), for the
+- `gate.bench`: stage timing and silence-input gate.
+- `coreml.export_lm_coreml` and `coreml.export_mimi_coreml`: a phone student's LM (`lm_step`) and
+  Mimi's decoder (`mimi_step`) as Core ML models (`coreml`), for the
   [Swift runtime](inference/swift/README.md).
 
 ## Training
@@ -131,17 +142,17 @@ Training runs only on a Linux pod with one H100 or H200 of 80 GB or more (the ph
 GRPO also on an RTX 5090), through the pinned CUDA 13.4 launcher:
 
 ```bash
-./training/h100.sh setup
-./training/h100.sh preflight
-./training/h100.sh run RUN_NAME --cache-dir data/cache/EN_SPEECH_TRAIN --val-cache-dir data/cache/VALIDATION
-./training/h100.sh run RUN_NAME   # continues it, e.g. after a preemption
-./training/h100.sh grpo RUN_NAME ...
+./training/launch/h100.sh setup
+./training/launch/h100.sh preflight
+./training/launch/h100.sh run RUN_NAME --cache-dir data/cache/EN_SPEECH_TRAIN --val-cache-dir data/cache/VALIDATION
+./training/launch/h100.sh run RUN_NAME   # continues it, e.g. after a preemption
+./training/launch/h100.sh grpo RUN_NAME ...
 ```
 
-Training modules run from the repository root as `python -m training.<package>.<module>`.
-`training.finetune.train` is the SFT trainer: every parameter from a full-model weight, fp32
+Training modules run from the repository root as `python -m training.<feature>.<module>`.
+`training.sft.train` is the SFT trainer: every parameter from a full-model weight, fp32
 master weights and bf16 autocast on grounded caches, streams of one direction or both, and the
-phone students' distillation and palettization; `training.finetune.grpo` is GRPO for the full
+phone students' distillation and palettization; `training.grpo.grpo` is GRPO for the full
 model. Checkpoints are exact full-model states; partial or adapter checkpoints are
 rejected.
 

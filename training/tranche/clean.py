@@ -3,7 +3,7 @@
 docs/upstream_3b_plan/01_data_and_curation.md §4.2): each row's first reason to drop it, or none, so translation, voicing
 and the cache build skip it ([real-vi-tranche](../../docs/agent-memory/real-vi-tranche.md#pipeline)). The reasons, in
 this order:
-  synthetic   its synth part's score under synth.SYNTH_BELOW: the row's own, or its video's probes' (synth.py)
+  synthetic   its synth part's score under filters.SYNTH_BELOW: the row's own, or its video's probes' (synth.py)
   evaluation  its transcript overlaps an evaluation sentence (filters.overlaps, as the cache build checks)
   loop        its transcript repeats itself: zlib packs its spoken words over LOOP_RATIO
   duplicate   its transcript (filters.spoken, DUP_MIN words or more) was said in an earlier row, of a REFERENCE
@@ -28,7 +28,6 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
-CLEANED = {"vi": ("yodas", "yodas_more", "yodas2", "vietspeech"), "en": ("yodas_en",)}
 # Earlier corpora whose transcripts count as said; their own rows are the curation's (curate.py's duplicate gate).
 REFERENCE = {"vi": {"pho": "text", "vivoice": "text", "giga": "text"}, "en": {"en_speech": "text_en"}}
 DUP_MIN = 8  # words (Vietnamese syllables): shorter lines ("cảm ơn các bạn") are everyday speech, not repeats
@@ -42,7 +41,7 @@ CAPPED = ("yodas", "yodas_more")  # their rows of one video count together again
 
 def key(text: str, lang: str) -> int | None:
     """A transcript's duplicate key: a 64-bit hash of its spoken words, None under DUP_MIN of them."""
-    from training.tranche.filters import spoken
+    from training.core.data.filters import spoken
 
     words = spoken(text, lang)
     if len(words) < DUP_MIN:
@@ -52,7 +51,7 @@ def key(text: str, lang: str) -> int | None:
 
 def loop_ratio(text: str, lang: str) -> float:
     """How well zlib packs a transcript's spoken words: a loop ("anh ơi anh ơi anh ơi ...") packs far past speech."""
-    from training.tranche.filters import spoken
+    from training.core.data.filters import spoken
 
     raw = " ".join(spoken(text, lang)).encode()
     return len(raw) / len(zlib.compress(raw)) if raw else 0.0
@@ -66,7 +65,7 @@ def read_shard(source: str, part_files: dict[str, str], lang: str, text_col: str
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem
 
-    from training.tranche.filters import overlaps
+    from training.core.data.filters import overlaps
 
     fs = HfFileSystem(token=os.environ["HF_TOKEN_AN"])
 
@@ -85,19 +84,6 @@ def read_shard(source: str, part_files: dict[str, str], lang: str, text_col: str
     return {"ids": ids, "docs": seg.column("doc").to_pylist(), "durations": seg.column("duration_s").to_pylist(),
             "synth": synth.column("synth_score").to_pylist(), "keys": [key(t, lang) for t in texts],
             "evaluation": [overlaps(t, grams, lang) for t in texts], "loops": [loop_ratio(t, lang) for t in texts]}
-
-
-def dropped(root: Path, source: str, name: str) -> dict[str, str]:
-    """A shard's rows (`name`: its file's) the cleaning drops, id -> reason: its clean part, here or on the Hub, for a
-    CLEANED source; none for another, which was not cleaned."""
-    if source not in {s for sources in CLEANED.values() for s in sources}:
-        return {}
-    import pyarrow.parquet as pq
-
-    from training.tranche.repo import part_file
-
-    t = pq.read_table(part_file(root, source, "clean", name), columns=["id", "drop"])
-    return {i: d for i, d in zip(t.column("id").to_pylist(), t.column("drop").to_pylist(), strict=True) if d}
 
 
 def capped(rows: list[tuple[int, float]], budget_s: float) -> set[int]:
@@ -119,9 +105,8 @@ def run(args: argparse.Namespace) -> None:
     import pyarrow.parquet as pq
     from huggingface_hub import HfApi
 
-    from training.tranche.filters import eval_grams
-    from training.tranche.repo import REPO, SOURCES, log, push_files, retried
-    from training.tranche.synth import SYNTH_BELOW
+    from training.core.data.filters import SYNTH_BELOW, eval_grams
+    from training.core.data.repo import CLEANED, REPO, SOURCES, log, push_files, retried
 
     files = HfApi(token=os.environ["HF_TOKEN_AN"]).list_repo_files(REPO, repo_type="dataset")
     base = f"datasets/{REPO}/"

@@ -21,8 +21,8 @@ from typing import Any
 
 import numpy as np
 
-from training.audio.decode import Rejected
-from training.cache.timing import (
+from training.core.audio.decode import Rejected
+from training.core.data.timing import (
     ALIGNERS,
     Aligner,
     AlignmentError,
@@ -31,7 +31,7 @@ from training.cache.timing import (
     sentencepiece_groups,
     timed_sentencepiece_tokens,
 )
-from training.paths import CACHE_FORMAT, DEFAULT_DIRECTION, durable, exit_with_parent
+from training.core.paths import CACHE_FORMAT, DEFAULT_DIRECTION, durable, exit_with_parent
 
 SAMPLE_RATE = 24_000  # Mimi
 FRAME_SAMPLES = 1920  # one 12.5 Hz code frame
@@ -132,7 +132,7 @@ def prepare(source_audio: bytes, target_audio: bytes) -> tuple[np.ndarray, np.nd
     mean and unit variance over the clip as wav2vec2's feature extractor does."""
     import soxr
 
-    from training.audio.decode import decode
+    from training.core.audio.decode import decode
 
     source, source_rate = decode(source_audio)
     target, target_rate = decode(target_audio)
@@ -332,7 +332,7 @@ def prepare_dual_rows(
     slab."""
     import soxr
 
-    from training.audio.decode import decode
+    from training.core.audio.decode import decode
 
     out: list[DualPlanned | Rejected] = []
     chunks: list[np.ndarray] = []

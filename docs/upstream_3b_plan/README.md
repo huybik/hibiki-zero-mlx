@@ -99,7 +99,7 @@ a new architecture from random initialization.
 ## Execution status & remaining budget (as of 2026-12-11)
 
 Compute runs on **Modal (`H100!`, 20,962 frames/s / 0.36 s per 8,192-frame update)** and **HF Jobs
-(`h200`, 700 W)** via `training/cloud/box.py` + `modal_app.py` / `hf_job.sh`
+(`h200`, 700 W)** via `training/launch/cloud/box.py` + `modal_app.py` / `hf_job.sh`
 ([cloud-sft](../agent-memory/cloud-sft.md)). Phone student distillation & QAT also run cleanly on
 an **RTX 5090** (`--bf16-adamw --park-states`, ~40% cheaper per frame).
 

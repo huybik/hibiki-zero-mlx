@@ -2,7 +2,7 @@
 
 Read when touching a direction (`--direction`, `cache.rows.Settings.direction`, a shard's or manifest's
 `direction`), the run's text tokenizer (`--tokenizer`, `model.run_tokenizer`, `paths.swap_slots`, a
-manifest's `tokenizer` and `token_ids`), the Vietnamese aligner (`cache.timing.ALIGNERS["vi"]`), an
+manifest's `tokenizer` and `token_ids`), the Vietnamese aligner (`timing.ALIGNERS["vi"]`), an
 `en-vi` cache, the English-audio evaluation sets, or the two-way run; the next one is
 [teacher-next](teacher-next.md).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) · [Where a direction lives](#where-a-direction-lives) ·

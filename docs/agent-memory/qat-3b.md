@@ -1,6 +1,6 @@
 # The 3B at 4 bits on the Neural Engine
 
-Read when touching `box.py`'s `QAT_3B` or `qat4_3b*` runs, `inference/tools/coreml.py`'s palettization check, or
+Read when touching `box.py`'s `QAT_3B` or `qat4_3b*` runs, `inference/coreml/coreml.py`'s palettization check, or
 training, snapping or exporting the 3B at 4 bits. Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) ·
 [Method](#method) · [Runs](#runs) · [Export](#export) · [Not yet](#not-yet). The plan:
 [05_3b_on_phone](../upstream_3b_plan/05_3b_on_phone.md) step 3, by
@@ -23,7 +23,7 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   and the depformer's 256 (its 6 layers x 9 weight sets x 4, the 9 `depformer_in`, the 16 `linears`, the 15
   `depformer_emb` as the export holds them in the graph, [dim, card]; 0.990B, the export's unique 990M). The input
   tables (summed on the host), the norms and the direction table stay as they are.
-- A 4-bit fit of the whole 3B on the M4 Pro's CPU: 91 s, 9.9 GB peak (`palettize.py --device cpu`). A snap's error,
+- A 4-bit fit of the whole 3B on the M4 Pro's CPU: 91 s, 9.9 GB peak (`snap.py --device cpu`). A snap's error,
   RMS against the weight's RMS: 0.12 on a layer's `gating.linear_in`, 0.15 on `text_linear`, 0.12 on a depformer
   `in_projs`.
 - Distilled from its own bf16 weights (the teacher is the start), so the loss starts at what the tables cost and
@@ -93,7 +93,7 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   back every weight, value for value against the fp16 program (the bf16 staging's values, but under ~6e-5, where fp16
   is subnormal). It only prints: an export with other bits than the snap's says `0 exact` and still succeeds.
 - Checked before any training (2026-12-13, on the Mac): `release/40k` snapped to 4-bit tables
-  (`palettize.py --bits 4 --device cpu`), staged in bf16 (`convert_mlx.py`) and exported at `--bits 4` gave back all
+  (`snap.py --bits 4 --device cpu`), staged in bf16 (`convert_mlx.py`) and exported at `--bits 4` gave back all
   369 weights exactly: `lm-trunk-0` 56, `lm-trunk-1` 57, `lm-depformer-0`/`-1` 108 each, `lm-depformer-2` 40, the
   `Palettizer`'s set weight for weight. So a QAT checkpoint snapped onto its tables reaches the Neural Engine as it
   trained, and the export palettizes nothing it did not train. The export took 5.5 min (17.3 GB peak RSS); the LM's
@@ -101,7 +101,7 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   untrained build is `weights/qat4_3b/ptq4/ane4` (its fp32 snap and bf16 staging beside it), not on the Hub; log in
   `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ptq-2026-12-13/`.
 - The run's build (2026-12-14, the check above's steps): `qat4_3b`'s pair 6,000 snapped onto its frozen
-  tables (`palettize.py --bits 4 --tables trainer_step006000.pt`, 59 s), staged (`convert_mlx.py`, 7.70 GB bf16) and
+  tables (`snap.py --bits 4 --tables trainer_step006000.pt`, 59 s), staged (`convert_mlx.py`, 7.70 GB bf16) and
   exported at `--bits 4` (5.0 min, 17.5 GB peak): all 369 weights exact, the same 1.33 GiB of models. It is
   `weights/qat4_3b/qat4_step006000/ane4` (with the 6-bit release's `mimi-decoder.mlmodelc` and tokenizer copied in),
   not on the Hub. Gate as the 6-bit build's ([mlx-releases](mlx-releases.md)): the first 20 FLEURS dev rows each

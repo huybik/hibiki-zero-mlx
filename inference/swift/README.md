@@ -2,7 +2,7 @@
 
 Hibiki-Zero in Swift, for macOS and iOS: the LM runs as Core ML, on the Neural Engine by default,
 beside it Mimi encodes in MLX on the GPU and decodes on the Neural Engine. It runs the model
-directories `inference/tools/export_lm_coreml.py` writes (`lm_coreml` in `config.json`: the
+directories `inference/coreml/export_lm_coreml.py` writes (`lm_coreml` in `config.json`: the
 parallel-heads student, a `depformer_parallel` slices student, or the two-way 3B), plus Mimi's
 decoder as a compiled Core ML model (`mimi-decoder.mlmodelc`, below). MLX models run in Python
 ([mlx-inference](../../docs/agent-memory/mlx-inference.md)).
@@ -25,10 +25,10 @@ layers, `lm-trunk-0` and `lm-trunk-1`, and its depformer three, slices 0-3, 4-7 
 
 ```sh
 # ~15 min of k-means on one core at 6 bits
-python -m inference.tools.export_lm_coreml weights/student_heads14_cb16/s16k_bf16 \
+python -m inference.coreml.export_lm_coreml weights/student_heads14_cb16/s16k_bf16 \
   weights/student_heads14_cb16/s16k_ane6 --bits 6
 # Mimi's decoder for this model's dep_q (or fewer codebooks, which the runtime accepts)
-python -m inference.tools.export_mimi_coreml \
+python -m inference.coreml.export_mimi_coreml \
   weights/student_heads14_cb16/s16k_ane6/mimi-pytorch-e351c8d8@125.safetensors \
   weights/student_heads14_cb16/s16k_ane6 --decoder-codebooks 16
 ```
@@ -48,7 +48,7 @@ inference/swift/.build/xcode/Build/Products/Release/hibiki bench CLIP.wav --minu
 Both take `--model DIR` (default `weights/student_slices14/pal6_snap6_ane6f`, the slices
 release) and sample as its `config.json` says (`lm_gen_config`). A model with the direction table
 (`lm_coreml.direction`) needs `--direction vi-en` or `--direction en-vi`. `translate` feeds the file as
-`inference/main.py` does (the source EOS after the clip, then silence, stopping at the first text
+`inference/translate/main.py` does (the source EOS after the clip, then silence, stopping at the first text
 EOS after the source EOS) and writes `translations/<stem>_swift.{wav,txt}`. `bench` loops the
 clip for the given minutes, paced at 12.5 frames/s like a microphone unless `--unpaced`. It
 writes `translations/<stem>_bench.{jsonl,wav}` as it runs and `.txt` (summary and text) at the

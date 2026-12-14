@@ -1,10 +1,10 @@
 # Voice scores
 
-Read when touching `training/finetune/voice_scores.py`, `training/audio/kaldi.py` or `training/audio/hnr.py`, or
-the speech decode and scores in `generation.generate_batch` (`generation.decode_wavs`) and `inference/tools/gate.py`.
+Read when touching `training/core/scoring/voice_scores.py`, `training/core/audio/kaldi.py` or `training/core/audio/hnr.py`, or
+the speech decode and scores in `generation.generate_batch` (`generation.decode_wavs`) and `inference/gate/gate.py`.
 Back to [CONTEXT.md](../../CONTEXT.md) · evaluation itself: [sft-evaluation](sft-evaluation.md)
 
-Every free-running evaluation that decodes the speech scores it (`training/finetune/voice_scores.py`):
+Every free-running evaluation that decodes the speech scores it (`training/core/scoring/voice_scores.py`):
 training's validation (`TRAINER_GENERATION` decodes and scores but writes no wav), `eval.py`
 (not with `--text-only`; `--no-write-audio` skips the wavs) and the Mac gate. Text-only
 evaluation had missed a phone student speaking in a voice unlike the speaker's
@@ -34,7 +34,7 @@ evaluation had missed a phone student speaking in a voice unlike the speaker's
   have neither, and rows whose source has under a second no `speaker_sim`. Reported, not gated:
   checkpoints are still chosen on the text.
 - WeSpeaker's runtimes (its package, ONNX Runtime) are not in the trainer's free-threaded
-  environment, so its ResNet34 and Kaldi filterbank (`training/audio/kaldi.py`, Hamming windows; the voicer's
+  environment, so its ResNet34 and Kaldi filterbank (`training/core/audio/kaldi.py`, Hamming windows; the voicer's
   speaker encoder takes it with povey windows) are written in PyTorch and load its checkpoint
   (`avg_model`, Hub revision `f0c48c2`, fetched by `h100.sh preflight`). Against WeSpeaker's ONNX
   model and torchaudio's `kaldi.fbank` on the Mac (2026-11-27): filterbanks within 2.6e-4,

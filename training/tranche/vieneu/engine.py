@@ -86,8 +86,8 @@ def reference(data: bytes) -> np.ndarray:
     import librosa
     import soxr
 
-    from training.audio import hnr
-    from training.audio.decode import decode
+    from training.core.audio import hnr
+    from training.core.audio.decode import decode
 
     pcm, rate = decode(data)
     w = librosa.effects.trim(pcm, top_db=TRIM_DB)[0]
@@ -129,7 +129,10 @@ def window_attention(self, x, input_lengths):
 def phonemize(text: str) -> tuple[list[str], list]:
     """A line, English or Vietnamese -> its chunks phonemized and the SDK's pauses between them; no chunk when nothing
     in it is speakable (the row is then skipped)."""
-    from vieneu_utils.phonemize_text import normalize_to_chunks_v3_with_gaps, phonemize_text_with_emotions
+    from vieneu_utils.phonemize_text import (
+        normalize_to_chunks_v3_with_gaps,
+        phonemize_text_with_emotions,
+    )
 
     chunks, gaps = normalize_to_chunks_v3_with_gaps(text, max_chars=CHUNK_CHARS)
     return [phonemize_text_with_emotions(c) for c in chunks], gaps
@@ -167,15 +170,15 @@ class Voicer:
     until each comes back."""
 
     def __init__(self):
-        import torch
         from concurrent.futures import ThreadPoolExecutor
 
+        import torch
         from vieneu._v3_turbo_engine import VieNeuTTSv3Turbo
         from vieneu._v3_turbo_engine.onnx_denoiser import N_FFT
         from vieneu._v3_turbo_engine.rep_history import DEFAULT_REP_WINDOW
         from vieneu.v3_turbo_serve import V3TurboBatchEngine
 
-        from training.paths import cpu_budget
+        from training.core.paths import cpu_budget
         from training.tranche.vieneu.frame import ContinuousFrame
         from training.tranche.vieneu.onnx_graph import OnnxGraph
 
@@ -269,7 +272,7 @@ class Voicer:
         import soxr
         import torch
 
-        from training.audio import kaldi
+        from training.core.audio import kaldi
 
         def resample(c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             return (soxr.resample(c, DENOISE_RATE, SPEAKER_RATE).astype(np.float32),

@@ -12,7 +12,7 @@ at quiet stretches of their audio (`pauses`), the widest in reach, the rest as Y
 their place in their cue, MARGIN_S beyond either edge, and its check is its transcript's CER against the stretch of
 that caption it matches best, which must hold all words timed well inside the row (`asr.cer_within`).
 Rows, parts and gates are YODAS3's (yodas.py's `finish_tar`); a shard is named `<subset>-<N>` (`vi100-00000210`).
-YODAS2 gives no bandwidth estimate, so each row's is measured as curation measures a target's (`audio/bandwidth.py`).
+YODAS2 gives no bandwidth estimate, so each row's is measured as curation measures a target's (`core/audio/bandwidth.py`).
 """
 from __future__ import annotations
 
@@ -25,8 +25,19 @@ from pathlib import Path
 
 import numpy as np
 
-from training.tranche.yodas import (FRAME, LEAD_S, MAX_TAG_SHARE, RATE, RUN_GAP_S, SHORT_S, SHORT_SHARE, TAG, download,
-                                    quietest, spread_db)
+from training.tranche.yodas import (
+    FRAME,
+    LEAD_S,
+    MAX_TAG_SHARE,
+    RATE,
+    RUN_GAP_S,
+    SHORT_S,
+    SHORT_SHARE,
+    TAG,
+    download,
+    quietest,
+    spread_db,
+)
 
 CAP_S = 3600.0  # a video's rows at most: the Vietnamese pool is short, so YODAS3's from tar 0023
 MARGIN_S = 1.0  # a row's caption reaches this far past its edges (a word's time is only its place in its cue)
@@ -185,8 +196,8 @@ def video_rows(source: str, shard: str, index: int, video: str, cues: list[tuple
     """A video's rows as `yodas.video_rows` gives them, and why it gives none. In a cutting process."""
     import soundfile as sf
 
-    from training.audio.bandwidth import bandwidth_hz
-    from training.audio.decode import encode_opus
+    from training.core.audio.bandwidth import bandwidth_hz
+    from training.core.audio.decode import encode_opus
     from training.tranche.asr import wav_16k
 
     if not cues:

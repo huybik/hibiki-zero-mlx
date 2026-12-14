@@ -35,7 +35,13 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
-from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
@@ -43,7 +49,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from training.tranche.repo import log
+from training.core.data.repo import log
 
 RATE = 24_000  # Mimi's rate: the rows are stored at it
 # Rows are cut to these lengths: 16 s keeps a row's English (~1.2x the Vietnamese, VieNeu ~12% slower) under the
@@ -231,7 +237,7 @@ def cut_run(pcm: np.ndarray, off: float, run: list[tuple[float, str]], lo: float
 def decode(container, stream, a: float, b: float) -> tuple[np.ndarray, float]:
     """A video's audio from SEEK_S before a to just past b seconds, mono at RATE, and the time its
     first sample is at: only the chosen runs are decoded, not the hours of video around them.
-    Resampled by soxr: PyAV's AudioResampler starts a thread per host CPU, as training.audio.decode says."""
+    Resampled by soxr: PyAV's AudioResampler starts a thread per host CPU, as training.core.audio.decode says."""
     import soxr
 
     container.seek(int(max(0.0, a - SEEK_S) / stream.time_base), stream=stream)
@@ -266,7 +272,7 @@ def video_rows(source: str, tar: str, index: int, meta: dict, webm: bytes, row_s
     the caption outside those spans (`untaken`). In a cutting process."""
     import av
 
-    from training.audio.decode import encode_opus
+    from training.core.audio.decode import encode_opus
     from training.tranche.asr import wav_16k
 
     words, tags, tag_share = caption(meta)
@@ -335,7 +341,7 @@ def download(url: str, dst: Path) -> Path:
     holes, which a resume without aria2c's control file (lost to a hard kill) would take as downloaded. With the
     tranche account's token, which a gated corpus (VietSpeech) needs, given on aria2c's stdin (its input file's
     options), never its command line: a failed run's traceback printed it (2026-11-30)."""
-    from training.tranche.repo import an_token
+    from training.core.data.repo import an_token
 
     if dst.exists():  # left by a run that stopped before cutting it: only a whole download is renamed to dst
         return dst
@@ -405,7 +411,7 @@ def taken_spans(source: str, tar: str) -> dict[str, list[tuple[float, float]]]:
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem
 
-    from training.tranche.repo import REPO, an_token
+    from training.core.data.repo import REPO, an_token
 
     with HfFileSystem(token=an_token()).open(f"datasets/{REPO}/{TAKEN_FROM[source]}/segments/{tar}.parquet", "rb", cache_type="none") as fh:
         t = pq.ParquetFile(fh).read(columns=["doc", "start_s", "end_s"])
@@ -460,8 +466,8 @@ def tar_shard(source: str, name: str, jobs: Iterator[tuple], cutters: ProcessPoo
     """Cut one fetched shard (its cutting jobs, `Corpus.jobs`) and send its rows to the ASR. Returns once it is cut,
     with the future (in `finisher`) that gates the heard rows, writes the shard's segments and asr parquets and gives
     its stats line: the next shard is cut while the ASR hears this one's last rows."""
-    from training.tranche.filters import LANGUAGES
-    from training.tranche.repo import SOURCES
+    from training.core.data.filters import LANGUAGES
+    from training.core.data.repo import SOURCES
 
     language = LANGUAGES[SOURCES[source].lang]
     began = time.monotonic()
@@ -496,8 +502,8 @@ def finish_tar(source: str, name: str, root: Path, heard: list[tuple[dict, Futur
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    from training.tranche.filters import GATES
-    from training.tranche.repo import SCHEMA, SOURCES
+    from training.core.data.filters import GATES
+    from training.core.data.repo import SCHEMA, SOURCES
 
     src = SOURCES[source]
     score = corpus(source).cer
@@ -553,9 +559,9 @@ def segments(args: argparse.Namespace) -> None:
 
     from huggingface_hub import HfApi
 
-    from training.paths import cpu_budget
+    from training.core.data.repo import REPO, SOURCES, an_token, push_files, retried, shard_files
+    from training.core.paths import cpu_budget
     from training.tranche import asr
-    from training.tranche.repo import REPO, SOURCES, an_token, push_files, retried, shard_files
 
     source = args.source
     src = SOURCES[source]

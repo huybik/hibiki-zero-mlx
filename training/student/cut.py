@@ -1,8 +1,8 @@
 """Cut a parallel-heads phone student from a Hibiki-Zero checkpoint
 ([phone-student](../../docs/agent-memory/phone-student.md#cut)): fewer main transformer
 layers and fewer codebooks a stream, every kept tensor copied from the parent, so the student starts
-from what the 3B learned and trains on the streams directly (`training.finetune.train --config-path
-<out>/config.json --model-weight <out>/model.safetensors`); `training.student.slices` then gives such a
+from what the 3B learned and trains on the streams directly (`training.sft.train --config-path
+<out>/config.json --model-weight <out>/model.safetensors`); `training.student.cut_slices` then gives such a
 student depformer slices in place of its heads.
 
   main layers   28 -> --layers (or --num-layers, spread evenly with the first and the last kept)
@@ -28,7 +28,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from training.paths import (
+from training.core.model import heads
+from training.core.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
     DEFAULT_TOKENIZER,
@@ -36,7 +37,6 @@ from training.paths import (
     repo_display_path,
     require_file,
 )
-from training.student import heads
 
 
 def spread(count: int, total: int) -> list[int]:
@@ -129,7 +129,7 @@ def student_shapes(config_path: Path, weight: Path, tokenizer: Path = DEFAULT_TO
     on the meta device."""
     import torch
 
-    from training.finetune.model import build_lm, load_checkpoint_info
+    from training.core.model.model import build_lm, load_checkpoint_info
 
     # Mimi and the tokenizer are never read here; named so nothing is fetched from the Hub.
     info = load_checkpoint_info(argparse.Namespace(
@@ -152,7 +152,7 @@ def fresh_heads(config: dict[str, Any], dtype: Any, seed: int) -> dict[str, Any]
 def main() -> None:
     from safetensors import safe_open
 
-    from training.finetune.model import save_state, weight_tokenizer
+    from training.core.model.model import save_state, weight_tokenizer
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--weight", type=Path, required=True, help="the parent checkpoint (safetensors)")

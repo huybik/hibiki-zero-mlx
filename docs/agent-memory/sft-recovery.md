@@ -1,7 +1,7 @@
 # SFT launcher and recovery
 
-Read when touching `training/h100.sh`, `training/finetune/hf_sync.py`, or the checkpoint writer
-and resume in `training/finetune/checkpoints.py` (shared by `train.py` and `grpo.py`), or the run
+Read when touching `training/launch/h100.sh`, `training/core/run/hf_sync.py`, or the checkpoint writer
+and resume in `training/core/run/checkpoints.py` (shared by `train.py` and `grpo.py`), or the run
 directory's files both it and `hf_sync` read (`run_files.py`: the pairs, `best.json`).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Launcher](#launcher) ·
 [Checkpoints and recovery](#checkpoints-and-recovery)
@@ -12,7 +12,7 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
 
 ## Launcher
 
-`training/h100.sh` runs from the repo root and invokes modules as
+`training/launch/h100.sh` runs from the repo root and invokes modules as
 `python -m training.<package>.<module>`.
 
 - `setup` needs Linux, driver 580+ (CUDA 13), exactly one H100 or H200 (Hopper, compute capability
@@ -150,7 +150,7 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
 - **A rental about to end:** the final sync uploads a 3B run's newest pair and best (~50 GB), which
   takes ~70 min at the ~12 MB/s a box in Japan gave, and a queue waits for each. The 2026-11-23 H100 queue
   stopped `hf_sync` as the trainer exited
-  (`pkill -TERM -P <h100.sh pid> -f 'training.finetune.hf_sync '`) and deleted each run's weights
+  (`pkill -TERM -P <h100.sh pid> -f 'training.core.run.hf_sync '`) and deleted each run's weights
   (the next preflight wants ~93 GiB free). That loses the weights, so decide before the run which
   it must keep; the records (`rsync` without `*.safetensors`, `*.pt`, `.hf_sync`, `*.wav`) go to
   the Mac, checked by checksum, before the instance ends (one `rsync` connection from Japan to the
@@ -174,7 +174,7 @@ in [sft-evaluation](sft-evaluation.md#checkpoint-selection); the pod procedure i
     the finished run every 5 minutes until the purge goes through.
   - Only runs on a commit with `purge_pruned` (from PR #160) free their prunes; a run continued on
     an older commit leaks as before, so after it ends purge its prefix from a newer checkout:
-    `HIBIKI_HF_PREFIX=<run> python -c "from training.finetune.hf_sync import purge_pruned;
+    `HIBIKI_HF_PREFIX=<run> python -c "from training.core.run.hf_sync import purge_pruned;
     purge_pruned('huybik/hibiki-zero-vi-full-sft')"`.
 - The sync and the launcher list the run's remote files with `list_repo_tree` under the prefix,
   which pages through any repo. `model_info(files_metadata=True).siblings` stops at 10,000

@@ -34,7 +34,7 @@ Four hard lessons set the next student's design:
    and `−0.08` to `−0.20` on the user's mic clips. Codebooks 8–15 only added noise on the legacy
    slices student because the frozen heads trunk was misaligned; a clean joint student should keep
    16 codebooks (re-checking `cb16` vs `cb8` after Stage 1).
-3. **Inherit the explicit direction toggle & short-turn coverage.** Both `cut.py` and `slices.py`
+3. **Inherit the explicit direction toggle & short-turn coverage.** Both `cut.py` and `cut_slices.py`
    preserve `conditioners`/`fuser` (`direction` LUT) and `vi6k` metadata automatically. Student
    distillation, OPD+GRPO, refit, and QAT must all include `REPEAT_40K` (~5% repeats) and
    `--single-row-share 0.3` (in decay/GRPO/QAT), validated on `box.EVALS` (FLEURS + short turns +
@@ -96,7 +96,7 @@ Clean-start student pipeline (from new 40k 3B GRPO teacher with direction toggle
 ## 3. Clean-start training recipe (Stages 1–3)
 
 ### Cut from the new 3B teacher (with direction toggle)
-Until a single direct-cut subcommand is added, run `cut.py` immediately followed by `slices.py`
+Until a single direct-cut subcommand is added, run `cut.py` immediately followed by `cut_slices.py`
 **before any training** (zero heads training, zero delay mismatch):
 
 ```bash
@@ -106,7 +106,7 @@ python -m training.student.cut \
   --num-layers 14 --codebooks 16 \
   --out-dir weights/student_tmp_heads14
 
-python -m training.student.slices \
+python -m training.student.cut_slices \
   --weight weights/student_tmp_heads14/model.safetensors \
   --config-path weights/student_tmp_heads14/config.json \
   --dim 1024 --num-heads 16 --layers 3 --parallel 8 \
@@ -183,7 +183,7 @@ voice clarity without touching the trunk's text, timing, or direction toggle:
 
 | Target runtime | Quantizer format | Current repo support | What QAT must match |
 |---|---|---|---|
-| **Apple Core ML ANE (iOS / macOS)** | **Non-uniform k-means LUT palettization:** `2^4 = 16` fp16 entries per **16 output channels** (`GROUP_ROWS = 16`, `weight_threshold = 65,536`) | **Already implemented** in `training/student/palettize.py`, `train.py --palettize-bits 4`, and `export_lm_coreml.py --bits 4` | STE on Panter-Dite cube-root + 10-iter Lloyd tables, then deterministic `palettize.py --bits 4` snap → **bit-for-bit lossless** Core ML export |
+| **Apple Core ML ANE (iOS / macOS)** | **Non-uniform k-means LUT palettization:** `2^4 = 16` fp16 entries per **16 output channels** (`GROUP_ROWS = 16`, `weight_threshold = 65,536`) | **Already implemented** in `training/core/model/palettize.py`, `train.py --palettize-bits 4`, and `export_lm_coreml.py --bits 4` | STE on Panter-Dite cube-root + 10-iter Lloyd tables, then deterministic `snap.py --bits 4` snap → **bit-for-bit lossless** Core ML export |
 | **Android Snapdragon NPU (QNN `w4a16`)** | **Per-output-channel symmetric uniform INT4** (`[-8, 7]`, fp16 scale per channel) | PTQ only (`w4_ranges.py` activation-weighted scale search in `onevoice-ai-challenge`) | Needs a separate uniform per-channel INT4 STE mode (e.g. clipped LSQ / activation-weighted init); k-means palettization does **not** match QNN's uniform grid |
 
 Execute **Core ML 4-bit palettization QAT first** (already wired end to end), then add uniform INT4
@@ -210,7 +210,7 @@ Items 1–3 are done (#300, #312): the per-part bits landed as `--palettize-audi
      discrete centroid jumps right before snap. Add a step threshold after which `Palettizer.refit()`
      freezes the tables (saved into the trainer checkpoint / deterministically frozen from the last
      refit step) while weights settle onto fixed centroids for the final ~25% of training.
-4. **Port `npu_agree.py` to `hibiki_mlx.lm`:**
+4. **Port `npu_agree.py` to `inference.core.lm`:**
    - Needed to measure exact Core ML Neural Engine argmax agreement (Text, Codebook 0, 1–7, 8–15,
      All-16) on 4-bit QAT vs. 6-bit QAT and bf16.
 
@@ -248,12 +248,12 @@ Items 1–3 are done (#300, #312): the per-part bits landed as `--palettize-audi
      voice scores and ASR WER hold within tolerance of Arm 1.
 - **Step 4 — Snap & export:**
   ```bash
-  python -m training.student.palettize --weight runs/<qat_run>/best_stepNNNNNN.safetensors \
+  python -m training.student.snap --weight runs/<qat_run>/best_stepNNNNNN.safetensors \
     --bits 4 --audio-bits 6 --tables runs/<qat_run>/trainer_stepNNNNNN.pt --out weights/<name>_pal4_6.safetensors
-  python -m inference.tools.convert_mlx --checkpoint weights/<name>_pal4_6.safetensors --config <config> \
+  python -m inference.convert.convert_mlx --checkpoint weights/<name>_pal4_6.safetensors --config <config> \
     --mimi <mimi> --out-dir <bf16_dir>
-  python -m inference.tools.export_lm_coreml <bf16_dir> <out_dir> --bits 4 --audio-bits 6
-  python -m inference.tools.export_mimi_coreml --decoder-codebooks 16 ...
+  python -m inference.coreml.export_lm_coreml <bf16_dir> <out_dir> --bits 4 --audio-bits 6
+  python -m inference.coreml.export_mimi_coreml --decoder-codebooks 16 ...
   ```
 
 ### 4.4 Acceptance gates for 4-bit QAT (vs. 6-bit QAT control)
@@ -281,7 +281,7 @@ If Arm 1 (`4b trunk + 6b slices`) or Arm 2 (`4b + 4b`) passes all gates on the 1
 
 ## 5. Android Snapdragon deployment path
 
-- **Port `direction.weight` first** into `onevoice-ai-challenge`'s ONNX export & `apps/android/`'s
+- **Port `direction.weight` first** into `onevoice-ai-challenge`'s ONNX export & `app/android/`'s
   C++ `engine.h` (1 host vector addition per frame, identical to Swift `NeuralLM+Host.swift`).
 - **Snapdragon 8 Gen 3 / 8 Elite / 8 Elite Gen 5:** ship the new **3B** directly in `w8`
   ([Part 5](05_3b_on_phone.md); already measured `48.9–91.7 ms/frame` in 1 process).

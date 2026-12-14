@@ -1,7 +1,7 @@
 # Curation
 
-Read when touching `training/finetune/curate.py`, `curate_audio.py`, `curate_mac.sh`, `speaker_ane.py`,
-`training/audio/bandwidth.py`, a run's `--curation` (`rows.load_rows`) or `training/hub.py`'s `read_columns`: which
+Read when touching `training/curation/curate.py`, `curate_audio.py`, `curate_mac.sh`, `speaker_ane.py`,
+`training/core/audio/bandwidth.py`, a run's `--curation` (`rows.load_rows`) or `training/core/hub.py`'s `read_columns`: which
 rows of the current training data each direction leaves out, by the 40k data-quality plan (Tier 1, and the decay's
 Tier 2), and the measures behind it.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Decision](#decision) · [The 40k caches](#the-40k-caches) · [Gates](#gates) · [Audio](#audio) ·
@@ -31,9 +31,9 @@ plan's Tier 1 ([01](../upstream_3b_plan/01_data_and_curation.md) section 6) on w
 - `clean`, both ways: the pilot's tars 0000–0022 were voiced and cached before `clean.py`, so their curation leaves
   out its drops (`<source>/clean/`); the other shards' drops were never voiced.
 - `broken`, in the direction whose target is the TTS: `en_broken` in `vi-en` of a Vietnamese source, `vi_broken` in
-  `en-vi` of yodas_en. The proper-noun fallback keeps an English one at normal pace (`voice.normal_pace`) whose CER is
+  `en-vi` of yodas_en. The proper-noun fallback keeps an English one at normal pace (`filters.normal_pace`) whose CER is
   at most 0.10 (`FALLBACK_CER`) on the Whisper-normalized `text_en` and `en_asr` the check's WER compares
-  (`voice.english_compared`): 74,372 rows, 143.3 h by `en_duration_s`, of the 713,591 rows and 1,519 h broken in the
+  (`filters.english_compared`): 74,372 rows, 143.3 h by `en_duration_s`, of the 713,591 rows and 1,519 h broken in the
   English sources (yodas from 0023), the very rows the rescoring kept ([data-40k](data-40k.md#state)); 1,975 of them
   then leave on `Vietnamese letters` (by a sample of 8, Vietnamese names the TTS read and the ASR wrote in Vietnamese,
   as "Quách Văn Phải" for "Quach Van Phai"). The plan's added WER ≤ 0.25 would keep 104 h: the rows it leaves out are
@@ -102,11 +102,11 @@ of every script: Arrow's `\w` is ASCII's, and had read "mẹ ơi" and "mè ơi" 
 ## Audio
 
 `curate_audio.py` measures every row not dropped in both directions by `PRE_AUDIO_GATES`, decoded
-as the cache build decodes it (`audio/decode.py`). A 40k source's rows serve [Tier 2](#tier-2) alone, so it skips
+as the cache build decodes it (`core/audio/decode.py`). A 40k source's rows serve [Tier 2](#tier-2) alone, so it skips
 those Tier 2 cannot keep in the direction they train (Tier 1 leaves them out there, or their CER is over Tier 2's),
 and measures a sample of shards (`--shards CORPUS=N`, spread evenly; the voiced part is `vi_audio` for yodas_en):
 
-- Bandwidth (`audio/bandwidth.py`, `bandwidth_hz`): HiFiTTS-2's estimate (highest frequency within
+- Bandwidth (`core/audio/bandwidth.py`, `bandwidth_hz`): HiFiTTS-2's estimate (highest frequency within
   50 dB of the Welch peak) at Mimi's 24 kHz, vectorized with `scipy.fft.rfft` (3–4× faster than
   `scipy.signal.welch`, 0 Hz max diff on 24/48 kHz real speech). Measured only for real recordings
   (VietSpeech's 16 kHz too, so Tier 2's band gate keeps it out of `en-vi`); skipped on `giga`, `pho`
@@ -139,7 +139,7 @@ and measures a sample of shards (`--shards CORPUS=N`, spread evenly; the voiced 
     recording (2026-11-29): `speaker_sim` |diff| median 0.0075, p99 0.047 on 4,000 GigaSpeech 2
     rows, 1 voice-gate flip (of 10 under 0.25); viVoice median 0.0063, none. 1.34-1.42x on those
     corpora.
-- HNR (`audio/hnr.py`'s `hnr_db`, `voice_scores.hnr_db_batch`): exact power-of-two 1024-point FFT (`640 + 266 = 906
+- HNR (`core/audio/hnr.py`'s `hnr_db`, `voice_scores.hnr_db_batch`): exact power-of-two 1024-point FFT (`640 + 266 = 906
   <= 1024`, max diff 8e-6 dB vs 1280). Offloaded to GPU (`hnr_db_batch`) on CUDA so CPU workers on
   box 62513802 only decode/resample/speech-cut; run in CPU workers on MPS so Mac GPU stays
   dedicated to ResNet34. Skipped for `giga` and `pho` real recordings (`NEVER_TARGET`).
@@ -155,7 +155,7 @@ and measures a sample of shards (`--shards CORPUS=N`, spread evenly; the voiced 
 - Box 62513802 (CUDA, CPU-worker bound): skips 816 h `en_broken` GigaSpeech 2 + 172 h OCR rows pre-audio, skips
   `tts_bw_hz` everywhere, vectorizes `bandwidth_hz` (3-4x), offloads HNR to GPU, and halves IPC traffic.
 - Synthetic voices: every viVoice row and the new sources' are scored (`<source>/synth/<shard>.parquet`,
-  `synth_score` under `synth.SYNTH_BELOW` is synthetic; [data-40k](data-40k.md#cleanup)). viVoice: 20.9% of its rows
+  `synth_score` under `filters.SYNTH_BELOW` is synthetic; [data-40k](data-40k.md#cleanup)). viVoice: 20.9% of its rows
   (56,277), [Tier 2](#tier-2)'s `synthetic` gate, no Tier 1 gate; the new sources' flagged rows are dropped before
   translation.
 
@@ -262,13 +262,13 @@ Final gate run (2026-11-30, every row measured): VI→EN **12,096 h** kept, EN�
 ## Running
 
 ```bash
-python -m training.finetune.curate read --dir /Volumes/data/datasets/curation          # ~40 min, Mac
-python -m training.finetune.curate read-40k --dir /Volumes/data/datasets/curation      # ~20 min, Mac
-python -m training.finetune.curate patch-broken --dir /Volumes/data/datasets/curation  # ~30-90 s
-python -m training.finetune.curate_audio --root <measures> --curation <dir>/curation-40k.parquet  # see below
-python -m training.finetune.curate gate --dir /Volumes/data/datasets/curation \
+python -m training.curation.curate read --dir /Volumes/data/datasets/curation          # ~40 min, Mac
+python -m training.curation.curate read-40k --dir /Volumes/data/datasets/curation      # ~20 min, Mac
+python -m training.curation.curate patch-broken --dir /Volumes/data/datasets/curation  # ~30-90 s
+python -m training.curation.curate_audio --root <measures> --curation <dir>/curation-40k.parquet  # see below
+python -m training.curation.curate gate --dir /Volumes/data/datasets/curation \
   --measures /Volumes/data/datasets/curation/measures                                  # ~6 min
-python -m training.finetune.curate anneal --dir /Volumes/data/datasets/curation \
+python -m training.curation.curate anneal --dir /Volumes/data/datasets/curation \
   --measures /Volumes/data/datasets/curation/measures                                  # ~3 min
 ```
 
@@ -282,7 +282,7 @@ python -m training.finetune.curate anneal --dir /Volumes/data/datasets/curation 
 - Files: `/Volumes/data/datasets/curation/` holds `rows.parquet` (490 MB), `rows-40k.parquet` (501 MB),
   `curation.parquet` (54 MB), `curation-40k.parquet` (119 MB), `measures/<corpus>/<shard>.parquet` and logs.
 - The audio pass on the Mac, from any checkout (it reads the main one's `.env`), its arguments `curate_audio`'s:
-  `training/finetune/curate_mac.sh` (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the first data's
+  `training/curation/curate_mac.sh` (10 workers, `nice -n 10`, `caffeinate`; the user gave the Mac the first data's
   whole pass, 2026-11-29; [Audio](#audio) says why not nice 19). It pauses the pass (SIGSTOP on its process tree) while
   `kern.memorystatus_vm_pressure_level` is critical and resumes it after 5 min below (not at warning, which the
   stopped pass's own compressed memory held), logging
@@ -290,7 +290,7 @@ python -m training.finetune.curate anneal --dir /Volumes/data/datasets/curation 
   2026-11-30 outlasted the Hub retries' 31 min and stopped it); one that fails before any stops it. Its PID is in `audio-mac.pid`; `kill` it to stop the pass, never `pkill -f`:
 
   ```bash
-  nohup training/finetune/curate_mac.sh --corpora yodas_en yodas2 yodas yodas_more vietspeech \
+  nohup training/curation/curate_mac.sh --corpora yodas_en yodas2 yodas yodas_more vietspeech \
     --shards yodas_en=66 yodas2=380 yodas=20 yodas_more=22 vietspeech=18 > /dev/null 2>&1 &   # Tier 2's sample, ~7 h
   ```
 

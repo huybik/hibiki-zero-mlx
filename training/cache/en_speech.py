@@ -32,7 +32,7 @@ from typing import Any
 
 from training.cache.build import MODELS, Builder, default_workers, summary
 from training.cache.rows import DEFAULT_DIRECTION, DIRECTIONS, Settings, Shard, mimi_hours, write
-from training.paths import (
+from training.core.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
     DIRECTION_TOKENIZERS,

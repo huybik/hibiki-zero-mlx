@@ -14,7 +14,7 @@ the data in [real-vi-tranche](real-vi-tranche.md) and [envi-data](envi-data.md).
 caches, a run, interruptible pods, recovery on a replacement pod, moving a run, and scoring a
 checkpoint. It owns no mechanism (the launcher's checks and the resume contract are
 [sft-recovery](sft-recovery.md)'s, the trainer [sft-training](sft-training.md)'s); check its
-commands against `training/h100.sh` and the modules' `--help` when either changes.
+commands against `training/launch/h100.sh` and the modules' `--help` when either changes.
 
 ## Deliverables
 

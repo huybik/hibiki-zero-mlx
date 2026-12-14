@@ -1,8 +1,8 @@
 # VieNeu TTS both ways
 
 Read when touching `training/tranche/voice.py`, its engine `training/tranche/vieneu/` (`engine.py`, `frame.py`,
-`onnx_graph.py`; its attention kernel `training/decode_attention.py`), `training/tranche/asr.py` or the `vieneu` and
-`asr` envs of `training/tranche/box/envs.sh`; voicing a row in its own speaker's voice on the box, either way (the
+`onnx_graph.py`; its attention kernel `training/core/model/decode_attention.py`), `training/tranche/asr.py` or the `vieneu` and
+`asr` envs of `training/launch/box/envs.sh`; voicing a row in its own speaker's voice on the box, either way (the
 tranche's English targets, or the EN-VI dataset's Vietnamese); speeding up VieNeu or its ASR checks; or weighing
 another TTS against it.
 Back to [CONTEXT.md](../../CONTEXT.md) · part of [real-vi-tranche](real-vi-tranche.md) · [Choice](#choice) ·
@@ -185,7 +185,7 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
 ## The reference
 
 - A row's reference is its clip trimmed of silence at 30 dB, then its clearest 6 s (`REF_S`): the 6 s with the highest
-  HNR (`audio/hnr.py`'s `clearest`, starts 0.5 s apart; `engine.reference`), a clip of 6 s or less whole; 8 s until
+  HNR (`core/audio/hnr.py`'s `clearest`, starts 0.5 s apart; `engine.reference`), a clip of 6 s or less whole; 8 s until
   2026-12-07 (the table below). The SDK takes the first 8 s, as every voicing before 2026-12-01 did (the Mac's MLX
   path still does: [vi-tts](vi-tts.md)).
 - Measured 2026-12-01 on the Mac (`/Volumes/data/hibiki-zero-evals/mac/pre-voicing-2026-12-01/refwin.py`): 393
@@ -233,8 +233,8 @@ repo (`en_speech/train/`, 1,832 shards; the 3 validation shards are evaluation r
   the quota's worth.
 - The box's container allows 6,656 threads: ffmpeg defaults to a decoder thread per host CPU, so PyAV codecs get
   `thread_count = 1`; PyAV's `AudioResampler` holds a thread per host CPU while it lives (4,075 threads from 20
-  decoding threads), so `voice.py` decodes without it (`training.audio.decode`, the cache build's decoder); its
-  Opus encoder (`training.audio.decode.encode_opus`) builds one too, so a semaphore shared by the checking
+  decoding threads), so `voice.py` decodes without it (`training.core.audio.decode`, the cache build's decoder); its
+  Opus encoder (`training.core.audio.decode.encode_opus`) builds one too, so a semaphore shared by the checking
   processes lets 4 encode at once (`OPUS_AT_ONCE`).
 - A crashed run drops its queued checks, so its GPU memory frees within minutes, except behind a check still
   trying a stalled server (up to `ASR_TRIES` × ~70 s): a hung server surfaces ~20 min after it hangs, one that

@@ -43,9 +43,9 @@ from typing import Any
 
 import numpy as np
 
-from training.cache.timing import Aligner, ctc_frames, vocab_columns
 from training.cache.wav2vec2_mlx import BUCKET_SAMPLES
-from training.paths import REPO_ROOT
+from training.core.data.timing import Aligner, ctc_frames, vocab_columns
+from training.core.paths import REPO_ROOT
 
 MAX_BUCKETS = 19  # 24.3 s; the GPU runs longer clips' CTC
 SHAPES = [ctc_frames(buckets * BUCKET_SAMPLES) for buckets in range(1, MAX_BUCKETS + 1)]

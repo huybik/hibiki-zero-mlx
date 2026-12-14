@@ -1,5 +1,5 @@
 // hibiki translate INPUT [--model DIR] [--out OUT.wav] [--seed N] [--lm-units U] [--direction D]
-//   Translates an audio file, as `python inference/main.py INPUT` and training's evaluation do:
+//   Translates an audio file, as `python -m inference.translate.main INPUT` and training's evaluation do:
 //   the input in whole frames (the last zero-padded), the source EOS (`Translator.endInput`),
 //   then silence for 20 s in all, stopping at the first frame after `endInput` where the model
 //   emits the text EOS. An EOS before that, which the model wrote before hearing the source EOS,

@@ -1,6 +1,6 @@
 # Full-model SFT training
 
-Read when touching `training/finetune/`.
+Read when touching `training/sft/`, `training/core/data/` or `training/core/model/`.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Trainer](#trainer) · [Target timing](#target-timing) ·
 [Schedules and averaging](#schedules-and-averaging) · [Speed](#speed) · [Objective](#objective)
 
@@ -10,7 +10,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
 
 ## Trainer
 
-`training/finetune/train.py`:
+`training/sft/train.py`:
 
 - Full-model SFT from `kyutai/hibiki-zero-3b-pytorch-bf16`; every parameter is trainable.
   `model.load_policy` builds the model for SFT and GRPO alike (`load_weight=False`), casts 2D+
@@ -27,7 +27,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   it are dropped. `--tokenizer` defaults to the start weight's, and every
   shard must be on it, except that a run on the Vietnamese swap reads base-tokenizer shards
   without the rows the swap reassigned ([two-way](two-way.md#tokenizer-checks)).
-- It trains on streams (`training/finetune/streams.py`): consecutive cache rows joined into
+- It trains on streams (`training/core/data/streams.py`): consecutive cache rows joined into
   multi-sentence sequences of `--stream-seconds` (30–120 s, `streams.STREAM_SECONDS`, decided
   2026-11-02: upstream's coarse stage used 30–75 s and its RL stage 120 s, and upstream degrades
   after ~1.6 minutes of input, so streams practise long input). A model with fewer codebooks a
@@ -148,7 +148,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
   `--bf16-adamw` keeps weights, gradients and AdamW's moments in bf16 (8 bytes a parameter), beside
   `--grad-checkpoint`, `--park-states` and `--fp8` ([sft-speed-5090](sft-speed-5090.md)). Batches
   pad to 16-frame buckets (`streams.FRAME_BUCKET`), and training requires torch compile (moshi's and
-  `lm_training`'s), meaning `NO_TORCH_COMPILE` must be unset. `training.finetune` is CUDA-only
+  `lm_training`'s), meaning `NO_TORCH_COMPILE` must be unset. The trainers are CUDA-only
   (`train.py` has no device flag); the `training.en_vi_dataset` and `training.cache` steps, the
   cache build included ([sft-data-caches](sft-data-caches.md)), run on the Mac.
 
@@ -179,7 +179,7 @@ checkpoint selection and evaluation in [sft-evaluation](sft-evaluation.md).
 - `load_rows` leaves out a row whose pair is missing because the other direction's build rejected it
   for a low alignment score: speech and text disagree (1.2% of those rows; 2.4% of GigaSpeech 2's
   `vi-en` rows). A row the other build rejected for its frame grids
-  (`cache.timing.CAPACITY_REASONS`: more characters than CTC frames, more tokens than 80 ms frames)
+  (`timing.CAPACITY_REASONS`: more characters than CTC frames, more tokens than 80 ms frames)
   is fast or dense speech and sound: it trains at its cached delay, its source untimed (2.8% of
   GigaSpeech 2's `vi-en` rows, 2.0% of PhoAudiobook's; each manifest lists them as `capacity`). The user
   kept them (2026-11-22: "yes keep them"). The CTC ones came from a length check stricter than the
@@ -240,7 +240,7 @@ at the same compute, Hägele et al. 2024, arXiv 2405.18392):
   both files, under their own names, into a directory of their own (`weights/<run>_stepNNNNNN/`) and
   branch from there. Give the decay a new `--seed` for fresh streams, as `student_dep10_anneal` had.
   Several decays can branch from different pairs of one constant run.
-- **Averaging** (`python -m training.finetune.average --out OUT WEIGHT...`): the mean of a run's
+- **Averaging** (`python -m training.sft.average --out OUT WEIGHT...`): the mean of a run's
   checkpoints (the same tensors and tokenizer; floats averaged in fp32), with the first one's
   metadata and `averaged_from`. Score it as any checkpoint: `eval.py` with the run's
   `--eval-pairs` and `--seed` on the box, or `gate.py` after `convert_mlx.py` on the Mac.
