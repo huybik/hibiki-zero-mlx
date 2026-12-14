@@ -29,16 +29,12 @@ from pathlib import Path
 
 import numpy as np
 
+from training.core.data.filters import SYNTH_BELOW
+
 MODEL, REVISION = "lab260/Spectra-AASIST3", "8708221812890374247ad5a8b88c38264fa52d41"
 RATE, WINDOW = 16_000, 64_600  # the detector's 4.04 s window at 16 kHz
 BATCH = 128  # one compiled shape: a short batch is padded
 PROBES = {"vi": 5, "en": 3}  # a doc's rows scored first
-# Under it a first window is synthetic (calibrated 2026-11-30 on the clips of data-40k#synthetic-voices, through the
-# tranche's Opus). Vietnamese scores part in two: our VieNeu TTS p99 2.8, FLEURS vi p1 7.15, GigaSpeech 2 (human
-# YouTube) p2 3.7; at 3.0, between them, 99.0% of the TTS is flagged, 0.4% of FLEURS, 1.6% of GigaSpeech 2 (4.1% at
-# FLEURS's 1%). English has no such gap (VieNeu p50 -1.1): FLEURS and Common Voice's 1%, flagging 99.0% of VieNeu,
-# 60% of VoxCPM2.
-SYNTH_BELOW = {"vi": 3.0, "en": -0.53}
 CHUNK = 64  # rows a decoding job
 AHEAD = 3  # shards being scored at once, and as many read ahead
 READERS = 2  # threads downloading and reading shards: a YODAS3 en shard takes ~5 s, its probes ~4 s of the GPU
@@ -48,7 +44,7 @@ def window(audio: bytes) -> np.ndarray:
     """A row's Opus -> its first WINDOW samples at 16 kHz (a short clip tiled, as the detector's own code does)."""
     import soxr
 
-    from training.audio.decode import decode
+    from training.core.audio.decode import decode
 
     pcm, rate = decode(audio)
     x = soxr.resample(pcm, rate, RATE).astype(np.float32, copy=False)
@@ -136,7 +132,7 @@ def run(args: argparse.Namespace) -> None:
     import pyarrow.parquet as pq
     from huggingface_hub import HfApi
 
-    from training.tranche.repo import REPO, SOURCES, an_token, log, push_files, retried
+    from training.core.data.repo import REPO, SOURCES, an_token, log, push_files, retried
     from training.tranche.yodas import PUSH_EVERY_S, download
 
     hub = set(HfApi(token=an_token()).list_repo_files(REPO, repo_type="dataset"))
@@ -258,8 +254,8 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    from training.paths import cpu_budget
-    from training.tranche.repo import ROOT
+    from training.core.paths import cpu_budget
+    from training.core.data.repo import ROOT
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("sources", nargs="+")

@@ -31,7 +31,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
     on the Neural Engine), `Bench.swift` (sustained-load test), `Vocabulary.swift` (reads the
     SentencePiece `.model` protobuf directly, and `TextDecoder`) and `Audio.swift` (file reading,
     the WAV writer, and `Leveller`, the input level stage `Translator.step` runs before Mimi:
-    Python's `hibiki_mlx/level.py`, equal sample for sample; `reset` starts its stream again;
+    Python's `inference/core/level.py`, equal sample for sample; `reset` starts its stream again;
     [sft-evaluation](sft-evaluation.md#input-level)).
 - Only a directory `export_lm_coreml.py` wrote runs: `HibikiConfig.validate` refuses a
   `config.json` without `lm_coreml`, or whose `audio_heads` is neither absent (moshi's depformer,
@@ -42,14 +42,14 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
   ([lm-npu](lm-npu.md#the-3b)).
 - `Translator.Output.text` is what the frame's token completes: `TextDecoder` assembles UTF-8
   from byte-fallback pieces (`<0xE1>`, type BYTE) across frames, as `TextDecoder` in
-  `hibiki_mlx/text.py` does, an invalid sequence as U+FFFD; `flush` returns the rest. Fed the same
+  `inference/core/text.py` does, an invalid sequence as U+FFFD; `flush` returns the rest. Fed the same
   token streams (2026-11-14, scratch harness compiling `Vocabulary.swift`: 364 streams on both
   tokenizers, PADs between pieces), it returns Python's text call for call, and the same whole
   text at 2, 3 and 5 tokens per call.
 - `Translator.endInput()` ends a file's input: one LM step whose 16 source codes are all the
   source EOS (`card`) while Mimi codes a silent frame, as `file_mode.translate` does.
 - `Sources/hibiki/` is the macOS CLI (`--direction vi-en|en-vi`, required by a model with the
-  direction table and refused by one without): `translate` mirrors `inference/main.py` (the clip
+  direction table and refused by one without): `translate` mirrors `inference/translate/main.py` (the clip
   zero-padded to whole frames, `endInput`, silence to 250 frames after the clip, stop at the
   first frame after `endInput` with the text EOS, seed 299792458; it has no quiet stop, so it
   runs the whole tail where main.py stops after 5 s without a word once the source has ended,
@@ -71,7 +71,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
 - The public API is `Translator`, `Bench`, `Audio`, `Sampler`, `Vocabulary`, `HibikiConfig` and
   `HibikiError`; the vendored and LM types are internal (`@testable import` reaches them).
 - Hibiki Edge (An Quách's 1B Swift app) has no licence file, so none of its code is used here.
-- Speech Live, the iPhone app in `apps/ios/`, copies `HibikiCore` by hand, adding `Translator.mlxMemoryMB()` and keeping the
+- Speech Live, the iPhone app in `app/ios/`, copies `HibikiCore` by hand, adding `Translator.mlxMemoryMB()` and keeping the
   −20 dBFS level stage (+14 dB cost the phone EN→VI). It downloads the Hub's releases: the depformer
   student's Core ML `release/student_grpo2000_coreml6` ([phone-student](phone-student.md#depformer-student))
   or the 3B's `release/twoway_grpo1400_coreml6` ([lm-npu](lm-npu.md#the-3b)) and samples as `lm_gen_config` says
@@ -81,7 +81,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Parity](#parity)
 ## Parity
 
 - Mimi: Swift MLX codes equal rustymimi's in 98% of frames on codebook 0, falling to 87% on
-  codebook 15 (`inference/assets/leon.wav`, 2026-11-01). Against the training caches' encoder
+  codebook 15 (`inference/core/assets/leon.wav`, 2026-11-01). Against the training caches' encoder
   (`training/cache/mimi_mlx.py`, whole clip) on the same 800 frames, they are equal on 100% of
   frames in codebooks 0–9 and 99% in 10–15 (2026-11-02), both measured on MLX's CPU; the GPU's
   codes equal the CPU's on every frame (760 frames, all 16 codebooks; 2026-11-20).

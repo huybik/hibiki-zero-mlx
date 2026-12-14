@@ -1,6 +1,6 @@
 # EN-VI speech dataset
 
-Read when touching `training/en_vi_dataset/publish.py` (its Hub commits in `training/hub.py`),
+Read when touching `training/en_vi_dataset/publish.py` (its Hub commits in `training/core/hub.py`),
 `/Volumes/data/datasets/en_vi_speech`,
 the HF datasets `huybik/en-vi-speech` and `anquachdev/common-vi-en` or the cache repo
 `huybik/hibiki-zero-vi-full-sft`.

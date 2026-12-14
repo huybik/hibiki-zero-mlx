@@ -4,8 +4,8 @@ Date: 2026-12-11 (updated from 2026-12-05) · Back to [README.md](README.md) ·
 Prev: [01_data_and_curation.md](01_data_and_curation.md) · Next: [03_grpo_and_eval.md](03_grpo_and_eval.md)
 
 This document covers full-model SFT starting cleanly from `kyutai/hibiki-zero-3b-pytorch-bf16`
-using `training/finetune/train.py` orchestrated by `training/cloud/box.py` (`modal_app.py` on
-Modal H100, `hf_job.sh` on HF Jobs H200, or `training/h100.sh` on a standalone box).
+using `training/sft/train.py` orchestrated by `training/launch/cloud/box.py` (`modal_app.py` on
+Modal H100, `hf_job.sh` on HF Jobs H200, or `training/launch/h100.sh` on a standalone box).
 
 ---
 
@@ -20,7 +20,7 @@ python -m training.vi_tokenizer.init_weights \
   --init-map weights/tokenizer_spm_48k_multi6_2_vi6k_init.json \
   --out weights/upstream_3b_vi6k.safetensors
 
-python -m training.finetune.direction \
+python -m training.core.model.direction \
   --weight weights/upstream_3b_vi6k.safetensors \
   --out-dir weights/upstream_3b_vi6k_direction
 ```
@@ -89,7 +89,7 @@ decay launches **now** from the 171,000 pair on `curation_decay.parquet` (Tier 2
 all `< 5 s` turns, all filtered by Tier 2 quality gates; 6,682,451 rows, 13,057 source h,
 **~100,000–117,000 updates**, ~11–12 h on H100/H200).
 
-Configured in `training/cloud/box.py` (`RUNS["upstream_40k_decay"]`, commit `5d1afa47`):
+Configured in `training/launch/cloud/box.py` (`RUNS["upstream_40k_decay"]`, commit `5d1afa47`):
 - **Start:** `from_pair("upstream_40k_rep", 171000)` (continues AdamW moments, fresh `seed 55`).
 - **Data:** `CACHES_40K` + `REPEAT_40K` + `--curation data/curation/curation_decay.parquet` +
   `--room-share 0.5` + `--single-row-share 0.3`.
@@ -100,7 +100,7 @@ Configured in `training/cloud/box.py` (`RUNS["upstream_40k_decay"]`, commit `5d1
   1. Fetches any of the last 5 completed models missing locally from the Hub (preemption-safe since
      PR #294: `hf_sync` retains `max(2, keep_checkpoints)` completed models on the Hub while still
      keeping only 2 trainer states).
-  2. Averages them in fp32 (`training.finetune.average`).
+  2. Averages them in fp32 (`training.sft.average`).
   3. Scores both the average and the final checkpoint on `EVALS` (with repeats, batch 256, seed 55)
      and uploads `average_step*.safetensors`, `metrics.json`, and `predictions.csv` to
      `upstream_40k_decay/average/`.

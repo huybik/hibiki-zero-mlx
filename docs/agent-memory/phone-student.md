@@ -1,6 +1,6 @@
 # Phone student
 
-Read when touching `training/student/cut.py`, `training/student/palettize.py`, `streams.model_rows`,
+Read when touching `training/student/cut.py`, `training/core/model/palettize.py`, `streams.model_rows`,
 `train.py --teacher-weight`, `--palettize-bits` or `--park-states`, or when cutting, distilling,
 finishing, exporting or choosing a smaller model for the phone. Back to [CONTEXT.md](../../CONTEXT.md) ·
 [Which student ships](#which-student-ships) · [Cut](#cut) · [Training a student](#training-a-student) ·
@@ -35,7 +35,7 @@ recipe now: cut → off-policy distillation → on-policy stage → 6-bit finish
 `python -m training.student.cut --weight <parent> --out-dir <dir>` cuts a parallel-heads student
 ([student-heads](student-heads.md)), the only kind it cuts: `<dir>/config.json` and
 `<dir>/model.safetensors`, every kept tensor copied whole from the parent, the heads fresh. A slices
-student is made from a heads student by `training.student.slices` ([student-slices](student-slices.md#making-it)).
+student is made from a heads student by `training.student.cut_slices` ([student-slices](student-slices.md#making-it)).
 
 ```text
 parent (28 layers, 16+16 codebooks, depformer 6 layers x 9 step slices)
@@ -59,7 +59,7 @@ parent (28 layers, 16+16 codebooks, depformer 6 layers x 9 step slices)
 
 ## Training a student
 
-`training.finetune.train --config-path <dir>/config.json --model-weight <dir>/model.safetensors`:
+`training.sft.train --config-path <dir>/config.json --model-weight <dir>/model.safetensors`:
 `get_mimi` follows the config (k codebooks), and each stream is assembled at the cache's layout
 (`[33, T]`, silence at 16 codebooks), then cut to the model's rows (`streams.model_rows`: text,
 target 0..k-1, source 0..k-1). `validate.py`, `eval.py` and GRPO do the same. A run reads
@@ -106,7 +106,7 @@ more relax"). Plain GRPO collapses a student (the heads in 200 updates, the depf
 2,400), so the teacher's term stays ([student-heads](student-heads.md#on-policy-runs)).
 
 ```bash
-HF_HUB_DISABLE_XET=1 ./training/tranche/box/grpo_launch.sh RUN weights/START.safetensors \
+HF_HUB_DISABLE_XET=1 ./training/launch/box/grpo_launch.sh RUN weights/START.safetensors \
   --config-path weights/STUDENT/config.json --save-every 100 --keep-checkpoints 1 \
   --teacher-weight weights/grpo_twoway_best1400.safetensors --lr 1e-6 \
   --gen-frames 384000 --micro-batch 2 --park-states
@@ -135,7 +135,7 @@ HF_HUB_DISABLE_XET=1 ./training/tranche/box/grpo_launch.sh RUN weights/START.saf
 
 The Core ML export palettizes at 6 bits ([lm-npu](lm-npu.md#export)), which costs Neural Engine
 agreement with bf16 ([lm-npu](lm-npu.md#precision)), so each student's last stage trains against
-the export's own tables (`training/student/palettize.py`).
+the export's own tables (`training/core/model/palettize.py`).
 
 - **The export**: every weight over 2^16 elements gets one k-means table of 2^N entries per 16
   output channels (rows of the torch weight; `convert_mlx.py` keeps the rows in order). A weight
@@ -164,7 +164,7 @@ the export's own tables (`training/student/palettize.py`).
   weights is ~0.003 and Adam's step does not shrink with the gradient, so at a 4e-6 peak the KL
   rose above the start's; constant-rate probes, mean KL over updates 1,001–1,200: 2e-6 0.00257
   (rising), 1e-6 0.00209 (flat), 5e-7 0.00193 (still falling).
-- **Snap**: `python -m training.student.palettize --weight CKPT --bits 6 --out SNAPPED` (on CUDA, as
+- **Snap**: `python -m training.student.snap --weight CKPT --bits 6 --out SNAPPED` (on CUDA, as
   training fits; `--audio-bits`, and `--tables runs/RUN/trainer_stepNNNNNN.pt` after a freeze), then
   [To the phone](#to-the-phone). A snapped student exports without loss: every
   palettized weight read back from the compiled models equals the snapped one bit for bit (72 of
@@ -185,9 +185,9 @@ host memory on the 3B, which `h100.sh sizes` adds to a run's RAM check.
 
 On the Mac, `nice -n 19`, from the snap on the Hub's `phone/` (ssh from a box ran ~2 MB/s):
 
-1. `inference/tools/convert_mlx.py` in bf16 (the worktree's `PYTHONPATH`, [mlx-inference](mlx-inference.md);
-   the vi6k tokenizer passed), then `inference/tools/gate.py` on FLEURS dev, seed 42.
-2. `python -m inference.tools.export_lm_coreml MODEL_DIR OUT_DIR --bits 6`, then
+1. `inference/convert/convert_mlx.py` in bf16 (from the worktree's root, [mlx-inference](mlx-inference.md);
+   the vi6k tokenizer passed), then `inference/gate/gate.py` on FLEURS dev, seed 42.
+2. `python -m inference.coreml.export_lm_coreml MODEL_DIR OUT_DIR --bits 6`, then
    `export_mimi_coreml.py --decoder-codebooks 16` (or 8, [slices-runs](slices-runs.md#voice)) into it.
 3. The Swift CLI (`xcodebuild` Release in the worktree) on the Neural Engine: `swift_gate.py`
    (`hibiki translate` a row each, scored by training's `score_sets` and voice scores; in
@@ -196,7 +196,7 @@ On the Mac, `nice -n 19`, from the snap on the Hub's `phone/` (ssh from a box ra
    clip-vi.wav --minutes 10`, wired, from cool), which the user runs, and Speech Live.
 
 Five sampled rows check the path and the tables; the box's test call compares models:
-`training/tranche/box/test_sets.sh CONFIG MODEL_WEIGHT OUT_DIR` (13 sets, seed 43, batch 64, LAAL, voice).
+`training/launch/box/test_sets.sh CONFIG MODEL_WEIGHT OUT_DIR` (13 sets, seed 43, batch 64, LAAL, voice).
 
 ## Speech Live
 

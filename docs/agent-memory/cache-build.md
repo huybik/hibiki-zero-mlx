@@ -1,13 +1,13 @@
 # Cache build
 
 Read when touching `training/cache/build.py`, `training/cache/mlx.py`, `training/cache/cuda.py`,
-`training/cache/rows.py`, `training/cache/mimi_mlx.py`, `training/cache/mimi_cuda.py`,
+`training/cache/rows.py`, `training/cache/mimi_mlx.py`, `training/core/model/mimi_cuda.py`,
 `training/cache/wav2vec2_mlx.py`, `training/cache/wav2vec2_cuda.py`, `training/cache/wav2vec2_coreml.py`,
-`training/cache/timing.py`, `training/cache/_ctc_viterbi.c` or `training/audio/decode.py`, and
+`training/core/data/timing.py`, `training/core/data/_ctc_viterbi.c` or `training/core/audio/decode.py`, and
 before running Mimi or a CTC aligner anywhere else, on MLX or CUDA: how every grounded cache is
 built on either device, and what each device's speed depends on. The builders on top are in
 [sft-data-caches](sft-data-caches.md)
-(`cache.en_speech`, the EN-VI dataset) and [tranche-cache](tranche-cache.md) (`training.tranche.cache`,
+(`cache.en_speech`, the EN-VI dataset) and [tranche-cache](tranche-cache.md) (`training.cache.tranche`,
 the tranche); the row layout is in [sft-data-caches](sft-data-caches.md#row-layout).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Shape](#shape) · [Rows](#rows) · [MLX](#mlx) ·
 [CUDA](#cuda) · [Across devices](#across-devices) · [Speed on the Mac](#speed-on-the-mac) ·
@@ -74,7 +74,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   rows rejected at alignment or token timing are encoded and dropped.
 - The direction (`Settings.direction`, `vi-en` by default, `en-vi` for two-way) says which clip
   is the source and times the target's text against the target clip with that language's CTC
-  model (`cache.timing.ALIGNERS`: wav2vec2-base-960h for English, wav2vec2-base-vietnamese-250h
+  model (`timing.ALIGNERS`: wav2vec2-base-960h for English, wav2vec2-base-vietnamese-250h
   for Vietnamese, [two-way](two-way.md#vietnamese-aligner)). The CTC hands the host only the columns its Viterbi
   reads (`vocab_columns`).
 - The delay is drawn from U[0, min(0.5 × source duration, room)], seeded by
@@ -88,7 +88,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   with it (half of Libriheavy rows). Leading ones were rejected before 2026-10-27 (51k Libriheavy
   rows, 1.7%).
 - Only data faults reject a row: `audio.Rejected` (undecodable or non-mono audio, a duration
-  mismatch, the frame cap) and `cache.timing.AlignmentError`. Any other error, such as a dead
+  mismatch, the frame cap) and `timing.AlignmentError`. Any other error, such as a dead
   worker (`BrokenProcessPool`), a device error or PyAV running out of memory, stops the run
   before the shard is written, so a rerun rebuilds it rather than skipping lost rows. A shard
   whose rows all fail on data is written, empty.
@@ -99,7 +99,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   `torch.load` keeps the `weights_only` default, which refuses NumPy scalars.
 - A shard is written as a hidden `.tmp`, flushed with `paths.durable` (`F_FULLFSYNC` on macOS),
   then renamed.
-- Decoding: PyAV for every stream (Opus, cv27's MP3), in `training.audio.decode`; anything but mono `fltp`
+- Decoding: PyAV for every stream (Opus, cv27's MP3), in `training.core.audio.decode`; anything but mono `fltp`
   is rejected. Opus decodes at 48 kHz and MP3 at 32 or 48 kHz; soxr resamples from that rate
   straight to each target. `sphn.read` cannot decode Opus, `sphn.read_opus_bytes` keeps the
   312-sample Opus pre-skip, and `sphn.resample` delays its output (256 samples at 48 → 24 kHz).
@@ -123,7 +123,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
 - CTC: `wav2vec2_mlx.Wav2Vec2CTC` in float32 by default; `half=True` (`tranche.cache --half-ctc`)
   for float16 weights, measured on omniASR (the former Vietnamese aligner) only; `Builder` refuses
   it on CUDA, whose CTC always runs in FP16. One clip per forward, then the C Viterbi
-  (`cache.timing.CTCWordAligner`) in a worker. The port pads each
+  (`timing.CTCWordAligner`) in a worker. The port pads each
   clip to a multiple of 1.28 s and masks the padding (first GroupNorm statistics, positional
   convolution input, attention keys), so it computes the clip alone and compiles over ~18 shapes.
   It ports the base layout both aligners have (GroupNorm on the first convolution, post-norm
@@ -174,7 +174,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   the trainer's encodes (`lm_training`, `from_moshi`) run them eager.
 - Workers (`cache.rows.prepare_rows` / `prepare_dual_rows`) pack each 32-row decode job into ONE
   contiguous `/dev/shm` `.f32` slab file instead of per-row files, each row's 24 kHz clips and its
-  normalized 16 kHz target. `cache.timing.CTCWordAligner` runs the Viterbi in a C99 shared library
+  normalized 16 kHz target. `timing.CTCWordAligner` runs the Viterbi in a C99 shared library
   (`_ctc_viterbi.c`), built with `cc -O3` into `__pycache__` beside it on first use (again when
   the source is newer); without a compiler, or if the build or load fails, it raises, on MLX too.
   `cache.en_speech` writes shards on a background thread; `tranche.cache` prefetches up to `--prefetch 3` Hub shards and gates metadata columns before

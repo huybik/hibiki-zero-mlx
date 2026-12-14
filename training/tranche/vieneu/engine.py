@@ -86,8 +86,8 @@ def reference(data: bytes) -> np.ndarray:
     import librosa
     import soxr
 
-    from training.audio import hnr
-    from training.audio.decode import decode
+    from training.core.audio import hnr
+    from training.core.audio.decode import decode
 
     pcm, rate = decode(data)
     w = librosa.effects.trim(pcm, top_db=TRIM_DB)[0]
@@ -175,7 +175,7 @@ class Voicer:
         from vieneu._v3_turbo_engine.rep_history import DEFAULT_REP_WINDOW
         from vieneu.v3_turbo_serve import V3TurboBatchEngine
 
-        from training.paths import cpu_budget
+        from training.core.paths import cpu_budget
         from training.tranche.vieneu.frame import ContinuousFrame
         from training.tranche.vieneu.onnx_graph import OnnxGraph
 
@@ -269,7 +269,7 @@ class Voicer:
         import soxr
         import torch
 
-        from training.audio import kaldi
+        from training.core.audio import kaldi
 
         def resample(c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             return (soxr.resample(c, DENOISE_RATE, SPEAKER_RATE).astype(np.float32),

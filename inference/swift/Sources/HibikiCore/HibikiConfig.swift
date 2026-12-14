@@ -1,5 +1,5 @@
 // A model directory's `config.json` as this runtime reads it: the shapes of the Core ML LM that
-// `inference/tools/export_lm_coreml.py` wrote beside it (`NeuralLM`), its delays, its sampling
+// `inference/coreml/export_lm_coreml.py` wrote beside it (`NeuralLM`), its delays, its sampling
 // and its files.
 
 import Foundation

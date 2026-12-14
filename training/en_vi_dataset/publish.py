@@ -46,8 +46,8 @@ from huggingface_hub import CommitOperationAdd, HfApi, RepoFile  # noqa: E402
 from huggingface_hub.errors import HfHubHTTPError  # noqa: E402
 from huggingface_hub.utils import disable_progress_bars  # noqa: E402
 
-from training.hub import COMMIT_BYTES, retried  # noqa: E402
-from training.paths import durable, exclusive, log  # noqa: E402
+from training.core.hub import COMMIT_BYTES, retried  # noqa: E402
+from training.core.paths import durable, exclusive, log  # noqa: E402
 
 REPO = "anquachdev/common-vi-en"
 CLIP_SECONDS = (5.0, 280 / 12.5)  # en_speech's clip range; longer clips never fit a 280-frame row at 12.5 Hz

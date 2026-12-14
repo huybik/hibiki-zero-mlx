@@ -1,9 +1,9 @@
 # SFT evaluation
 
-Read when touching `training/finetune/eval.py`, `training/finetune/validate.py`,
-`training/finetune/eval_sets.py`, the free-running evaluation every trainer shares
-(`training/finetune/eval_rows.py`, `generation.py`, `metrics.py`), `data/eval/`, the validation and promotion in
-`training/finetune/train.py`, or the input level stage (`inference/hibiki_mlx/level.py`).
+Read when touching `training/eval/eval.py`, `training/sft/validate.py`,
+`training/tranche/eval_sets.py`, the free-running evaluation every trainer shares
+(`training/core/scoring/eval_rows.py`, `generation.py`, `metrics.py`), `data/eval/`, the validation and promotion in
+`training/sft/train.py`, or the input level stage (`inference/core/level.py`).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Checkpoint selection](#checkpoint-selection) ·
 [Side tools](#side-tools) · [Recording results](#recording-results) ·
 [Evaluation sets](#evaluation-sets) · [Input level](#input-level)
@@ -116,7 +116,7 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
     - With `--checkpoint`, `eval.py` and `validate.py` never read `--model-weight`
       (`model.load_lm`): 3.4 s against 11.0 s on MPS. `load_model` converts an fp32 checkpoint
       tensor by tensor, so its fp32 and bf16 copies are never whole at once (that held 18 GiB).
-- `inference/tools/gate.py` scores an MLX model directory (quantized or BF16) on pairs files with this scoring
+- `inference/gate/gate.py` scores an MLX model directory (quantized or BF16) on pairs files with this scoring
   (`metrics.score_sets`) and `translate_rows`' sampling and input, one row at a time, on the Mac ([mlx-inference](mlx-inference.md#gates)).
 - `bootstrap.py A B` pairs two `eval.py` predictions.csv (`box.py test`'s): 1,000 shared resamples (seed 43) of each
   set's chrF, the 95% interval of B − A per set, the 11 test sets' mean (grpo1400 → 1800: +0.20, [−0.12, +0.51]),
@@ -148,7 +148,7 @@ Every decoded translation's voice is scored as [voice-scores](voice-scores.md) s
 
 ## Evaluation sets
 
-`training.finetune.eval_sets` (huggingface_hub, pyarrow, sphn, soxr and torch, and for
+`training.tranche.eval_sets` (huggingface_hub, pyarrow, sphn, soxr and torch, and for
 `giga-heldout` PyAV and num2words, so it runs on the Mac or the pod) writes `eval.py` pair files
 under `data/eval/`; they are never trained on. They are also in the dataset repo under `eval/`,
 audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod)):
@@ -222,7 +222,7 @@ audio included, and a pod downloads them ([finetune](../finetune.md#set-up-a-pod
 ## Input level
 
 Every runtime and `eval.py` raise quiet source audio before Mimi with one level stage,
-`inference/hibiki_mlx/level.py` (`Leveller`; Swift's `Audio.Leveller` mirrors it sample for sample:
+`inference/core/level.py` (`Leveller`; Swift's `Audio.Leveller` mirrors it sample for sample:
 equal on 14 signals in 1-, 2- and whole-clip frame chunks, 2026-11-26). Each 80 ms frame takes one
 gain from two trackers of the frame peaks, a signal envelope (instant rise, 6 dB a second fall) and
 a noise floor (instant fall, 1.5 dB a second rise; digitally silent frames, under one 16-bit step,

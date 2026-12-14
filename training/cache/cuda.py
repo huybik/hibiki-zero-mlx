@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from training.cache.rows import CTC_RATE, FRAME_SAMPLES, SAMPLE_RATE, Aligned, AlignJob, Row
-from training.cache.timing import Aligner, vocab_columns
+from training.core.data.timing import Aligner, vocab_columns
 
 # Padded audio per batch, Mimi and CTC. On a 4,094-row GigaSpeech 2 window (H200, TF32): CTC + Mimi took
 # 13.0, 11.0, 10.7, 10.7 and 11.3 s at 80, 160, 320, 640 and 1,280 s (peak 2.4 to 27 GiB): bigger
@@ -33,7 +33,7 @@ def cuda_mimi(mimi_weight: Path, num_codebooks: int) -> Any:
     FP32 norms and RVQ), its transformer compiled. Sets `CUDA_TF32` process-wide."""
     import torch
 
-    from training.cache.mimi_cuda import FastMimiEncoder
+    from training.core.model.mimi_cuda import FastMimiEncoder
 
     torch.backends.cuda.matmul.allow_tf32 = CUDA_TF32
     torch.backends.cudnn.allow_tf32 = CUDA_TF32

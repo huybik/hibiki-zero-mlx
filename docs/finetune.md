@@ -1,6 +1,6 @@
 # Full-model SFT on a GPU pod
 
-`training/h100.sh` sets up a pinned environment, checks the pod and runs `training.finetune.train`
+`training/launch/h100.sh` sets up a pinned environment, checks the pod and runs `training.sft.train`
 or `.grpo` beside `hf_sync`, which backs the run up to the Hub. The launcher's checks and the
 resume contract are in [sft-recovery](agent-memory/sft-recovery.md), the trainer and its defaults
 in [sft-training](agent-memory/sft-training.md), the caches a run trains on in
@@ -28,14 +28,14 @@ Never commit an HF token, SSH endpoint, or pod-specific path.
 ```bash
 cd /workspace && git clone https://github.com/huybik/live-speech.git hibiki-zero && cd hibiki-zero
 export HF_HOME=/workspace/.hf_home HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft
-./training/h100.sh setup   # needs uv, a C compiler and cmake (free-threaded 3.14, source builds)
+./training/launch/h100.sh setup   # needs uv, a C compiler and cmake (free-threaded 3.14, source builds)
 ./.venv/bin/hf auth login
 ./.venv/bin/hf download kyutai/hibiki-zero-3b-pytorch-bf16 config.json \
   "hibiki-pytorch-77f82164@110.safetensors" "mimi-pytorch-e351c8d8@125.safetensors" \
   tokenizer_spm_48k_multi6_2.model --local-dir weights
-./training/h100.sh preflight
+./training/launch/h100.sh preflight
 ./.venv/bin/hf download huybik/hibiki-zero-vi-full-sft --repo-type dataset --local-dir data --include "eval/*"
-./.venv/bin/python -m training.finetune.eval_sets --sets giga-heldout  # HF_TOKEN with access
+./.venv/bin/python -m training.tranche.eval_sets --sets giga-heldout  # HF_TOKEN with access
 ```
 
 - Download logged in (anonymous downloads hit HF's rate limit; `hf download` resumes), one
@@ -52,13 +52,13 @@ export HF_HOME=/workspace/.hf_home HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft
 
 ```bash
 C=hf://datasets/huybik/hibiki-zero-vi-full-sft
-./training/h100.sh run RUN_NAME \
+./training/launch/h100.sh run RUN_NAME \
   --cache-dir $C/en-vi-grounded-v2-noisy/train \
   --val-cache-dir $C/en-vi-grounded-v2/validation \
   --pair-cache-dir $C/en-vi/en-vi-grounded-v2-noisy/train $C/en-vi/en-vi-grounded-v2/validation
 ```
 
-- Arguments after `RUN_NAME` go to `training.finetune.train` (`--help`); `--pair-cache-dir` is the
+- Arguments after `RUN_NAME` go to `training.sft.train` (`--help`); `--pair-cache-dir` is the
   other direction's caches of the same rows, read for their text
   ([sft-training](agent-memory/sft-training.md#target-timing)). GRPO is `h100.sh grpo RUN_NAME …`
   ([grpo](agent-memory/grpo.md#running)).
@@ -80,14 +80,14 @@ three syncs in a row. So start every run through it (`grpo` in place of `run` fo
 ```bash
 cat >> /root/onstart.sh <<'EOF'
 cd /workspace/hibiki-zero && HF_HOME=/workspace/.hf_home HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft \
-  nohup bash -c 'until ./training/h100.sh run RUN_NAME; do sleep 300; done' \
+  nohup bash -c 'until ./training/launch/h100.sh run RUN_NAME; do sleep 300; done' \
   >> /workspace/RUN_NAME.log 2>&1 &
 EOF
 ```
 
 Beside a launcher already running bare, the loop waits for its lock first (`bash -c 'flock
 runs/.RUN_NAME.lock true; until …; done'`). To stop for good, remove the line, `pkill -f 'until
-./training/h100.sh run RUN_NAME'`, then SIGTERM the launcher. A preemption costs the steps since the
+./training/launch/h100.sh run RUN_NAME'`, then SIGTERM the launcher. A preemption costs the steps since the
 last save (≤1,000), the restart (~30 s of it compilation) and a validation cut off before its log.
 
 ## Recover a run on a replacement pod
@@ -109,7 +109,7 @@ r="$(mktemp -d /workspace/hibiki-recovery.XXXXXX)" && dir="runs/$run" && mkdir -
 cp "$r/$run/run.json" "$dir/run_id.json" && cp "$r/$run/best/best_stepBBBBBB.json" "$dir/best.json"
 cp "$r/$run/metadata/"*.json "$r/$run/checkpoints/"* "$r/$run/best/"*.safetensors \
   "$r/$run/artifacts/"*.jsonl "$dir/"
-find "$r" -depth -delete && ./training/h100.sh run "$run"
+find "$r" -depth -delete && ./training/launch/h100.sh run "$run"
 ```
 
 That continues the same run only, and needs `artifacts/` whenever it exists: without the logs the
@@ -137,10 +137,10 @@ the non-regression gate ([sft-evaluation](agent-memory/sft-evaluation.md#evaluat
 teacher-forced on another cache:
 
 ```bash
-./.venv/bin/python -m training.finetune.validate --cache-dir $C/en-vi-grounded-v2/validation \
+./.venv/bin/python -m training.sft.validate --cache-dir $C/en-vi-grounded-v2/validation \
   --pair-cache-dir $C/en-vi/en-vi-grounded-v2/validation \
   --checkpoint runs/RUN_NAME/best_stepNNNNNN.safetensors
-./.venv/bin/python -m training.finetune.eval --pairs data/eval/multimed-vi/select.jsonl --limit 1718 \
+./.venv/bin/python -m training.eval.eval --pairs data/eval/multimed-vi/select.jsonl --limit 1718 \
   --checkpoint runs/RUN_NAME/best_stepNNNNNN.safetensors --batch-size 64 --stop-on-eos \
   --text-only --seed 42 --out-dir runs/RUN_NAME/multimed_select_stepNNNNNN
 ```

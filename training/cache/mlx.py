@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from training.cache.rows import Aligned, AlignJob, Row
-from training.cache.timing import Aligner, vocab_columns
+from training.core.data.timing import Aligner, vocab_columns
 
 # Freed MLX buffers kept for reuse across the ~36 bucketed shapes of Mimi and wav2vec2; on
 # libriheavy rows 4, 8 and 16 GB ran 195x, 209x and 225x.

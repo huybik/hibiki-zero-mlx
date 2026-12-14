@@ -14,9 +14,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Python](#python) · [Secrets](#secret
   voice gate: torch and onnxruntime, which the conda env has; 6.2.3 installed 2026-11-14; without
   onnxruntime the gate fails as it starts), and, for the microphone, sounddevice and livekit (mic
   mode's echo canceller; 1.1.2 in the conda env). Install with `pip install -e .`, an editable
-  install of `inference/hibiki_mlx` (its LM in `lm/` included), so moving that directory requires
-  reinstalling it.
-- CUDA training uses only the environment that `./training/h100.sh setup` builds; see
+  install that puts the repo root on the path (`inference.core`, the runtime); everything runs with `python -m`
+  from the root, which needs no install for the code itself.
+- CUDA training uses only the environment that `./training/launch/h100.sh setup` builds; see
   [sft-recovery](sft-recovery.md).
 - Free-threaded Python 3.14 (no GIL) for every box env it can run (user, 2026-11-11: "we use this
   new python setup for everything"), at the `.venv`'s package versions except where a package's
@@ -36,7 +36,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Python](#python) · [Secrets](#secret
   compile workers), ninja and BLAS size themselves by the cores. `setup` ends with
   `h100.sh cpus`, which writes `MAX_JOBS`, `OMP_NUM_THREADS` and `TORCHINDUCTOR_COMPILE_THREADS`
   at the quota into `/etc/environment`, loaded by every ssh session (not a tmux server started
-  before it, nor what starts outside a login); rerun it after a container restart. Code that starts several processes splits the quota itself (`training.paths.cpu_budget`).
+  before it, nor what starts outside a login); rerun it after a container restart. Code that starts several processes splits the quota itself (`training.core.paths.cpu_budget`).
 - An env that worked and now fails one CUDA op ("no kernel image is available" on a bool `&`) may
   hold a flipped bit: check its files against their wheels' `RECORD` hashes, and read a bad file
   both through the page cache and with `dd iflag=direct`. On box 62513802 (2026-11-26) one bit of

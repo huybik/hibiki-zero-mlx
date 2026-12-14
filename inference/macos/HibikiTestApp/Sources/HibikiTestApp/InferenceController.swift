@@ -116,7 +116,7 @@ final class InferenceController: ObservableObject {
         outputAudioURL = nil
         launch(
             arguments: [
-                repositoryRoot.appendingPathComponent("inference/main.py").path,
+                "-m", "inference.translate.main",
                 audioURL.path,
                 "--model", modelURL.path,
                 "--out", output.path,
@@ -132,7 +132,7 @@ final class InferenceController: ObservableObject {
         guard let repositoryRoot, let modelURL else { return }
         launch(
             arguments: [
-                repositoryRoot.appendingPathComponent("inference/main.py").path,
+                "-m", "inference.translate.main",
                 "--mic",
                 "--model", modelURL.path,
             ] + speakingArguments,

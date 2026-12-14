@@ -1,6 +1,6 @@
 # Speech Live
 
-Read when touching Speech Live, the iPhone app in `apps/ios/`, or judging
+Read when touching Speech Live, the iPhone app in `app/ios/`, or judging
 how the phone students behave in it: its voice gate, how a turn ends, headphones, its sampling and
 level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [Choices](#choices) ·
 [Session files](#session-files) · [The screen's cost](#the-screens-cost) · [Voice gate](#voice-gate) · [Ending a turn](#ending-a-turn) · [Headphones](#headphones) ·
@@ -10,7 +10,7 @@ level stage. Back to [CONTEXT.md](../../CONTEXT.md) · [The app](#the-app) · [C
 
 ## The app
 
-`apps/ios` copies the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads
+`app/ios` copies the Core ML LM from `inference/swift` (PR #8, merged 2026-11-26, made the heads
 release its download). Settings › Model lists every Hub folder in `release/` with a `config.json` and
 `mimi-decoder.mlmodelc` (#15, merged 2026-12-04), so a release pushed there shows up without an app
 update; a first run lists them too. It copied `LM.swift` and `NeuralLM.swift` as

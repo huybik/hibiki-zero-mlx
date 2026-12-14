@@ -50,7 +50,7 @@ public enum Audio {
         return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
     }
 
-    /// The input level stage, as `inference/hibiki_mlx/level.py` (which says why and how):
+    /// The input level stage, as `inference/core/level.py` (which says why and how):
     /// raises quiet source audio toward the level the model trained on before Mimi encodes it.
     /// Each 80 ms frame takes one gain, `min(targetPeak / envelope, noiseCeiling / noiseFloor)`
     /// and at least 1, from a peak envelope (rises at once, falls 6 dB a second) and a noise

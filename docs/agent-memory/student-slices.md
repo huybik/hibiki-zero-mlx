@@ -1,7 +1,7 @@
 # Slices student
 
-Read when touching `training/student/slices.py`, `restart.sh student-slices*`, `train.py
---freeze-trunk` or `--acoustic-ar-weight`, or `hibiki_mlx.lm`'s `parallel_codebooks`,
+Read when touching `training/core/model/slices.py`, `restart.sh student-slices*`, `train.py
+--freeze-trunk` or `--acoustic-ar-weight`, or `inference.core.lm`'s `parallel_codebooks`,
 or when changing, training or timing the phone student whose audio part is depformer slices.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Design](#design) · [Why this shape](#why-this-shape) ·
 [Making it](#making-it) · [Training](#training) · [Speed](#speed) · [On the Mac](#on-the-mac) ·
@@ -59,7 +59,7 @@ its slices.
 
 ## Making it
 
-`python -m training.student.slices --weight W --config-path C --out-dir D` writes `D/config.json` and
+`python -m training.student.cut_slices --weight W --config-path C --out-dir D` writes `D/config.json` and
 `D/model.safetensors`: the parent student's trunk, text and input embeddings copied whole, its audio
 part (heads or depformer) dropped, its target delays set to its source stream's (the teacher's), the
 slices initialized as moshi initializes a depformer (`--seed`); `--dim`, `--num-heads`, `--layers`,
@@ -138,7 +138,7 @@ slices 4.5%: hence the frozen trunk and the FP8 teacher. Measured on box 6251380
 
 ## On the Mac
 
-The vendored LM (`inference/hibiki_mlx/lm/`) reads the config (`DepFormerConfig.parallel_codebooks`;
+The vendored LM (`inference/core/lm/`) reads the config (`DepFormerConfig.parallel_codebooks`;
 the slice count dep_q − P + 1, `generated_codebooks` still dep_q) and the weights (the last slice's
 `linear_out` is `linears.8`..`15` stacked), and samples the last slice's codebooks at once, so
 `convert_mlx.py` stages a checkpoint, the gate runs it through `LmGen` and `export_lm_coreml.py`

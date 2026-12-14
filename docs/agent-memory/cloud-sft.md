@@ -1,6 +1,6 @@
 # The 3B's SFT on Modal and HF Jobs, the phone student's on Colab
 
-Read when touching `training/cloud/`, launching or watching a run on Modal, HF Jobs or Colab, or spending the Halo
+Read when touching `training/launch/cloud/`, launching or watching a run on Modal, HF Jobs or Colab, or spending the Halo
 credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layout](#layout) · [Colab](#colab) ·
 [Bench](#bench) · [Runs](#runs) · [State](#state)
 
@@ -21,7 +21,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
 
 - `h100.sh install` builds the pinned .venv without a GPU (`setup` runs it after its GPU checks): the Modal image
   runs it, HF Jobs runs `setup` in the job.
-- `training/cloud/box.py`, the container's side on either provider: `prepare` (upstream's files, the vi6k
+- `training/launch/cloud/box.py`, the container's side on either provider: `prepare` (upstream's files, the vi6k
   tokenizer and init map from the recovery repo's `weights/`, the toggle's start built as `restart.sh` builds it,
   `upstream_stable`'s 108,000 pair, `curation/*.parquet` and `eval/` from the cache repo, the noise bank), `bench`,
   `segment RUN --hours H` (restore the run from its recovery prefix as docs/finetune.md's replacement pod does,
@@ -39,7 +39,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   `metrics.json` go up to `RUN/average/`, both `predictions.csv` to the restricted repo's (`put_scores`: they hold
   `giga-heldout/short`'s rows, private by GigaSpeech 2's terms). `hf_sync` keeps `max(2, keep_checkpoints)` completed
   models on the Hub (2 trainers), and `average` fetches any missing locally, so preemptions in the last saves still average.
-- `training/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
+- `training/launch/cloud/modal_app.py`: image (debian, uv ≥ 0.9: the base image's 0.7 picked Python 3.14.0b3), volume
   `hibiki` (`/vol/weights`, `/vol/data/{eval,curation,rirs_noises,hub}`), functions `prepare`, `manifest`
   (`manifest.py build --push`, a container a group of folders), `bench_run` (`H100!`, the mounted checkout's code), `grpo_bench_run` (`H200`, the same code)
   and `segment` (`H100!`, a clone of the run's commit, its codes on an 800 GiB local disk). `train --hours H` sets a
@@ -47,7 +47,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   left, and a preempted one (Modal restarts it on the same input) keeps the deadline. Its CPU and memory are
   (request, limit), 8–16 cores and 64–192 GiB: Modal bills the larger of request and use, and 16 cores and 128 GiB
   reserved would add ~40% to the H100's $4.29 an hour (2026-12-10).
-- `training/cloud/hf_job.sh COMMIT TIMEOUT COMMAND...`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W,
+- `training/launch/cloud/hf_job.sh COMMIT TIMEOUT COMMAND...`: an `ubuntu:24.04` job on `h200` (driver 595.112, 700 W,
   23-CPU quota, ~2 TB RAM visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`,
   then one `box.py` command; `segment RUN` runs to an hour before the job's timeout, so its kill never cuts the final
   sync or an average. A run continues on its own commit (`run.json`; h100.sh refuses another), whose `hf_job.sh`
@@ -62,7 +62,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
 - The phone student and its 4-bit QAT run on Colab (user, 2026-12-11: "student can train on google colab on a100
   my hoanghuy89@gmail.com account"): the compute units of the user's Google AI Pro (376.5 on 2026-12-11, each
   grant expiring after 90 days); a busy kernel keeps its VM up to 24 h with no browser open.
-- `training/cloud/colab_job.sh G4,A100 COMMIT HOURS segment RUN` (or `grpo-profile`, `validate`) from the Mac, the .env
+- `training/launch/cloud/colab_job.sh G4,A100 COMMIT HOURS segment RUN` (or `grpo-profile`, `validate`) from the Mac, the .env
   loaded in the shell as for `hf jobs`: the Colab CLI (`colab`, `uv tool install google-colab-cli`, signed in with the
   Colab scope alone) starts a VM, copies the HF tokens to it, runs hf_job.sh in its kernel (output here and in the
   VM's `/root/job.log`) and stops the VM when the job ends, or half an hour past HOURS; HOURS 2 to 23. Run it in the background and watch its
@@ -89,7 +89,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
 
 ## Bench
 
-`modal run training/cloud/modal_app.py::bench` (the autoresearch loop's `.auto/measure.sh`): `upstream_stable`'s
+`modal run training/launch/cloud/modal_app.py::bench` (the autoresearch loop's `.auto/measure.sh`): `upstream_stable`'s
 command from its 108,000 pair and AdamW moments, constant 3e-6, 8,192-frame updates, 300 updates; real stream
 frames a second over updates 101–300, their loss and gradient norm (a seeded plan: the same batches every run), and
 `nvidia-smi` every 0.5 s (`--warm` ≥ 10, the first logged update). `--profile N` adds N updates under torch.profiler, their kernels by kind. A check

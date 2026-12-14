@@ -23,7 +23,7 @@ ASR server up (`restart.sh asr`):
       speakable, are not voiced: en_tries 0, the other columns null.
   /workspace/envs/vieneu/bin/python -m training.tranche.voice run giga --heldout
       the same of only the shards held out for evaluation, and of their rows only those the teacher-forced validation
-      cache holds (`repo.validation_rows`, `training.tranche.cache build giga --heldout`); never trained on.
+      cache holds (`repo.validation_rows`, `training.cache.tranche build giga --heldout`); never trained on.
   /workspace/envs/vieneu/bin/python -m training.tranche.voice run yodas_en
       the same for an English source (`repo.Source.lang`): its text_vi, gated on its asr_en (`filters.en_gate`),
       into <root>/<source>/vi_audio/<shard> (vi_audio as Ogg Opus from 48 kHz, vi_duration_s, vi_asr, vi_cer,
@@ -45,25 +45,21 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from training.tranche.clean import dropped
+from training.core.data.repo import dropped
+from training.core.data.filters import english_compared, english_normalizer, normal_pace
 from training.tranche.vieneu.engine import ENROL_PIECE, OUT_RATE, Request, Voicer, log, phonemize, reference
 
 EN_SPEECH = "en_speech"  # the EN-VI dataset's rows in the tranche repo, voiced in Vietnamese; every other source in English
-WHISPER_NORMALIZER = ("openai/whisper-large-v3", "06f233f")  # its English normalizer only
 # A try is broken over these: the English's WER under Whisper's normalizer (as the TTS bake-off scored), the
 # Vietnamese's CER over filters.spoken at the gate's default, repo.MAX_CER.
 BROKEN = {"en": 0.2, "vi": 0.15}
-# Seconds of audio per character of the line: the bake-off's median English, within the Mac's Vietnamese medians on
-# en_speech (0.060-0.068, 2026-11-28); a try off it by 2x either way is broken.
-PACE = 0.0636
 # The kept Opus's input rate: the tranche's English at Mimi's 24 kHz, the EN-VI dataset's Vietnamese at its 48 kHz.
 KEPT_RATE = {"en": 24000, "vi": 48000}
 # The server stalls past a try now and then and recovers within minutes (and drops an idle keep-alive connection
@@ -107,28 +103,6 @@ class Shard:
     skipped: set[str]  # rows not voiced (`load_segments`, `load_en_speech`)
 
 
-def english_normalizer() -> Callable[[str], str]:
-    """Whisper large-v3's English normalizer (WHISPER_NORMALIZER), under which the check compares an English line with
-    its ASR."""
-    from huggingface_hub import snapshot_download
-    from transformers import WhisperTokenizer
-
-    repo, revision = WHISPER_NORMALIZER
-    path = snapshot_download(repo, revision=revision, allow_patterns=["*.json", "*.txt"])
-    return WhisperTokenizer.from_pretrained(path).normalize
-
-
-def english_compared(norm: Callable[[str], str], line: str, asr: str) -> tuple[str, str]:
-    """An English line and its ASR as the check compares them (`norm`: `english_normalizer`'s), the line unbracketed
-    first: the normalizer deletes text in brackets, which scored correct readings of a parenthetical broken."""
-    return norm(re.sub(r"[()\[\]{}<>]", " ", line)), norm(asr)
-
-
-def normal_pace(duration_s: float, line: str) -> bool:
-    """Whether a try's seconds per character of its line are within 2x of PACE either way."""
-    return 0.5 * PACE <= duration_s / max(len(line), 1) <= 2 * PACE
-
-
 class Checker:
     """Hears a try with Qwen3-ASR (`qwen-asr-serve`, its language forced) and scores it against its line: the
     English's WER under Whisper's normalizer (the line unbracketed first), the Vietnamese's CER over `filters.spoken`
@@ -158,7 +132,7 @@ class Checker:
         """A 48 kHz try of `text` in `lang` -> its score, and with `keep` the Ogg Opus kept of it."""
         from scipy.signal import resample_poly
 
-        from training.audio.decode import encode_opus
+        from training.core.audio.decode import encode_opus
         from training.tranche.asr import wav_16k
 
         asr = self.asr.hear(wav_16k(wav, OUT_RATE), lang)[1]
@@ -197,7 +171,7 @@ def _check(rows: list[tuple[str, str, np.ndarray]]) -> list[dict]:
 
 def _hear_held(rows: list[tuple[str, bytes]]) -> list[dict]:
     """The EN-VI dataset's Vietnamese (text_vi, its Ogg Opus) -> their scores; nothing encoded."""
-    from training.audio.decode import decode
+    from training.core.audio.decode import decode
 
     def hear(row):
         pcm, rate = decode(row[1])
@@ -254,7 +228,7 @@ def prepare(key: str, pool, rows: list[tuple[str, bytes, str, float]]) -> tuple[
 
 def voiced_lang(source: str) -> str:
     """The language a tranche source's rows are voiced in: the other one than its clips speak."""
-    from training.tranche.repo import SOURCES
+    from training.core.data.repo import SOURCES
 
     return "en" if SOURCES[source].lang == "vi" else "vi"
 
@@ -266,7 +240,7 @@ def read_once(root: Path, path: str, columns: list[str]):
     import pyarrow.parquet as pq
     from huggingface_hub import hf_hub_download
 
-    from training.tranche.repo import REPO
+    from training.core.data.repo import REPO
 
     local = Path(hf_hub_download(REPO, path, repo_type="dataset", local_dir=root / path.split("/")[0] / ".download"))
     try:
@@ -281,8 +255,8 @@ def load_segments(source: str, name: str, root: Path, pool, keep: set[str] | Non
     missing their translation and those with nothing speakable in it. Read from the box's own copy (ingest's, kept: yodas 0023-0079), else from the Hub once."""
     import pyarrow.parquet as pq
 
-    from training.tranche.filters import GATES
-    from training.tranche.repo import SOURCES, part_file
+    from training.core.data.filters import GATES
+    from training.core.data.repo import SOURCES, part_file
 
     src, lang = SOURCES[source], voiced_lang(source)
     heard, text_col = f"asr_{src.lang}", f"text_{lang}"
@@ -376,7 +350,7 @@ def shards_to_voice(args: argparse.Namespace, files: list[str]) -> list[tuple[st
     """(source, name) of every shard on the Hub to voice that neither the Hub nor <root> has the voicing of: for the
     tranche's sources, their segments shards but those held out for evaluation (with --heldout, those only), once
     translated and heard (a later run takes the others); for en_speech, its train shards."""
-    from training.tranche import repo
+    from training.core.data import repo
 
     todo = []
     for source in args.sources:
@@ -422,8 +396,8 @@ def run(args: argparse.Namespace) -> None:
 
     from huggingface_hub import HfApi
 
-    from training.paths import cpu_budget
-    from training.tranche import repo
+    from training.core.paths import cpu_budget
+    from training.core.data import repo
 
     repo.an_token()
     files = HfApi().list_repo_files(repo.REPO, repo_type="dataset")
@@ -609,7 +583,8 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    from training.tranche import asr, repo
+    from training.tranche import asr
+    from training.core.data import repo
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     steps = parser.add_subparsers(dest="step", required=True)

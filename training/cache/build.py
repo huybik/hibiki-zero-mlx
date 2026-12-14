@@ -1,7 +1,7 @@
 """The build of grounded caches, on MLX (Apple Silicon) or CUDA: Mimi and the target language's
 CTC aligner (`timing.ALIGNERS`) on each device (`mlx`, `cuda`), and the stream of source shards through
 them, in either direction (`Settings.direction`). Every
-builder runs on it (`en_speech`, the EN-VI dataset; `training.tranche.cache`, the
+builder runs on it (`en_speech`, the EN-VI dataset; `training.cache.tranche`, the
 real-Vietnamese tranche); a builder only reads and gates its own source rows and decides where
 the shards go ([cache-build](../../docs/agent-memory/cache-build.md)).
 
@@ -31,13 +31,13 @@ from typing import Any
 
 import numpy as np
 
-from training.audio.decode import Rejected
+from training.core.audio.decode import Rejected
 from training.cache import rows as cache_rows  # `rows` names the rows in the code below
 from training.cache.cuda import CUDAModels, CUDAModelsDual
 from training.cache.mlx import MLXModels
 from training.cache.rows import Row, Settings, Shard
-from training.cache.timing import AlignmentError, aligner_files
-from training.paths import cpu_budget, read_json, require_file
+from training.core.data.timing import AlignmentError, aligner_files
+from training.core.paths import cpu_budget, read_json, require_file
 
 if sys.platform == "darwin":  # before the builders' readers import pyarrow, whose mimalloc pool keeps freed buffers on macOS
     os.environ.setdefault("ARROW_DEFAULT_MEMORY_POOL", "system")

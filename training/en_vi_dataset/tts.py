@@ -49,7 +49,7 @@ from vieneu_utils.phonemize_text import normalize_to_chunks_v3_with_gaps, phonem
 
 from training.en_vi_dataset import vieneu_mlx  # noqa: E402
 from training.en_vi_dataset.publish import AUDIO, lock, voiced, write_shard  # noqa: E402
-from training.paths import log  # noqa: E402
+from training.core.paths import log  # noqa: E402
 
 MAX_CHARS = 256  # upstream's chunk length
 # libopus at complexity 3 and a 24 kbps target gives ~32 kbps on this speech and encodes at 250x

@@ -1,7 +1,7 @@
 [project]
-name = "hibiki-mlx"
+name = "live-speech"
 version = "0.1.0"
-description = "Realtime MLX speech-translation runtime for hibiki-zero (q4, pipelined)."
+description = "Live Speech on the Mac: the MLX runtime (inference/core), run from the repository root."
 requires-python = ">= 3.10,<3.14"
 readme = "README.md"
 dependencies = [
@@ -23,4 +23,18 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["inference/hibiki_mlx"]
+only-include = ["inference/core"]
+
+# One folder per feature: a feature imports only itself and the core folders, never another feature, and
+# training's core may use inference's (the level stage), never the reverse. `lint-imports` checks it.
+[tool.importlinter]
+root_packages = ["training", "inference", "app"]
+
+[[tool.importlinter.contracts]]
+name = "A feature imports only itself and the core folders"
+type = "layers"
+layers = [
+    "training.en_vi_dataset | training.tranche | training.cache | training.curation | training.vi_tokenizer | training.sft | training.grpo | training.eval | training.student | training.launch | inference.translate | inference.convert | inference.coreml | inference.gate | app.vad | app.android",
+    "training.core",
+    "inference.core",
+]

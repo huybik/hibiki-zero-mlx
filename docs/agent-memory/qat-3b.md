@@ -1,6 +1,6 @@
 # The 3B at 4 bits on the Neural Engine
 
-Read when touching `box.py`'s `QAT_3B` or `qat4_3b*` runs, `inference/tools/coreml.py`'s palettization check, or
+Read when touching `box.py`'s `QAT_3B` or `qat4_3b*` runs, `inference/coreml/coreml.py`'s palettization check, or
 training, snapping or exporting the 3B at 4 bits. Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) ·
 [Method](#method) · [Runs](#runs) · [Export](#export) · [Not yet](#not-yet). The plan:
 [05_3b_on_phone](../upstream_3b_plan/05_3b_on_phone.md) step 3, by

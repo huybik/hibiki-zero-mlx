@@ -71,7 +71,7 @@ Unmodified 3B (6-bit, 16-step dep):    2,653 MB/frame  (123 ms measured on A15) 
   8 times.
 - Convert the 3B's depformer to `depformer_parallel` (`parallel_codebooks = 8`, 9 sequential steps;
   codebooks 8–15 read 0–7 in parallel from slice 8's single output — already built end to end in
-  `slices.py`, `hibiki_mlx.lm`, `lm_step.py`, and `export_lm_coreml.py`).
+  `slices.py`, `inference.core.lm`, `lm_step.py`, and `export_lm_coreml.py`).
 - **Effect:** `lm-depformer-2` drops from `24.0 ms → ~3.5 ms` (**−539 MB/frame**, **−20.5 ms** on
   A15) while keeping all **16 codebooks** and touching zero trunk weights. Needs only a short
   frozen-trunk refit of `linears[8..15]` (~2k–4k updates on `curation_anneal.parquet` +
@@ -83,7 +83,7 @@ Unmodified 3B (6-bit, 16-step dep):    2,653 MB/frame  (123 ms measured on A15) 
 
 ### Lever 2 — 4-bit QAT palettization (`--palettize-bits 4`)
 Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
-(`training/student/palettize.py`, [Part 4 §4](04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)):
+(`training/core/model/palettize.py`, [Part 4 §4](04_phone_student.md#4-stage-4--4-bit-qat-plan-core-ml-ane--android-qnn)):
 - **Prerequisite (done):** any model runs `--palettize-bits 4` (#312), with per-part bits
   (`--palettize-audio-bits`, `export_lm_coreml.py --audio-bits`) and late-stage table freeze
   (`--palettize-freeze-after`, #300); the 3B's runs are `box.py`'s `qat4_3b*`

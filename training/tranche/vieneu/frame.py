@@ -23,7 +23,7 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 from transformers.models.qwen3.modeling_qwen3 import apply_rotary_pos_emb
 from vieneu.v3_turbo_serve.batched_backbone import BatchedBackbone
 
-from training.decode_attention import attend
+from training.core.model.decode_attention import attend
 
 
 def sample_topk_first(logits: torch.Tensor, temperature: float, top_k: int, top_p: float) -> torch.Tensor:

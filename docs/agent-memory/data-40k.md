@@ -11,7 +11,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
   has, one step at a time (real speech → translation → voicing → cache), following
   [01_data_and_curation](../upstream_3b_plan/01_data_and_curation.md); the box's disk may be cleared of anything generation does
   not need. A separate session cleans the current data by the same plan (training-time row exclusion,
-  `training/finetune/curate.py`, [curation](curation.md)).
+  `training/curation/curate.py`, [curation](curation.md)).
 - So ~20k h of real English and ~20k h of real Vietnamese in all. The cleanup session's first estimate of what
   survives its gates: ~6–7k h of `en_speech`'s real English and ~5k h of the tranche's real Vietnamese for `vi-en`
   (1.5–2.5k h clean enough to be an `en-vi` target). New: ~13–14k h of real English, ~15k h of real Vietnamese.
@@ -67,7 +67,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Goal](#goal) · [Sources](#sources) �
 - Shards vi100-00000210/211 (check, `--workers 6`): 3,386 and 3,441 rows cut, 2,493 and 2,108 kept (6.00 and 5.05 h,
   11% under 5 s), cut in ~45 s, heard in ~85 s. Open gate on 212/213: 3,040 and 2,926 cut, 15–20% not Vietnamese.
 - YODAS2 gives no bandwidth estimate, so each row's `bandwidth_hz` is measured as the curation measures a real
-  target's (`training/audio/bandwidth.py`: HiFiTTS-2's estimate, the highest frequency within 50 dB of the Welch peak
+  target's (`training/core/audio/bandwidth.py`: HiFiTTS-2's estimate, the highest frequency within 50 dB of the Welch peak
   at 24 kHz, soxr in the ingest env). Shard vi100-00000212 (check, `--workers 4` beside the English tars): 3,040 rows
   cut, 1,742 kept (4.23 h; 467 not Vietnamese, 820 over the CER), cut in 47 s, 64 s in all; bandwidth p5/p50/p95
   6.4/11.0/12.0 kHz, 60% at or over the plan's 10.5 kHz target gate.
@@ -266,7 +266,7 @@ both, 0.974 and 0.947 on English. At thresholds that flag 1% of the human clips:
 
 Before translation, each row of the new sources gets its first reason to drop, or none (`training/tranche/clean.py`,
 [01_data_and_curation.md](../upstream_3b_plan/01_data_and_curation.md#42-synthetic-voice-and-pre-translation-cleanup-done--2026-12-01)), in `<source>/clean/<shard>.parquet` (`id`, `drop`): translation leaves those rows
-untranslated, voicing skips them and the cache build drops them as `clean: <reason>` (`clean.dropped`).
+untranslated, voicing skips them and the cache build drops them as `clean: <reason>` (`repo.dropped`).
 
 - Synthetic: `synth.py` scores rows with Spectra-AASIST3 alone (DF Arena's licence is non-commercial) on their first
   4.04 s, compiled (Inductor max-autotune, TF32): 400 windows/s on the 5090 against 120 eager, scores within 0.15 of

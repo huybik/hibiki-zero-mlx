@@ -93,7 +93,7 @@ def cer(text: str, asr: str, lang: str = "vi") -> float:
     words of `lang`); against no text, 1 for any transcript and 0 for none."""
     import jiwer
 
-    from training.tranche.filters import spoken
+    from training.core.data.filters import spoken
 
     ref, hyp = " ".join(spoken(text, lang)), " ".join(spoken(asr, lang))
     return jiwer.cer(ref, hyp) if ref else float(bool(hyp))
@@ -104,7 +104,7 @@ def cer_within(text: str, asr: str, lang: str = "vi") -> float:
     transcript and the text's core, both as `filters.spoken` writes them. The text is `lead<TAB>core<TAB>tail`
     (`yodas2.caption_between`): a caption reaching past its clip (YODAS2's, timed by cue) whose lead and tail are
     free to skip, its core not. 1 for no transcript."""
-    from training.tranche.filters import spoken
+    from training.core.data.filters import spoken
 
     lead, core, tail = (" ".join(spoken(part, lang)) for part in text.split("\t"))
     hyp = " ".join(spoken(asr, lang))

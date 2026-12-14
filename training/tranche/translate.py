@@ -37,10 +37,10 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from training.paths import exclusive
-from training.tranche.clean import dropped
-from training.tranche.filters import NON_LATIN, VI_LETTERS, broken
-from training.tranche.repo import REPO, ROOT, SOURCES
+from training.core.paths import exclusive
+from training.core.data.repo import dropped
+from training.core.data.filters import NON_LATIN, VI_LETTERS, broken
+from training.core.data.repo import REPO, ROOT, SOURCES
 
 # One model both ways, Qwen4-35B-A3B: the Qwen3.5/3.6-35B-A3B backbone (30 GDN + 10 sparse-attention layers,
 # 256 experts, 3B active) with a 20B n-gram table vLLM keeps in pinned host memory. NVFP4 on every GPU (user,
@@ -679,7 +679,7 @@ def main() -> None:
 
     def read(path: str) -> tuple[str, list[str], list[str], list[str], list[str | None], dict[str, str]]:
         """A shard's name, ids, docs, texts (all-capital ones lowercased), existing translations and the rows the
-        cleaning drops (`clean.dropped`), which stay untranslated."""
+        cleaning drops (`repo.dropped`), which stay untranslated."""
         name = Path(path).name
         local_seg = args.root / args.source / "segments" / name
         if local_seg.exists():

@@ -2,7 +2,7 @@ import CoreML
 import Foundation
 
 /// A Hibiki-Zero LM in Core ML, on the Neural Engine by default: the models
-/// `inference/tools/export_lm_coreml.py` writes from `lm_step.py`. The audio comes from the
+/// `inference/coreml/export_lm_coreml.py` writes from `lm_step.py`. The audio comes from the
 /// parallel heads (`lm-heads.mlmodelc`) or the depformer (`lm-depformer.mlmodelc`, one call for
 /// all slices with in-graph top-k Gumbel-max sampling).
 ///

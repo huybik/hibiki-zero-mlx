@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Ingest: the tranche's real speech segments, one parquet per source shard, in the corpus's
 own order ([real-vi-tranche](../../docs/agent-memory/real-vi-tranche.md#pipeline)), into the tranche
-repos' layout (training/tranche/repo.py, which also holds the segments' schema).
+repos' layout (training/core/data/repo.py, which also holds the segments' schema).
 
   segments yodas     download each YODAS3 tar at its pinned commit, cut its rows from whole videos
   segments yodas_en  (training/tranche/yodas.py; yodas its Vietnamese, yodas_en its English), hear them on the
@@ -25,7 +25,7 @@ import argparse
 from pathlib import Path
 
 from training.tranche import yodas
-from training.tranche.repo import ROOT, SOURCES, push
+from training.core.data.repo import ROOT, SOURCES, push
 
 
 def main() -> None:

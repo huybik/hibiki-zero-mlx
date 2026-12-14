@@ -2,7 +2,7 @@
 
 Run from the repository root. Generated caches land under the gitignored `data/`. One build
 (`build`, on `mlx` or `cuda`) serves every builder: the EN-VI dataset's here (`en_speech`) and the
-real-Vietnamese tranche's (`training.tranche.cache`).
+real-Vietnamese tranche's (`training.cache.tranche`).
 
 ## The EN-VI dataset's caches
 

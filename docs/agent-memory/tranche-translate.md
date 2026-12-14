@@ -1,6 +1,6 @@
 # Tranche translation (VI↔EN)
 
-Read when touching `training/tranche/translate.py` or the `mt` env of `training/tranche/box/envs.sh`,
+Read when touching `training/tranche/translate.py` or the `mt` env of `training/launch/box/envs.sh`,
 or translating the tranche on the box.
 Back to [CONTEXT.md](../../CONTEXT.md) · [real-vi-tranche](real-vi-tranche.md#pipeline) ·
 [Running](#running) · [Speed](#speed) · [Replies](#replies) · [Bake-off](#bake-off)

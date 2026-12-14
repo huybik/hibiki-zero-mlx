@@ -5,7 +5,7 @@ labels, order, transcripts).
 Back to [CONTEXT.md](../../CONTEXT.md) · [Corpora](#corpora) · [Corpus samples](#corpus-samples) ·
 [YODAS layout and sample](#yodas-layout-and-sample) · [YODAS3](#yodas3). What the tranche takes from
 them, and how, is in [real-vi-tranche](real-vi-tranche.md); the code reads each at the commit named here
-(`SOURCES` in `training/tranche/repo.py`).
+(`SOURCES` in `training/core/data/repo.py`).
 
 ## Corpora
 

@@ -2,7 +2,7 @@ import CoreML
 import Foundation
 
 /// Mimi's streaming decoder on the Neural Engine: the compiled Core ML model that
-/// `inference/tools/export_mimi_coreml.py` writes from `mimi_step.DecoderStep`, one frame per
+/// `inference/coreml/export_mimi_coreml.py` writes from `mimi_step.DecoderStep`, one frame per
 /// call in fp16. The model's state (convolution context and the transformer's key/value
 /// windows) comes back as outputs and goes into the next call, and the attention mask and RoPE
 /// tables are computed here from the step count, as `mimi_step.Inputs.at` does.

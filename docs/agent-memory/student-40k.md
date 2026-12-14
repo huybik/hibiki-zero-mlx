@@ -19,7 +19,7 @@ teacher's:
 ```bash
 python -m training.student.cut --weight weights/release/40k/model.safetensors \
     --config-path weights/release/40k/config.json --num-layers 14 --codebooks 16 --out-dir weights/student_tmp_heads14
-python -m training.student.slices --weight weights/student_tmp_heads14/model.safetensors \
+python -m training.student.cut_slices --weight weights/student_tmp_heads14/model.safetensors \
     --config-path weights/student_tmp_heads14/config.json --dim 1024 --num-heads 16 --layers 3 --parallel 8 \
     --audio-from weights/release/40k/model.safetensors --audio-layers 0,2,5 --out-dir weights/student_slices14_40k
 ```

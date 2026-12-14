@@ -1,7 +1,7 @@
 # The tranche on a rented box
 
 Read when bringing up a box for the tranche's jobs, or running them there: the scripts in
-`training/tranche/box/`, the jobs' order, what a new box needs. Back to [CONTEXT](../../CONTEXT.md).
+`training/launch/box/`, the jobs' order, what a new box needs. Back to [CONTEXT](../../CONTEXT.md).
 Sections: [State](#state), [Bring-up](#bring-up), [Jobs](#jobs), [Operating](#operating).
 
 ## State
@@ -166,10 +166,10 @@ A rented H100 (Vast.ai) with `/workspace` as the working directory. The user ren
 one expires; everything a job writes goes to the Hub as it runs, so a new box resumes from there
 (user, 2026-11-07: "we can always rent a new box, just need to upload everything before it expire").
 
-1. Clone the repo to `/workspace/hibiki-zero`; `training/h100.sh setup` (the `.venv`).
+1. Clone the repo to `/workspace/hibiki-zero`; `training/launch/h100.sh setup` (the `.venv`).
 2. `/workspace/.env` (mode 600): `HF_TOKEN_AN`, a write token of anquachdev, for the tranche repos'
    pushes; huybik's token in `$HF_HOME/token` for the run recovery repo. Never print either.
-3. `cp training/tranche/box/*.sh /workspace/`; `/workspace/envs.sh [env ...]` builds, side by side, the `ingest`
+3. `cp training/launch/box/*.sh /workspace/`; `/workspace/envs.sh [env ...]` builds, side by side, the `ingest`
    (YODAS's ingest), `vieneu` (voice.py and its engine, `vieneu/`), `asr` (the Qwen3-ASR server), `cache` (the cache builds, free-threaded
    3.14; installs Rust for safetensors) and `mt` (translate.py) envs, all without arguments, and downloads their models
    at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet ~5 MB/s; HTTP ~140), but under
@@ -197,11 +197,11 @@ answers in 198.18.0.0/15.
   a time. The CDN links are signed for ~1 h, so they were resolved in ~6 GB batches.
   `hf download` got ~2 MB/s a file and stalled.
 - `fleurs-en`, `en-vi-val-en` and `en-vi-val-en-noisy` are in the dataset repo's `eval/` since
-  2026-11-22 (built on the box with `training.finetune.eval_sets`).
+  2026-11-22 (built on the box with `training.tranche.eval_sets`).
 - Xet uploads stalled twice at the end of a probe's final sync (2026-11-22): ~250 KB/s at 99% of
   the model. Plain LFS ran 20–35 MB/s. The stalled sync was stopped by its PID (its files stay
   staged), and the run's one-shot final sync rerun with `HF_HUB_DISABLE_XET=1`
-  (`python -m training.finetune.hf_sync runs/RUN huybik/hibiki-zero-vi-full-sft`, with
+  (`python -m training.core.run.hf_sync runs/RUN huybik/hibiki-zero-vi-full-sft`, with
   `HF_HOME` and `HIBIKI_HF_PREFIX=RUN`). On such a box, export `HF_HUB_DISABLE_XET=1` before
   `grpo_launch.sh`, so the run's own sync skips Xet.
 - The image (`vastai/vllm-omni`) starts vLLM-Omni serving Qwen-Image, a model UI and Ray.
@@ -280,7 +280,7 @@ dies abnormally (killed out of memory) faults the MPS server, which then refuses
   that the Hub holds every voiced shard: voice pushes only every 30 min, and a rerun pushes first what
   an earlier run wrote but did not push.
 - Threads and pools follow the container's CPU quota (`/sys/fs/cgroup/cpu.max`, 26.88 CPUs on the
-  Japan box, `nproc` 224), as `restart.sh` and `training.paths.cpu_budget()` read it.
+  Japan box, `nproc` 224), as `restart.sh` and `training.core.paths.cpu_budget()` read it.
 - A job beside another spends the same quota: nice 19 and SCHED_IDLE only order threads on a
   hardware thread both want, and with more hardware threads than quota (20 on 19.2) idle-class
   workers run on the spare ones and the whole container is throttled. The curation pass's 17

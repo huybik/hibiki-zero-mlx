@@ -1,20 +1,20 @@
 # Speech Live for Android
 
-Read when touching `apps/android/` (the Android app, its C++ engine, its
+Read when touching `app/android/` (the Android app, its C++ engine, its
 models and their build) or when building a model for a Snapdragon NPU.
 Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Models](#models) ·
 [The 8 Gen 1 build](#the-8-gen-1-build) · [4-bit weights](#4-bit-weights) · [Device test](#device-test)
 
 ## Layout
 
-- The Android counterpart of Speech Live for iPhone (`apps/ios/SpeechLive` beside it,
+- The Android counterpart of Speech Live for iPhone (`app/ios/SpeechLive` beside it,
   [phone-student](phone-student.md)). It moved from this repository's `inference/android` to
   onevoice-ai-challenge (#20), replacing that repository's first Android app, which had run only on
-  cloud phones with no microphone, and came back to `apps/android` on 2026-12-14. It runs the depformer student (GRPO update 2,000) or the
+  cloud phones with no microphone, and came back to `app/android` on 2026-12-14. It runs the depformer student (GRPO update 2,000) or the
   two-way 3B (`release/twoway_grpo1400/`) on the Hexagon NPU through ONNX Runtime's QNN
   execution provider (`onnxruntime-android-qnn` 1.29.0, `qnn-runtime` 2.50.0). Kotlin and Jetpack
   Compose, package `com.huybik.speechlive`; build commands and the file map in its
-  [README](../../apps/android/README.md).
+  [README](../../app/android/README.md).
 - `app/src/main/cpp/engine.h` is cut from An Quach's `snapdragon/hz_engine.h` (onevoice-ai-challenge
   commit `abea4df`): a frame runs the Mimi encoder, the temporal parts, the depformer chunks (2 for
   8 audio codes, 3 for 16) and the Mimi decoder; the embedding tables are read once at load; text
@@ -76,7 +76,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Layout](#layout) · [Models](#models)
 
 ## The 8 Gen 1 build
 
-- `apps/android/build_8gen1.py` runs at the root of an onevoice-ai-challenge checkout after its export and
+- `app/android/build_8gen1.py` runs at the root of an onevoice-ai-challenge checkout after its export and
   calibration: quantize on AI Hub, [4-bit ranges](#4-bit-weights), `v69_attention.py`, compile,
   link and wrap for "Samsung Galaxy S22 (Family)"; Mimi in fp16
   (`default_graph_htp_precision=FLOAT16`). It retries stalled uploads (they stall near 1 GB about

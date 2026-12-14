@@ -66,7 +66,7 @@ plan had kept the toggle for after a first run
 Of repeat rows (the other direction's speech said back) or silent ones (stay quiet on it), repeat at ~5% (user:
 "go with your recommend"): the output speaks the toggled language either way, and silence could teach the model to
 go quiet on accented speech it misjudges.
-- The model: `training.finetune.direction` adds moshi's `lut` table `direction` (`vi-en`, `en-vi`; 16 wide, its
+- The model: `training.core.model.direction` adds moshi's `lut` table `direction` (`vi-en`, `en-vi`; 16 wide, its
   projection to 2,048 at zero) summed into every frame's input, as closed PR #125 did:
   `weights/upstream_3b_vi6k_direction/` (config.json + model.safetensors, `--config-path` and `--model-weight`).
   At zero it scores as its parent exactly (9.73235 on a validation batch under either entry), and the gradient
@@ -91,7 +91,7 @@ go quiet on accented speech it misjudges.
 
 ## GRPO
 
-`restart.sh upstream-grpo` lines it up (`training/tranche/box/upstream_grpo.sh`): it waits until `upstream_stable`
+`restart.sh upstream-grpo` lines it up (`training/launch/box/upstream_grpo.sh`): it waits until `upstream_stable`
 ends (its log's "Saved final full-model checkpoint" line, the GPU under 2 GB; the run's own sync may still be
 uploading), hard-links the run's promoted best into `weights/upstream_stable_stepNNNNNN.safetensors` and starts
 `grpo_launch.sh grpo_upstream` on it:
