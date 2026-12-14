@@ -28,6 +28,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from training.core.model import heads
 from training.core.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
@@ -36,7 +37,6 @@ from training.core.paths import (
     repo_display_path,
     require_file,
 )
-from training.core.model import heads
 
 
 def spread(count: int, total: int) -> list[int]:

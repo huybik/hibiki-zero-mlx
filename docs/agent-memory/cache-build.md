@@ -16,7 +16,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Shape](#shape) · [Rows](#rows) · [M
 ## Shape
 
 ```text
-builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (rows, its own gates)
+builder (cache.en_speech | cache.tranche): its shard keys, read(key) -> Shard (rows, its own gates)
   └─ cache.build.Builder(device).run(keys, read, workers) ─► each Shard filled, in key order
        read             a thread, one shard ahead
        decode workers   cache.rows.prepare_rows, jobs of 32 rows of a shard: PyAV, soxr to 24 kHz
@@ -120,7 +120,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   clips, 2026-11-22; the port before the kernel the same); on 230 PhoAudiobook clips one first
   codebook frame was a near-tie (distances 7.6e-6 apart). The rest are near-ties in the residual
   codebooks.
-- CTC: `wav2vec2_mlx.Wav2Vec2CTC` in float32 by default; `half=True` (`tranche.cache --half-ctc`)
+- CTC: `wav2vec2_mlx.Wav2Vec2CTC` in float32 by default; `half=True` (`cache.tranche --half-ctc`)
   for float16 weights, measured on omniASR (the former Vietnamese aligner) only; `Builder` refuses
   it on CUDA, whose CTC always runs in FP16. One clip per forward, then the C Viterbi
   (`timing.CTCWordAligner`) in a worker. The port pads each
@@ -162,7 +162,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
 
 ## CUDA
 
-- `CUDAModels` (and, for `tranche.cache --direction both`, `DualBuilder` on `CUDAModelsDual`, which reads
+- `CUDAModels` (and, for `cache.tranche --direction both`, `DualBuilder` on `CUDAModelsDual`, which reads
   each shard once, decodes and resamples each clip once with both directions planned into one slab
   (`prepare_dual_rows`), and runs one Mimi and both aligners): runs `mimi_cuda.FastMimiEncoder` (`cuda_mimi`) and `wav2vec2_cuda.FastWav2Vec2CTC`,
   each a single FP16 path, with `CUDA_TF32` enabled, over padded batches of up to `CUDA_BATCH_S`
@@ -177,7 +177,7 @@ builder (cache.en_speech | tranche.cache): its shard keys, read(key) -> Shard (r
   normalized 16 kHz target. `timing.CTCWordAligner` runs the Viterbi in a C99 shared library
   (`_ctc_viterbi.c`), built with `cc -O3` into `__pycache__` beside it on first use (again when
   the source is newer); without a compiler, or if the build or load fails, it raises, on MLX too.
-  `cache.en_speech` writes shards on a background thread; `tranche.cache` prefetches up to `--prefetch 3` Hub shards and gates metadata columns before
+  `cache.en_speech` writes shards on a background thread; `cache.tranche` prefetches up to `--prefetch 3` Hub shards and gates metadata columns before
   reading audio bytes.
 - `FastWav2Vec2CTC` fuses `c0_conv` with its masked GroupNorm and GELU in two Triton kernels (statistics over
   the clip's valid frames, then normalize and write FP16 channels-last, each recomputing the FP32 convolution,

@@ -1,8 +1,11 @@
 """Silero VAD v6's 16 kHz weights from the package's JIT model (what load_silero_vad loads; the ONNX
 model is the same network), saved as plain float32 safetensors with tinygrad_model.py's names."""
-import sys, torch
+import sys
+
+import torch
 from safetensors.torch import save_file
 from silero_vad import load_silero_vad
+
 sd = load_silero_vad(onnx=False).state_dict()
 names = {"stft_conv.weight": "_model.stft.forward_basis_buffer", "lstm_cell.weight_ih": "_model.decoder.rnn.weight_ih",
          "lstm_cell.weight_hh": "_model.decoder.rnn.weight_hh", "lstm_cell.bias_ih": "_model.decoder.rnn.bias_ih",

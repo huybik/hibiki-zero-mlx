@@ -52,9 +52,17 @@ from pathlib import Path
 
 import numpy as np
 
-from training.core.data.repo import dropped
 from training.core.data.filters import english_compared, english_normalizer, normal_pace
-from training.tranche.vieneu.engine import ENROL_PIECE, OUT_RATE, Request, Voicer, log, phonemize, reference
+from training.core.data.repo import dropped
+from training.tranche.vieneu.engine import (
+    ENROL_PIECE,
+    OUT_RATE,
+    Request,
+    Voicer,
+    log,
+    phonemize,
+    reference,
+)
 
 EN_SPEECH = "en_speech"  # the EN-VI dataset's rows in the tranche repo, voiced in Vietnamese; every other source in English
 # A try is broken over these: the English's WER under Whisper's normalizer (as the TTS bake-off scored), the
@@ -396,8 +404,8 @@ def run(args: argparse.Namespace) -> None:
 
     from huggingface_hub import HfApi
 
-    from training.core.paths import cpu_budget
     from training.core.data import repo
+    from training.core.paths import cpu_budget
 
     repo.an_token()
     files = HfApi().list_repo_files(repo.REPO, repo_type="dataset")
@@ -583,8 +591,8 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    from training.tranche import asr
     from training.core.data import repo
+    from training.tranche import asr
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     steps = parser.add_subparsers(dest="step", required=True)

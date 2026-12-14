@@ -254,8 +254,8 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    from training.core.paths import cpu_budget
     from training.core.data.repo import ROOT
+    from training.core.paths import cpu_budget
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("sources", nargs="+")

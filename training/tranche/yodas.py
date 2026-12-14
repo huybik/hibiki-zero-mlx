@@ -35,7 +35,13 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
-from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
@@ -553,9 +559,9 @@ def segments(args: argparse.Namespace) -> None:
 
     from huggingface_hub import HfApi
 
+    from training.core.data.repo import REPO, SOURCES, an_token, push_files, retried, shard_files
     from training.core.paths import cpu_budget
     from training.tranche import asr
-    from training.core.data.repo import REPO, SOURCES, an_token, push_files, retried, shard_files
 
     source = args.source
     src = SOURCES[source]

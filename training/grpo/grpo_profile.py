@@ -36,13 +36,14 @@ from pathlib import Path
 
 import numpy as np
 import torch
-
 from moshi.modules.streaming import StreamingModule
 
-from training.core.model import direction
-from training.grpo import grpo, grpo_objective, grpo_rollout, rewards
 from training.core.data import streams
-from training.core.scoring.generation import GenerationConfig
+from training.core.data.fetch import Fetcher
+from training.core.data.manifest import FRAME_RATE, CacheFolder
+from training.core.data.rooms import add_room_args
+from training.core.data.rows import Codes, load_rows
+from training.core.model import direction
 from training.core.model.losses import token_ce
 from training.core.model.model import (
     HostOffload,
@@ -53,12 +54,14 @@ from training.core.model.model import (
     load_teacher,
     run_tokenizer,
 )
-from training.core.data.manifest import FRAME_RATE
-from training.core.data.rooms import add_room_args
-from training.core.data.fetch import Fetcher
-from training.core.data.manifest import CacheFolder
-from training.core.data.rows import Codes, load_rows
-from training.core.paths import DEFAULT_CONFIG_PATH, DEFAULT_MIMI_WEIGHT, require_file, resolve_repo_path
+from training.core.paths import (
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_MIMI_WEIGHT,
+    require_file,
+    resolve_repo_path,
+)
+from training.core.scoring.generation import GenerationConfig
+from training.grpo import grpo, grpo_objective, grpo_rollout, rewards
 
 
 def parse_args() -> argparse.Namespace:

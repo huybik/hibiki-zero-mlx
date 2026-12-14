@@ -560,9 +560,9 @@ def build_yodas_en_short(out_dir: Path) -> None:
     from huggingface_hub import HfFileSystem
     from mlx_audio.stt import load
 
-    from training.tranche import asr, yodas
     from training.core.data import repo
     from training.core.data.filters import eval_grams, overlaps
+    from training.tranche import asr, yodas
 
     model = load(ASR_MLX)
     grams = eval_grams(out_dir, "en")

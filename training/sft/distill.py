@@ -8,9 +8,8 @@ from typing import Any
 
 import torch
 
-from training.core.model import lm_training
+from training.core.model import lm_training, slices
 from training.core.model.losses import LossWeights, audio_ar_end, loss_means
-from training.core.model import slices
 
 
 @torch.compile(dynamic=True)

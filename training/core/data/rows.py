@@ -33,9 +33,17 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from training.core.data.timing import ALIGNERS
 from training.core.data.fetch import Shard
-from training.core.data.manifest import FRAME_RATE, CacheFolder, Layout, Manifest, ShardInfo, hub_revisions, load_all
+from training.core.data.manifest import (
+    FRAME_RATE,
+    CacheFolder,
+    Layout,
+    Manifest,
+    ShardInfo,
+    hub_revisions,
+    load_all,
+)
+from training.core.data.timing import ALIGNERS
 from training.core.paths import swap_slots
 
 # A target text token starts at least START_MARGIN frames after its share of the source has been

@@ -65,6 +65,9 @@ import soxr
 from training.core.audio.bandwidth import bandwidth_hz
 from training.core.audio.decode import Rejected, decode
 from training.core.audio.hnr import hnr_db
+from training.core.data import repo
+from training.core.hub import read_columns, read_file
+from training.core.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
 from training.core.scoring import voice_scores
 from training.curation.curate import (
     HALVES,
@@ -81,9 +84,6 @@ from training.curation.curate import (
     recording_s,
     tranche_shards,
 )
-from training.core.hub import read_columns, read_file
-from training.core.paths import EN_VI_REPO, EN_VI_REVISION, cpu_budget, exit_with_parent, log
-from training.core.data import repo
 
 CORPORA = ("en_speech", *TRANCHE, *SOURCES_40K)
 EN_SPEECH = ("cv27", "libriheavy")  # the corpora of en_speech's rows (`en_speech_shards`)

@@ -18,13 +18,13 @@ import numpy as np
 import torch
 from moshi.modules.transformer import set_attention_context
 
-from training.core.model import direction
-from training.grpo import rewards
 from training.core.data import streams
-from training.core.scoring.generation import get_lmgen
-from training.core.model.model import seed_all
 from training.core.data.rooms import run_rooms
 from training.core.data.rows import Codes, Row
+from training.core.model import direction
+from training.core.model.model import seed_all
+from training.core.scoring.generation import get_lmgen
+from training.grpo import rewards
 
 # Rooms where nobody speaks (rooms.run_rooms), drawn once (a window's 640 streams draw from them).
 # Half the streams hold one: the other half keep digital silence, what a voice gate passes.

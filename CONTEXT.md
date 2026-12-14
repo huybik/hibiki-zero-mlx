@@ -15,7 +15,9 @@ on Apple Silicon, and small students for the iPhone's Neural Engine. Upstream:
 Three roots, each a `core/` (the framework its features share) and one folder per feature. A feature imports
 only itself and the core folders, never another feature; training's core may use inference's (the level stage),
 never the reverse (user, 2026-12-14: "one folder per feature, strict import bans"). `lint-imports` checks it (the
-contract in `pyproject.toml`, a pre-commit hook): code two features need moves into a core.
+contract in `pyproject.toml`, a pre-commit hook): code two features need moves into a core, and a new feature
+folder joins the contract's list. Every folder holding Python has an `__init__.py`: a regular package is found in one
+checkout only, so a worktree never runs the editable install's copy of a module it lacks.
 
 ```text
 training/ (CUDA boxes; the Mac voices and publishes the EN-VI dataset and can build caches in MLX)

@@ -36,9 +36,8 @@ lets each compiled function keep 64 graphs instead of dynamo's 8, so none of mos
 """
 from __future__ import annotations
 
-from typing import Any
-
 import math
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -50,7 +49,12 @@ from moshi.modules.gating import ActivationGating
 from moshi.modules.transformer import RMSNorm, StreamingMultiheadAttention, StreamingTransformer
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from training.core.model.fp8_linear import FrozenFP8Linear, _fp8_frozen_linear_op, fp8_frozen_linear, fp8_linear
+from training.core.model.fp8_linear import (
+    FrozenFP8Linear,
+    _fp8_frozen_linear_op,
+    fp8_frozen_linear,
+    fp8_linear,
+)
 
 _ROPE_CACHE: dict[tuple[torch.device, int, float], tuple[torch.Tensor, torch.Tensor]] = {}
 _ROPE_MAX_LEN = 4096

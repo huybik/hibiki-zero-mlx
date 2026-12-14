@@ -18,7 +18,7 @@ passing the next its keys, values and input embedding) and slice 0's table in
 `lm-depformer-embeddings.bin`. Mimi's decoder comes from `export_mimi_coreml.py`, as for any model
 directory. `--bits N` palettizes every model's weights to N bits (k-means, one table per 16 output
 channels), `--audio-bits M` the audio head's to M instead (a 4-bit trunk under 6-bit slices,
-`training.student.snap`'s parts); without them weights stay fp16.
+`training.core.model.palettize`'s parts); without them weights stay fp16.
 """
 
 from __future__ import annotations

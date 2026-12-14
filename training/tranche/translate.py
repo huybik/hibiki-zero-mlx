@@ -37,10 +37,9 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from training.core.paths import exclusive
-from training.core.data.repo import dropped
 from training.core.data.filters import NON_LATIN, VI_LETTERS, broken
-from training.core.data.repo import REPO, ROOT, SOURCES
+from training.core.data.repo import REPO, ROOT, SOURCES, dropped
+from training.core.paths import exclusive
 
 # One model both ways, Qwen4-35B-A3B: the Qwen3.5/3.6-35B-A3B backbone (30 GDN + 10 sparse-attention layers,
 # 256 experts, 3B active) with a 20B n-gram table vLLM keeps in pinned host memory. NVFP4 on every GPU (user,

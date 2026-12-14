@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """hibiki-zero MLX translation — realtime mic or a file, on quantized or bf16 weights.
 
-  python inference/translate/main.py path/to/audio.wav   # file -> translations/<stem>_translated.wav
-  python inference/translate/main.py --mic               # mic  -> speakers, live (Ctrl-C to stop)
+  python -m inference.translate.main path/to/audio.wav   # file -> translations/<stem>_translated.wav
+  python -m inference.translate.main --mic               # mic  -> speakers, live (Ctrl-C to stop)
 
 You get streamed text + 24 kHz audio. Both modes load the model with inference.core.model
 (load()) and sample as the model directory's config.json says (lm_gen_config);

@@ -25,8 +25,19 @@ from pathlib import Path
 
 import numpy as np
 
-from training.tranche.yodas import (FRAME, LEAD_S, MAX_TAG_SHARE, RATE, RUN_GAP_S, SHORT_S, SHORT_SHARE, TAG, download,
-                                    quietest, spread_db)
+from training.tranche.yodas import (
+    FRAME,
+    LEAD_S,
+    MAX_TAG_SHARE,
+    RATE,
+    RUN_GAP_S,
+    SHORT_S,
+    SHORT_SHARE,
+    TAG,
+    download,
+    quietest,
+    spread_db,
+)
 
 CAP_S = 3600.0  # a video's rows at most: the Vietnamese pool is short, so YODAS3's from tar 0023
 MARGIN_S = 1.0  # a row's caption reaches this far past its edges (a word's time is only its place in its cue)

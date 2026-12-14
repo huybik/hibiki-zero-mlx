@@ -57,12 +57,13 @@ import soxr
 import torch
 from huggingface_hub import hf_hub_download
 
-from training.core.audio import augment
-from training.core.audio import decode as audio  # `decode` is this module's own
 from training.cache import build, cuda
 from training.cache.en_speech import vi_checked
 from training.cache.mlx import MLX_CACHE_BYTES
 from training.cache.rows import FRAME_SAMPLES, Settings
+from training.core.audio import augment
+from training.core.audio import decode as audio  # `decode` is this module's own
+from training.core.data.repo import REPO as TRANCHE_REPO
 from training.core.paths import (
     CACHE_FORMAT,
     DEFAULT_CONFIG_PATH,
@@ -77,7 +78,6 @@ from training.core.paths import (
     require_dir,
     require_file,
 )
-from training.core.data.repo import REPO as TRANCHE_REPO
 
 SOURCES = ".sources"
 FETCH_LOCK = ".fetch.lock"

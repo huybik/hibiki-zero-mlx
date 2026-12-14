@@ -24,7 +24,7 @@ python -m training.student.cut_slices --weight weights/student_tmp_heads14/model
     --audio-from weights/release/40k/model.safetensors --audio-layers 0,2,5 --out-dir weights/student_slices14_40k
 ```
 
-- The release's config is the toggle's: `cut.py` and `slices.py` name their own weight and tokenizer, so the
+- The release's config is the toggle's: `cut.py` and `cut_slices.py` name their own weight and tokenizer, so the
   student keeps the `direction` table.
 - Cut 2026-12-12 (8 s, then 80 s at 11 GB of RAM): main layers 0, 2, 4, 6, 8, 10, 12, 15, 17, 19, 21, 23, 25, 27,
   16 codebooks a stream, delays `[0, 0, 2 × 15]` each stream; 288 tensors, **1.783B parameters** in fp32 (571.4M in

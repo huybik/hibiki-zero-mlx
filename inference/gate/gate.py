@@ -34,10 +34,17 @@ import torch
 
 from inference.core.file_mode import translate
 from inference.core.model import load, resolve_weights_dir
-from training.core.scoring import voice_scores
-from training.core.scoring.eval_rows import DIRECTION, EVAL_SET, REFERENCE, SOURCE, read_eval_sets, validate_eval_rows
-from training.core.scoring.metrics import score_sets, score_summary
 from training.core.paths import repo_display_path, require_file, resolve_repo_path
+from training.core.scoring import voice_scores
+from training.core.scoring.eval_rows import (
+    DIRECTION,
+    EVAL_SET,
+    REFERENCE,
+    SOURCE,
+    read_eval_sets,
+    validate_eval_rows,
+)
+from training.core.scoring.metrics import score_sets, score_summary
 
 FRAME_RATE = 12.5
 SAMPLE_RATE = 24_000

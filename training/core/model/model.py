@@ -19,10 +19,14 @@ from moshi.models import loaders
 from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 
-from training.core.model import bf16_adamw, fp8_linear, lm_training
+from training.core.model import bf16_adamw, fp8_linear, heads, lm_training, slices
+from training.core.paths import (
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_TOKENIZER,
+    repo_display_path,
+    require_file,
+)
 from training.core.run.run_files import fsync_path
-from training.core.model import heads, slices
-from training.core.paths import DEFAULT_CONFIG_PATH, DEFAULT_TOKENIZER, repo_display_path, require_file
 
 
 def check_device(device_name: str) -> torch.device:

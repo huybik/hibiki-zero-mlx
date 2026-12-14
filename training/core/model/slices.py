@@ -30,8 +30,7 @@ import torch
 from moshi.models.lm import LMGen, LMModel
 from moshi.utils.sampling import sample_token
 
-from training.core.model import lm_training
-from training.core.model import heads
+from training.core.model import heads, lm_training
 
 KIND = "depformer_parallel"
 PARALLEL_KEY = "parallel_codebooks"

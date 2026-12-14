@@ -15,16 +15,6 @@ import json
 from pathlib import Path
 
 from training.core.model import direction
-from training.core.scoring.eval_rows import (
-    ids_from_args,
-    read_eval_sets,
-    repeat_sets,
-    select_eval_rows,
-    selecting_sets,
-    validate_eval_rows,
-)
-from training.core.scoring.generation import GenerationConfig, translate_rows, write_predictions
-from training.core.scoring.metrics import score_sets, score_summary
 from training.core.model.model import (
     check_device,
     dtype_from_name,
@@ -41,6 +31,16 @@ from training.core.paths import (
     require_file,
     resolve_repo_path,
 )
+from training.core.scoring.eval_rows import (
+    ids_from_args,
+    read_eval_sets,
+    repeat_sets,
+    select_eval_rows,
+    selecting_sets,
+    validate_eval_rows,
+)
+from training.core.scoring.generation import GenerationConfig, translate_rows, write_predictions
+from training.core.scoring.metrics import score_sets, score_summary
 
 
 def parse_args() -> argparse.Namespace:

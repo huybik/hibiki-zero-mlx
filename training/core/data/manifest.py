@@ -257,7 +257,11 @@ def hub_listing(folder: CacheFolder, revision: str) -> Listing:
     """The folder at the repository's commit `revision`. A folder, repository or commit that is not
     there fails at once: no retry mends it."""
     from huggingface_hub import HfApi
-    from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError, RevisionNotFoundError
+    from huggingface_hub.errors import (
+        EntryNotFoundError,
+        RepositoryNotFoundError,
+        RevisionNotFoundError,
+    )
 
     def listing() -> Listing | None:
         files, manifest = {}, False

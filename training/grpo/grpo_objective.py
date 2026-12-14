@@ -14,8 +14,8 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from training.core.model import direction
 from training.core.data import streams
+from training.core.model import direction
 from training.core.model.losses import scored_forward, token_ce, token_kl
 from training.core.model.model import teacher_checkpoint_info
 

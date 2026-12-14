@@ -43,8 +43,8 @@ from typing import Any
 
 import numpy as np
 
-from training.core.data.timing import Aligner, ctc_frames, vocab_columns
 from training.cache.wav2vec2_mlx import BUCKET_SAMPLES
+from training.core.data.timing import Aligner, ctc_frames, vocab_columns
 from training.core.paths import REPO_ROOT
 
 MAX_BUCKETS = 19  # 24.3 s; the GPU runs longer clips' CTC

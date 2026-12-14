@@ -34,7 +34,7 @@ Four hard lessons set the next student's design:
    and `−0.08` to `−0.20` on the user's mic clips. Codebooks 8–15 only added noise on the legacy
    slices student because the frozen heads trunk was misaligned; a clean joint student should keep
    16 codebooks (re-checking `cb16` vs `cb8` after Stage 1).
-3. **Inherit the explicit direction toggle & short-turn coverage.** Both `cut.py` and `slices.py`
+3. **Inherit the explicit direction toggle & short-turn coverage.** Both `cut.py` and `cut_slices.py`
    preserve `conditioners`/`fuser` (`direction` LUT) and `vi6k` metadata automatically. Student
    distillation, OPD+GRPO, refit, and QAT must all include `REPEAT_40K` (~5% repeats) and
    `--single-row-share 0.3` (in decay/GRPO/QAT), validated on `box.EVALS` (FLEURS + short turns +
@@ -96,7 +96,7 @@ Clean-start student pipeline (from new 40k 3B GRPO teacher with direction toggle
 ## 3. Clean-start training recipe (Stages 1–3)
 
 ### Cut from the new 3B teacher (with direction toggle)
-Until a single direct-cut subcommand is added, run `cut.py` immediately followed by `slices.py`
+Until a single direct-cut subcommand is added, run `cut.py` immediately followed by `cut_slices.py`
 **before any training** (zero heads training, zero delay mismatch):
 
 ```bash

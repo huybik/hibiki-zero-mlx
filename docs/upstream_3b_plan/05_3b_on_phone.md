@@ -98,7 +98,7 @@ Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
     then `4,000–8,000` cosine updates (`--palettize-refit 100`, freeze tables for final 25%).
   - Test **Uniform 4-bit** (`1,409 MB` w/ 6L dep, `1,146 MB` w/ 3L dep) and **Mixed 4-bit trunk +
     6-bit 3L depformer** (`1,272 MB` w/ 12k vocab) if 4-bit depformer nudges voice HNR.
-  - Snap with `palettize.py`, verify bit-for-bit Core ML export + `lm-direction.bin` + `swift_gate.py`.
+  - Snap with `training/student/snap.py`, verify bit-for-bit Core ML export + `lm-direction.bin` + `swift_gate.py`.
 
 ### Lever 3 — Mixed 3-bit FFN / 4-bit Attention QAT (A15 sustained thermal margin)
 - Inside the 28-layer trunk, SwiGLU FFN (`gating.linear_in` + `linear_out`) is **80.0% of the

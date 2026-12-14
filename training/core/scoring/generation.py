@@ -16,7 +16,10 @@ import sphn
 import torch
 from moshi.models import LMGen, LMModel, MimiModel, loaders
 from moshi.modules.transformer import set_attention_context
+
 from training.core.model import direction
+from training.core.model.model import bf16_copy, seed_all
+from training.core.paths import repo_display_path, require_file, resolve_repo_path
 from training.core.scoring import voice_scores
 from training.core.scoring.eval_rows import (
     DIRECTION,
@@ -28,8 +31,6 @@ from training.core.scoring.eval_rows import (
     validate_eval_rows,
 )
 from training.core.scoring.metrics import laal, score_sets
-from training.core.model.model import bf16_copy, seed_all
-from training.core.paths import repo_display_path, require_file, resolve_repo_path
 
 
 def stack_and_pad_audio(wavs: list[torch.Tensor], max_len: int | None = None) -> torch.Tensor:

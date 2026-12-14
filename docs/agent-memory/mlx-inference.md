@@ -8,7 +8,7 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Entry points](#entry-points) · [Runt
 
 ## Entry points
 
-- `python inference/translate/main.py INPUT` writes `translations/<stem>_translated.wav` (repo root) and
+- `python -m inference.translate.main INPUT` writes `translations/<stem>_translated.wav` (repo root) and
   a matching `.txt`; `--mic` plays the translation live, capped by `--minutes` (default 30).
 - `--model` takes `3b` (`weights/hibiki-zero-3b-q4`, upstream's 3B staged by `convert_mlx.py
   --bits 4` from the files in `weights/`, the symlink to `/Volumes/data/models/hibiki/weights`) or
@@ -58,7 +58,8 @@ on the path.
   in [sft-evaluation](sft-evaluation.md#input-level). The evaluation (`training/core/scoring/
   eval_rows.py`) imports it as `inference.core.level`, so the module needs only NumPy.
 - Run the runtime and its tools from the checkout's root (`python -m inference.<feature>.<module>`): Python
-  looks in the current directory before the editable install's checkout, so a worktree runs its own code.
+  looks in the current directory before the editable install's checkout and every folder is a regular package, so
+  a worktree runs its own code and never the installed checkout's.
 - File mode feeds a file as training's free-running evaluation does
   (`generation.generate_batch`), so its scores compare with the box's: the levelled first channel
   zero-padded to whole frames, then one frame whose 16 source codes are all the source EOS

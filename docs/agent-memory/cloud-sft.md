@@ -51,7 +51,10 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   23-CPU quota, ~2 TB RAM visible, 27 TB disk; checked 2026-12-09): clone at the commit, `h100.sh setup`, `prepare`,
   then one `box.py` command; `segment RUN` runs to an hour before the job's timeout, so its kill never cuts the final
   sync or an average. A run continues on its own commit (`run.json`; h100.sh refuses another), whose `hf_job.sh`
-  may take the older `RUN COMMIT TIMEOUT` order (`upstream_40k_rep`'s, 514d355, does).
+  may take the older `RUN COMMIT TIMEOUT` order (`upstream_40k_rep`'s, 514d355, does). A run started before the
+  layout change (2026-12-14: `training/cloud/` became `training/launch/cloud/`, `training.finetune` split into
+  features) continues only from a checkout at its own commit: today's `colab_job.sh` fetches its `hf_job.sh` by
+  the new path, and Modal's `segment` runs the new module names on the run's old clone.
 - One provider at a time on a run: h100.sh's lock holds one container, and two machines on one prefix would both
   restore it and mix their pairs. A stopped segment checks its newest pair reached the Hub (exit 1 if not; before
   this commit `pair_steps` read a generator twice and the check never fired: 514d355's runs), and a
@@ -82,7 +85,7 @@ credits. Back to [CONTEXT.md](../../CONTEXT.md) · [Credits](#credits) · [Layou
   G4 has no high-RAM shape (`--high-mem`: HTTP 400). An A100 (40 GB, 83 GB of RAM, 12 CPUs) costs 9.59 units an
   hour (`colab usage`, 2026-12-11): ~38 A100-hours in the 369 left; G4's rate is unmeasured. A VM's setup takes ~1 h
   before its command: hf_job.sh's ~25 min, then `box.py prepare`'s ~30 min, eval/'s 7,551 files at ~7 a second.
-- A phone student's start is cut on the Mac (cut.py, then slices.py: [04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13))
+- A phone student's start is cut on the Mac (cut.py, then cut_slices.py: [04_phone_student](../upstream_3b_plan/04_phone_student.md#3-clean-start-training-recipe-stages-13))
   and put under the recovery repo's `NAME/` (`weights/NAME/` on a box), where `fetch_start` gets its model and its
   `--config-path` (the 40k teacher's: [student-40k](student-40k.md)); a decay's average is scored with the run's own config. `box.py validate` and `score` take the
   3B's config: a student's validation is its run's own.

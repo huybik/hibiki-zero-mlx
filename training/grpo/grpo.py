@@ -71,23 +71,12 @@ from typing import Any
 import numpy as np
 import torch
 
-from training.core.model import direction
-from training.grpo import grpo_objective, grpo_rollout, rewards
 from training.core.data import streams
-from training.core.run.checkpoints import (
-    CheckpointWriter,
-    append_log,
-    claim_run_config,
-    jsonable,
-    keep_log_lines,
-    load_newest_pair,
-    open_run,
-    promote_best,
-    run_revisions,
-)
-from training.core.scoring.eval_rows import REPEAT, repeat_sets, selecting_sets
-from training.core.scoring.generation import GenerationConfig, load_eval_rows, validate_free_running
-from training.core.scoring.metrics import score_summary
+from training.core.data.fetch import Fetcher
+from training.core.data.manifest import FRAME_RATE, CacheFolder
+from training.core.data.rooms import add_room_args
+from training.core.data.rows import Codes, load_rows
+from training.core.model import direction
 from training.core.model.model import (
     HostOffload,
     adam_states,
@@ -100,11 +89,6 @@ from training.core.model.model import (
     require_torch_compile,
     run_tokenizer,
 )
-from training.core.data.fetch import Fetcher
-from training.core.data.manifest import FRAME_RATE, CacheFolder
-from training.core.data.rooms import add_room_args
-from training.core.data.rows import Codes, load_rows
-from training.core.run.run_files import BEST_METRIC, checkpoint_pairs
 from training.core.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,
@@ -112,6 +96,22 @@ from training.core.paths import (
     require_file,
     resolve_repo_path,
 )
+from training.core.run.checkpoints import (
+    CheckpointWriter,
+    append_log,
+    claim_run_config,
+    jsonable,
+    keep_log_lines,
+    load_newest_pair,
+    open_run,
+    promote_best,
+    run_revisions,
+)
+from training.core.run.run_files import BEST_METRIC, checkpoint_pairs
+from training.core.scoring.eval_rows import REPEAT, repeat_sets, selecting_sets
+from training.core.scoring.generation import GenerationConfig, load_eval_rows, validate_free_running
+from training.core.scoring.metrics import score_summary
+from training.grpo import grpo_objective, grpo_rollout, rewards
 
 # A resumed run must match these run_config.json entries.
 RESUME_KEYS = (

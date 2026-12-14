@@ -26,8 +26,19 @@ from training.core.model.slices import AUDIO_PARTS, audio_source, slices_config
 def main() -> None:
     from safetensors import safe_open
 
-    from training.core.model.model import build_lm, load_checkpoint_info, save_state, weight_tokenizer
-    from training.core.paths import DEFAULT_MIMI_WEIGHT, DEFAULT_TOKENIZER, read_json, repo_display_path, require_file
+    from training.core.model.model import (
+        build_lm,
+        load_checkpoint_info,
+        save_state,
+        weight_tokenizer,
+    )
+    from training.core.paths import (
+        DEFAULT_MIMI_WEIGHT,
+        DEFAULT_TOKENIZER,
+        read_json,
+        repo_display_path,
+        require_file,
+    )
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--weight", type=Path, required=True, help="the parent student's weight (safetensors)")

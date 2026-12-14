@@ -169,7 +169,8 @@ one expires; everything a job writes goes to the Hub as it runs, so a new box re
 1. Clone the repo to `/workspace/hibiki-zero`; `training/launch/h100.sh setup` (the `.venv`).
 2. `/workspace/.env` (mode 600): `HF_TOKEN_AN`, a write token of anquachdev, for the tranche repos'
    pushes; huybik's token in `$HF_HOME/token` for the run recovery repo. Never print either.
-3. `cp training/launch/box/*.sh /workspace/`; `/workspace/envs.sh [env ...]` builds, side by side, the `ingest`
+3. `cp training/launch/box/*.sh /workspace/` (again after the box's checkout is pulled: the copies run the module
+   names and paths of the commit they came from); `/workspace/envs.sh [env ...]` builds, side by side, the `ingest`
    (YODAS's ingest), `vieneu` (voice.py and its engine, `vieneu/`), `asr` (the Qwen3-ASR server), `cache` (the cache builds, free-threaded
    3.14; installs Rust for safetensors) and `mt` (translate.py) envs, all without arguments, and downloads their models
    at their pinned revisions. Use `HF_HUB_DISABLE_XET=1` for large downloads (Xet ~5 MB/s; HTTP ~140), but under

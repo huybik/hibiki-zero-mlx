@@ -105,8 +105,7 @@ def run(args: argparse.Namespace) -> None:
     import pyarrow.parquet as pq
     from huggingface_hub import HfApi
 
-    from training.core.data.filters import eval_grams
-    from training.core.data.filters import SYNTH_BELOW
+    from training.core.data.filters import SYNTH_BELOW, eval_grams
     from training.core.data.repo import CLEANED, REPO, SOURCES, log, push_files, retried
 
     files = HfApi(token=os.environ["HF_TOKEN_AN"]).list_repo_files(REPO, repo_type="dataset")

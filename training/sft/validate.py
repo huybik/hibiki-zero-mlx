@@ -20,11 +20,17 @@ import torch
 from torch.utils.data import DataLoader
 
 from training.core.data import streams
-from training.core.model.losses import LossWeights, evaluate_teacher_forced
-from training.core.model.model import check_device, dtype_from_name, load_checkpoint_info, load_lm, run_tokenizer
 from training.core.data.fetch import Fetcher
 from training.core.data.manifest import CacheFolder
 from training.core.data.rows import Codes, load_rows
+from training.core.model.losses import LossWeights, evaluate_teacher_forced
+from training.core.model.model import (
+    check_device,
+    dtype_from_name,
+    load_checkpoint_info,
+    load_lm,
+    run_tokenizer,
+)
 from training.core.paths import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_MIMI_WEIGHT,

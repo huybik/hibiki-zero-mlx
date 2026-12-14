@@ -162,7 +162,7 @@ RUNS: dict[str, list[str]] = {
         "--val-every", "5000", "--keep-checkpoints", str(AVERAGED), "--seed", "55"],
 }
 # The phone student's start (04_phone_student.md section 3), cut on the Mac: the 40k teacher's 14 spread layers and its
-# depformer's layers 0, 2 and 5 as 9 slices of 1024 x 3 (cut.py, then slices.py), its direction table kept.
+# depformer's layers 0, 2 and 5 as 9 slices of 1024 x 3 (cut.py, then cut_slices.py), its direction table kept.
 STUDENT_40K = "weights/student_slices14_40k"
 TEACHER_40K = "weights/release/40k/model.safetensors"  # grpo_40k's update 1,800 (cloud-sft.md#runs)
 # Stage 1 (section 3): the whole student distilled from the 40k teacher on Tier 1, its first codebook weighted 10 and
@@ -196,7 +196,7 @@ RUNS["student_40k_decay"] = STUDENT_STAGE1 + [
     "--lr", "3e-5", "--schedule", "decay", "--warmup-fraction", "0", "--max-steps", "10000", "--val-every", "2000",
     "--save-every", "1000", "--keep-checkpoints", str(AVERAGED), "--seed", "62"]
 # The 3B whole on the phone at 4 bits (05_3b_on_phone.md step 3, by 04_phone_student.md section 4.3; qat-3b.md): the
-# 40k teacher trained against the Core ML export's 4-bit tables (training.student.snap, refit every 100
+# 40k teacher trained against the Core ML export's 4-bit tables (training.core.model.palettize, refit every 100
 # updates), distilled from its own bf16 weights so that only what the tables cost is learned back, on Tier 2 and the
 # 40k repeat rows, rooms in half the streams and a third one sentence. fp32 AdamW, as the plan asks: at QAT's rates
 # bf16's rounded updates jitter weights across the tables' bounds. On an H200 (HF Jobs' h200): the fp32 policy, its

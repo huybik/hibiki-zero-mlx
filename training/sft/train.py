@@ -27,7 +27,7 @@ from ([phone-student](../../docs/agent-memory/phone-student.md)). The teacher re
 of the stream, the model its own cut. Validation is unchanged.
 
 With --palettize-bits (a phone student, or the 3B for the phone: qat-3b.md), each step trains
-against the Core ML export's palettization (`training.student.snap`): the forward and backward
+against the Core ML export's palettization (`training.core.model.palettize`): the forward and backward
 run on the weights snapped to their k-means tables, the optimizer updates the full-precision ones,
 and validation scores the palettized model; saved checkpoints hold the full-precision weights, which
 `palettize` snaps for the export. --palettize-audio-bits gives the audio part other bits than the
@@ -78,13 +78,13 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from training.core.model import bf16_adamw, direction
 from training.core.data import streams
-from training.sft.distill import can_chunked_distill, compute_distill_losses_chunked
-from training.core.scoring.eval_rows import REPEAT, repeat_sets, selecting_sets
-from training.core.scoring.generation import load_eval_rows, validate_free_running
+from training.core.data.fetch import Fetcher
+from training.core.data.manifest import FRAME_RATE, CacheFolder
+from training.core.data.rooms import add_room_args, run_rooms
+from training.core.data.rows import Codes, load_rows
+from training.core.model import bf16_adamw, direction, palettize, slices
 from training.core.model.losses import LossWeights, compute_batch_losses, evaluate_teacher_forced
-from training.core.scoring.metrics import score_summary
 from training.core.model.model import (
     HostOffload,
     adam_states,
@@ -98,12 +98,15 @@ from training.core.model.model import (
     seed_all,
     teacher_checkpoint_info,
 )
-from training.core.data.fetch import Fetcher
-from training.core.data.manifest import FRAME_RATE, CacheFolder
-from training.core.data.rooms import add_room_args, run_rooms
-from training.core.data.rows import Codes, load_rows
-from training.core.run.run_files import BEST_METRIC, checkpoint_pairs
-from training.core.model import palettize, slices
+from training.core.paths import (
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_MIMI_WEIGHT,
+    DEFAULT_MODEL_WEIGHT,
+    repo_display_path,
+    require_dir,
+    require_file,
+    resolve_repo_path,
+)
 from training.core.run.checkpoints import (
     CheckpointWriter,
     append_log,
@@ -117,15 +120,11 @@ from training.core.run.checkpoints import (
     promote_best,
     run_revisions,
 )
-from training.core.paths import (
-    DEFAULT_CONFIG_PATH,
-    DEFAULT_MIMI_WEIGHT,
-    DEFAULT_MODEL_WEIGHT,
-    repo_display_path,
-    require_dir,
-    require_file,
-    resolve_repo_path,
-)
+from training.core.run.run_files import BEST_METRIC, checkpoint_pairs
+from training.core.scoring.eval_rows import REPEAT, repeat_sets, selecting_sets
+from training.core.scoring.generation import load_eval_rows, validate_free_running
+from training.core.scoring.metrics import score_summary
+from training.sft.distill import can_chunked_distill, compute_distill_losses_chunked
 
 # Rooms where nobody speaks (--room-share), drawn and encoded once a run. More than GRPO's 256: a
 # full pass draws ~890,000 room streams, so each room's codes (its lead's above all) recur ~430

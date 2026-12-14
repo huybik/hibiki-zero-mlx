@@ -100,11 +100,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from huggingface_hub import HfApi
 
+from training.core.data import repo
+from training.core.data.filters import VI_LETTERS, english_compared, english_normalizer, normal_pace
 from training.core.data.manifest import OCR_MARK
 from training.core.hub import read_columns
 from training.core.paths import EN_VI_REPO, EN_VI_REVISION, REPO_ROOT
-from training.core.data import repo
-from training.core.data.filters import VI_LETTERS, english_compared, english_normalizer, normal_pace
 
 DIR = REPO_ROOT / "data" / "curation"
 TRANCHE = ("pho", "vivoice", "giga")

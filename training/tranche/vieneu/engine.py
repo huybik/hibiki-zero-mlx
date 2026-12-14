@@ -129,7 +129,10 @@ def window_attention(self, x, input_lengths):
 def phonemize(text: str) -> tuple[list[str], list]:
     """A line, English or Vietnamese -> its chunks phonemized and the SDK's pauses between them; no chunk when nothing
     in it is speakable (the row is then skipped)."""
-    from vieneu_utils.phonemize_text import normalize_to_chunks_v3_with_gaps, phonemize_text_with_emotions
+    from vieneu_utils.phonemize_text import (
+        normalize_to_chunks_v3_with_gaps,
+        phonemize_text_with_emotions,
+    )
 
     chunks, gaps = normalize_to_chunks_v3_with_gaps(text, max_chars=CHUNK_CHARS)
     return [phonemize_text_with_emotions(c) for c in chunks], gaps
@@ -167,9 +170,9 @@ class Voicer:
     until each comes back."""
 
     def __init__(self):
-        import torch
         from concurrent.futures import ThreadPoolExecutor
 
+        import torch
         from vieneu._v3_turbo_engine import VieNeuTTSv3Turbo
         from vieneu._v3_turbo_engine.onnx_denoiser import N_FFT
         from vieneu._v3_turbo_engine.rep_history import DEFAULT_REP_WINDOW

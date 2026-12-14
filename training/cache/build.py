@@ -31,11 +31,11 @@ from typing import Any
 
 import numpy as np
 
-from training.core.audio.decode import Rejected
 from training.cache import rows as cache_rows  # `rows` names the rows in the code below
 from training.cache.cuda import CUDAModels, CUDAModelsDual
 from training.cache.mlx import MLXModels
 from training.cache.rows import Row, Settings, Shard
+from training.core.audio.decode import Rejected
 from training.core.data.timing import AlignmentError, aligner_files
 from training.core.paths import cpu_budget, read_json, require_file
 

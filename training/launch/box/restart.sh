@@ -174,7 +174,7 @@ case $job in
   # The wide slices (student-slices.md#training): 9 slices of 1024x3 for the 512x2 ones, whose voice is hoarse, on
   # the shipping trunk (the 6-bit finish's snap, frozen, so the text stays the release's), with Stage 1's recipe and
   # then its decay. Two starts: random slices at Stage 1's rate (2e-4), or the teacher's depformer at its layers
-  # 0,2,5 (slices.py --audio-from, which the wide slices' shape takes whole) at half the rate, not to scramble it.
+  # 0,2,5 (cut_slices.py --audio-from, which the wide slices' shape takes whole) at half the rate, not to scramble it.
   student-slices-wide-5090|student-slices-wide-warm-5090)
        name=student_slices14_wide start=(--seed 47) lr=2e-4
        [[ $job == *warm* ]] && name=student_slices14_wide_warm lr=1e-4 \

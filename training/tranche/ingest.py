@@ -24,8 +24,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from training.tranche import yodas
 from training.core.data.repo import ROOT, SOURCES, push
+from training.tranche import yodas
 
 
 def main() -> None:
