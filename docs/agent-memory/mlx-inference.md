@@ -24,9 +24,8 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Entry points](#entry-points) · [Runt
   on an unmounted drive is kept), else `weights/release/twoway_grpo1400_mlx_q6` (the README's
   download). Closing its window quits it, and quitting ends its backend. The mic transcript starts
   after the blank line that follows main.py's `listening` line (a traceback during load has blank
-  lines of its own). It decodes each pipe read as UTF-8 with replacement (Python writes each
-  streamed character in one small write, which a pipe does not split, so only a long write such as a
-  traceback can be cut mid-character) and reads what is left at exit.
+  lines of its own). It buffers incomplete multi-byte UTF-8 sequences across pipe reads and
+  flushes what is left at exit.
   Its "Spoken language" picker (Auto, Vietnamese, English) passes `--speaking` to both modes
   ([priming](#runtime)). `build.sh` produces `build/Hibiki Test.app`. Its window can be driven by
   System Events (by index under `group 1 of window "Hibiki Test"`: `group 1` the model, `radio

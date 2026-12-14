@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 
 /// One session's audio: the microphone in, as 80 ms frames at 24 kHz, and the translated speech
@@ -123,6 +124,7 @@ final class AudioIO {
         #endif
         engine.prepare()
         try engine.start()
+        player.volume = speaking ? 1 : 0
         player.play()
         #if os(macOS)
         try startDevices(microphone: microphone)
@@ -235,10 +237,7 @@ final class AudioIO {
         let level = peak(buffer)
         lock.withLock { outputPeak = max(outputPeak, level) }
         guard sessionAudio != nil || echo != nil else { return }
-        if outputConverter?.inputFormat != buffer.format {  // the first buffer, or a new route
-            outputConverter = AVAudioConverter(from: buffer.format, to: format)
-        }
-        guard let converter = outputConverter, let pcm = resample(buffer, with: converter) else { return }
+        guard let pcm = samples24k(buffer, converter: &outputConverter) else { return }
         let place = placement(buffer, at: time, next: &outputNext)
         if let place { outputPosition = Int((place * Self.rate).rounded()) }
         echo?.played(pcm, at: outputPosition)
@@ -292,10 +291,7 @@ final class AudioIO {
     #endif
 
     private func capture(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
-        #if os(macOS)
-        if converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: format) }
-        #endif
-        guard let converter, let pcm = resample(buffer, with: converter) else { return }
+        guard let pcm = samples24k(buffer, converter: &converter) else { return }
         let place = placement(buffer, at: time, next: &inputNext)
         if let place { inputPosition = Int((place * Self.rate).rounded()) }
         inputPosition += pcm.count
@@ -308,6 +304,22 @@ final class AudioIO {
         }
         samples.removeFirst(start)
         sessionAudio?.voice(pcm, at: place)
+    }
+
+    /// Reads mono 24 kHz Float32 samples directly when `buffer` already matches `format`,
+    /// avoiding `AVAudioConverter` overhead on the common macOS path.
+    private func samples24k(_ buffer: AVAudioPCMBuffer, converter: inout AVAudioConverter?) -> [Float]? {
+        let fmt = buffer.format
+        if fmt.sampleRate == Self.rate, fmt.channelCount == 1, fmt.commonFormat == .pcmFormatFloat32,
+            let data = buffer.floatChannelData
+        {
+            let count = Int(buffer.frameLength)
+            guard count > 0 else { return nil }
+            return Array(UnsafeBufferPointer(start: data[0], count: count))
+        }
+        if converter?.inputFormat != fmt { converter = AVAudioConverter(from: fmt, to: format) }
+        guard let converter else { return nil }
+        return resample(buffer, with: converter)
     }
 
     #if os(iOS)
@@ -365,7 +377,14 @@ final class AudioIO {
             onFailure: { [weak self] in self?.onInterrupted?($0) })
         self.devices = devices
         echo = devices.processing ? EchoSuppressor() : nil  // a new echo to learn
-        try devices.start()
+        do {
+            try devices.start()
+        } catch {
+            self.devices = nil
+            echo = nil
+            listening = false
+            throw error
+        }
         listening = microphone
     }
     #endif
@@ -416,8 +435,8 @@ private func resample(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConvert
 }
 
 private func peak(_ buffer: AVAudioPCMBuffer) -> Float {
-    guard let data = buffer.floatChannelData else { return 0 }
-    var peak: Float = 0
-    for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[0][i])) }
-    return peak
+    guard let data = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+    var maxMag: Float = 0
+    vDSP_maxmgv(data[0], 1, &maxMag, vDSP_Length(buffer.frameLength))
+    return maxMag
 }

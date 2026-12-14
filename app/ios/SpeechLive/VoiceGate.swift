@@ -272,17 +272,23 @@ private func sigmoid(_ x: Float) -> Float { 1 / (1 + exp(-x)) }
 private func readSafetensors(_ url: URL) throws -> [String: [Float]] {
     let data = try Data(contentsOf: url)
     guard data.count >= 8 else { throw VADError.badFile("too short") }
-    let headerSize = Int(data.prefix(8).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).littleEndian })
+    let headerSizeU64 = data.prefix(8).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).littleEndian }
+    guard headerSizeU64 <= UInt64(data.count - 8) else { throw VADError.badFile("header size") }
+    let headerSize = Int(headerSizeU64)
+    let dataStart = 8 + headerSize
     guard
-        let header = try JSONSerialization.jsonObject(with: data.subdata(in: 8..<(8 + headerSize)))
+        let header = try JSONSerialization.jsonObject(with: data.subdata(in: 8..<dataStart))
             as? [String: Any]
     else { throw VADError.badFile("header") }
     var tensors: [String: [Float]] = [:]
     for (name, value) in header where name != "__metadata__" {
         guard let entry = value as? [String: Any], entry["dtype"] as? String == "F32",
-            let offsets = entry["data_offsets"] as? [Int], offsets.count == 2
+            let offsets = entry["data_offsets"] as? [Int], offsets.count == 2,
+            offsets[0] >= 0, offsets[1] >= offsets[0],
+            offsets[1] <= data.count - dataStart,
+            (offsets[1] - offsets[0]) % MemoryLayout<Float>.size == 0
         else { throw VADError.badFile(name) }
-        let bytes = data.subdata(in: (8 + headerSize + offsets[0])..<(8 + headerSize + offsets[1]))
+        let bytes = data.subdata(in: (dataStart + offsets[0])..<(dataStart + offsets[1]))
         tensors[name] = bytes.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     }
     return tensors

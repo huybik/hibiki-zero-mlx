@@ -5,6 +5,7 @@
 from typing import Optional
 
 import mlx.core as mx
+import numpy as np
 
 from . import sampling
 from .lm import Lm
@@ -89,9 +90,10 @@ class LmGen:
         if gen_idx < 0:
             return None
         tokens = self.gen_sequence[:, 1 : 1 + self.main_codebooks, gen_idx]
-
-        if (tokens == self.audio_padding_token).any():  # type: ignore
+        # Pull the 16-codebook slice once instead of two GPU `.any()` syncs.
+        host = np.asarray(tokens)
+        if (host == self.audio_padding_token).any():
             return None
-        if (tokens == self.ungenerated_token).any():  # type: ignore
+        if (host == self.ungenerated_token).any():
             raise ValueError(f"ungenerated value in last-audio tokens {self.step_idx}")
         return tokens

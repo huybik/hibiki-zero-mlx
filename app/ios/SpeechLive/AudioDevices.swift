@@ -72,10 +72,10 @@ enum AudioDevices {
         var uid: Unmanaged<CFString>?
         let named = get(id, kAudioObjectPropertyName, &name) == noErr
         let identified = get(id, kAudioDevicePropertyDeviceUID, &uid) == noErr
-        // Taken at once, so neither string leaks when the other is missing.
-        guard let name = named ? name?.takeRetainedValue() as String? : nil,
-            let uid = identified ? uid?.takeRetainedValue() as String? : nil
-        else { return nil }
+        // Take both before guarding: Swift's `guard` short-circuits, which would leak `uid` if `name` failed.
+        let resolvedName = named ? name?.takeRetainedValue() as String? : nil
+        let resolvedUID = identified ? uid?.takeRetainedValue() as String? : nil
+        guard let name = resolvedName, let uid = resolvedUID else { return nil }
         var transport: UInt32 = 0
         _ = get(id, kAudioDevicePropertyTransportType, &transport)
         var source: UInt32 = 0
@@ -226,6 +226,15 @@ final class DeviceAudio {
         dispose(unit)
         units.removeAll { $0 == unit }
         input = nil
+    }
+
+    deinit {
+        if watching {
+            var address = Self.devicesAddress
+            AudioObjectRemovePropertyListener(
+                AudioObjectID(kAudioObjectSystemObject), &address, Self.devicesChanged, Unmanaged.passUnretained(self).toOpaque())
+        }
+        units.forEach(dispose)
     }
 
     func stop() {

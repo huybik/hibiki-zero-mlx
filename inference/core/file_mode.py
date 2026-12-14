@@ -103,6 +103,16 @@ def translate(
     dec_q: queue.Queue = queue.Queue(maxsize=64)  # main -> decoder
     out_pcm: list = []
     stop = threading.Event()
+    failed: list[BaseException] = []
+
+    def put_or_stop(q: queue.Queue, item) -> bool:
+        while not stop.is_set():
+            try:
+                q.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def encoder():
         # Separate streaming state from the model; runs ahead of the LM. Queue numpy (not mx)
@@ -112,25 +122,47 @@ def translate(
             out = mimi_enc.encode_step(pcm_frame)  # CPU, GIL released
             return np.transpose(out, (0, 2, 1))[0, :, :other_cb]
 
-        silence = np.zeros((1, 1, FRAME), dtype=source.dtype)
-        for idx in range(steps):
-            if stop.is_set():
-                break
-            enc_q.put(codes(source[None, None, idx * FRAME : (idx + 1) * FRAME]))
-        for idx in range(tail):
-            if stop.is_set():
-                break
-            # Mimi still codes the silence under the EOS frame, as a whole-file encode does.
-            silent = codes(silence)
-            enc_q.put(np.full_like(silent, cfg.audio_eos_token) if idx == 0 else silent)
-        enc_q.put(SENTINEL)
+        try:
+            silence = np.zeros((1, 1, FRAME), dtype=source.dtype)
+            for idx in range(steps):
+                if not put_or_stop(enc_q, codes(source[None, None, idx * FRAME : (idx + 1) * FRAME])):
+                    break
+            else:
+                for idx in range(tail):
+                    # Mimi still codes the silence under the EOS frame, as a whole-file encode does.
+                    silent = codes(silence)
+                    item = np.full_like(silent, cfg.audio_eos_token) if idx == 0 else silent
+                    if not put_or_stop(enc_q, item):
+                        break
+        except BaseException as error:
+            failed.append(error)
+            stop.set()
+        finally:
+            while True:
+                try:
+                    enc_q.put(SENTINEL, timeout=0.1)
+                    break
+                except queue.Full:
+                    try:
+                        enc_q.get_nowait()
+                    except queue.Empty:
+                        pass
 
     def decoder():
-        while True:
-            item = dec_q.get()
-            if item is SENTINEL:
-                break
-            out_pcm.append(mimi_dec.decode_step(item))  # CPU, GIL released
+        try:
+            while True:
+                item = dec_q.get()
+                if item is SENTINEL:
+                    break
+                out_pcm.append(mimi_dec.decode_step(item))  # CPU, GIL released
+        except BaseException as error:
+            failed.append(error)
+            stop.set()
+            while True:
+                try:
+                    dec_q.get_nowait()
+                except queue.Empty:
+                    break
 
     enc_t = threading.Thread(target=encoder, daemon=True)
     enc_t.start()
@@ -152,48 +184,66 @@ def translate(
         # primer's after `prime`.
         audio_tokens = gen.last_audio_tokens()
         if audio and processed > gen.max_delay and audio_tokens is not None and gen_cb > 0:
-            dec_q.put(np.array(audio_tokens[:, :, None]).astype(np.uint32))
+            put_or_stop(dec_q, np.array(audio_tokens[:, :, None]).astype(np.uint32))
 
-    while True:
-        oat = enc_q.get()
-        if oat is SENTINEL:
-            break
-        tt = gen.step(mx.array(oat)).item()  # sync this frame's LM
-        processed += 1
-        put_audio()
-        # The source EOS frame goes in at step `steps`, which step steps + 1 hears first.
-        if tt == eos_token and processed > steps + 1:
-            ended = True
-            # Training's evaluation keeps the speech of every frame before the EOS step; the last
-            # max_delay - 1 of them are complete only that many steps on (7 frames on a heads
-            # student), so step on through the encoder's silence for their audio alone.
-            for _ in range(gen.max_delay - 1 if audio else 0):
-                oat = enc_q.get()
-                if oat is SENTINEL:  # the tail ended first, where training's generation ends too
+    try:
+        while not stop.is_set():
+            oat = enc_q.get()
+            if oat is SENTINEL:
+                break
+            tt_arr = gen.step(mx.array(oat))
+            # Evaluate the text token and the depformer's gen_sequence update in one GPU sync.
+            mx.eval(tt_arr, gen.gen_sequence)
+            tt = tt_arr.item()
+            processed += 1
+            put_audio()
+            # The source EOS frame goes in at step `steps`, which step steps + 1 hears first.
+            if tt == eos_token and processed > steps + 1:
+                ended = True
+                # Training's evaluation keeps the speech of every frame before the EOS step; the last
+                # max_delay - 1 of them are complete only that many steps on (7 frames on a heads
+                # student), so step on through the encoder's silence for their audio alone.
+                for _ in range(gen.max_delay - 1 if audio else 0):
+                    if stop.is_set():
+                        break
+                    oat = enc_q.get()
+                    if oat is SENTINEL:  # the tail ended first, where training's generation ends too
+                        break
+                    mx.eval(gen.step(mx.array(oat)), gen.gen_sequence)
+                    processed += 1
+                    put_audio()
+                break
+            if tt > pad_token:
+                last_word = processed - 1
+            pieces.append(text(tt))
+            # The source EOS went in at step `steps`; step processed - 1 has just run.
+            if quiet is not None and processed - 1 - max(steps, last_word or 0) >= quiet:
+                break
+    finally:
+        stop.set()
+        # Drain the queue so the encoder isn't parked on a full put(), then shut down.
+        while True:
+            try:
+                if enc_q.get(timeout=0.1) is SENTINEL:
                     break
-                gen.step(mx.array(oat))
-                processed += 1
-                put_audio()
-            break
-        if tt > pad_token:
-            last_word = processed - 1
-        pieces.append(text(tt))
-        # The source EOS went in at step `steps`; step processed - 1 has just run.
-        if quiet is not None and processed - 1 - max(steps, last_word or 0) >= quiet:
-            break
-    stop.set()
-    # Drain the queue so the encoder isn't parked on a full put(), then shut down.
-    while True:
-        try:
-            if enc_q.get(timeout=0.1) is SENTINEL:
-                break
-        except queue.Empty:
-            if not enc_t.is_alive():
-                break
-    enc_t.join()
-    if audio:
-        dec_q.put(SENTINEL)
-        dec_t.join()
+            except queue.Empty:
+                if not enc_t.is_alive():
+                    break
+        enc_t.join()
+        if audio:
+            if dec_t.is_alive():
+                while dec_t.is_alive():
+                    try:
+                        dec_q.put(SENTINEL, timeout=0.1)
+                        break
+                    except queue.Full:
+                        try:
+                            dec_q.get_nowait()
+                        except queue.Empty:
+                            pass
+            dec_t.join()
+    if failed:
+        raise failed[0]
     pcm = np.concatenate(out_pcm, axis=-1)[0, 0] if out_pcm else None
     return Translation(
         text=("".join(pieces) + text.flush()).strip(),

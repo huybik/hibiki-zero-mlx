@@ -1,3 +1,4 @@
+import Accelerate
 import CoreML
 import Foundation
 
@@ -17,6 +18,13 @@ final class NeuralDecoder {
     /// A new session's state; Core ML never writes to its inputs.
     private let zeros: [String: MLMultiArray]
     private var state: [String: MLMultiArray]
+    /// Per-frame inputs, reused across calls.
+    private let codes: MLMultiArray
+    private let mask: MLMultiArray
+    private let cos: MLMultiArray
+    private let sin: MLMultiArray
+    private let ropeInvFreq: [Double]
+    private var maskFull = false
     /// Transformer steps run this session, two per frame.
     private var offset = 0
 
@@ -28,26 +36,33 @@ final class NeuralDecoder {
             $0.multiArrayConstraint?.shape.map(\.intValue)
         }
         let outputs = model.modelDescription.outputDescriptionsByName
-        guard let codes = shapes["codes"], codes.count == 3, codes[2] == 1,
-            let keys = shapes["keys"], keys.count == 4, let cos = shapes["cos"], cos.count == 2,
+        guard let codesShape = shapes["codes"], codesShape.count == 3, codesShape[2] == 1,
+            let keys = shapes["keys"], keys.count == 4, let cosShape = shapes["cos"], cosShape.count == 2,
             ["conv", "values", "mask", "sin"].allSatisfy({ shapes[$0] != nil }),
             ["pcm", "new_conv", "new_keys", "new_values"].allSatisfy({
                 outputs[$0]?.multiArrayConstraint?.dataType == .float16
             })
         else { throw HibikiError.unsupported("Mimi decoder model \(url.path)") }
-        codebooks = codes[1]
-        (steps, window, halfDim) = (cos[0], keys[2], cos[1])
+        let half = cosShape[1]
+        codebooks = codesShape[1]
+        (steps, window, halfDim) = (cosShape[0], keys[2], half)
         zeros = try Dictionary(uniqueKeysWithValues: ["conv", "keys", "values"].map { name in
             let array = try MLMultiArray(shape: shapes[name]!.map(NSNumber.init), dataType: .float16)
             memset(array.dataPointer, 0, array.count * MemoryLayout<Float16>.size)
             return (name, array)
         })
         state = zeros
+        codes = try MLMultiArray(shape: [1, codebooks, 1].map(NSNumber.init), dataType: .int32)
+        mask = try MLMultiArray(shape: [steps, window + steps].map(NSNumber.init), dataType: .float16)
+        cos = try MLMultiArray(shape: [steps, half].map(NSNumber.init), dataType: .float16)
+        sin = try MLMultiArray(shape: [steps, half].map(NSNumber.init), dataType: .float16)
+        ropeInvFreq = (0..<half).map { exp(Double($0) * -log(10000.0) * 2 / Double(2 * half)) }
     }
 
     /// Starts a new session: zero convolution context, empty key/value windows.
     func reset() {
         offset = 0
+        maskFull = false
         state = zeros
     }
 
@@ -60,10 +75,9 @@ final class NeuralDecoder {
 
     private func predict(_ target: [Int]) throws -> [Float] {
         precondition(target.count == codebooks)
-        let codes = try MLMultiArray(shape: [1, codebooks, 1].map(NSNumber.init), dataType: .int32)
         let ints = codes.dataPointer.bindMemory(to: Int32.self, capacity: codes.count)
         for (q, code) in target.enumerated() { ints[q] = Int32(code) }
-        let (mask, cos, sin) = try windowInputs()
+        fillWindowInputs()
         var inputs = state.mapValues { MLFeatureValue(multiArray: $0) }
         inputs["codes"] = MLFeatureValue(multiArray: codes)
         inputs["mask"] = MLFeatureValue(multiArray: mask)
@@ -75,36 +89,54 @@ final class NeuralDecoder {
         }
         offset += steps
         let pcm = out.featureValue(for: "pcm")!.multiArrayValue!
+        let count = pcm.count
         let stride = pcm.strides.last!.intValue
         return pcm.withUnsafeBufferPointer(ofType: Float16.self) { values in
-            (0..<pcm.count).map { Float(values[$0 * stride]) }
+            [Float](unsafeUninitializedCapacity: count) { dst, outCount in
+                if stride == 1 {
+                    var src = vImage_Buffer(
+                        data: UnsafeMutableRawPointer(mutating: values.baseAddress!),
+                        height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
+                    var out = vImage_Buffer(
+                        data: dst.baseAddress!,
+                        height: 1, width: vImagePixelCount(count), rowBytes: count * 4)
+                    vImageConvert_Planar16FtoPlanarF(&src, &out, 0)
+                } else {
+                    for i in 0..<count { dst[i] = Float(values[i * stride]) }
+                }
+                outCount = count
+            }
         }
     }
 
     /// The additive mask over [window, new steps] and the RoPE tables of this call's steps.
     /// Window slot j holds step `offset - window + j`, and the new steps follow it; a query at
     /// step s sees steps s - window ... s that exist.
-    private func windowInputs() throws -> (MLMultiArray, MLMultiArray, MLMultiArray) {
-        let mask = try MLMultiArray(shape: [steps, window + steps].map(NSNumber.init), dataType: .float16)
-        let cos = try MLMultiArray(shape: [steps, halfDim].map(NSNumber.init), dataType: .float16)
-        let sin = try MLMultiArray(shape: [steps, halfDim].map(NSNumber.init), dataType: .float16)
-        let m = mask.dataPointer.bindMemory(to: Float16.self, capacity: mask.count)
+    private func fillWindowInputs() {
         let c = cos.dataPointer.bindMemory(to: Float16.self, capacity: cos.count)
         let s = sin.dataPointer.bindMemory(to: Float16.self, capacity: sin.count)
-        for i in 0..<steps {
-            let query = offset + i
-            for j in 0..<(window + steps) {
-                let key = offset - window + j
-                let visible = key >= 0 && query - key >= 0 && query - key <= window
-                m[i * (window + steps) + j] = visible ? 0 : -1e4
+        if !maskFull {
+            let m = mask.dataPointer.bindMemory(to: Float16.self, capacity: mask.count)
+            let cols = window + steps
+            for i in 0..<steps {
+                let query = offset + i
+                for j in 0..<cols {
+                    let key = offset - window + j
+                    let visible = key >= 0 && query - key >= 0 && query - key <= window
+                    m[i * cols + j] = visible ? 0 : -1e4
+                }
             }
+            if offset >= window { maskFull = true }
+        }
+        for i in 0..<steps {
+            let query = Double(offset + i)
+            let row = i * halfDim
             for d in 0..<halfDim {
                 // Positions grow without bound; the angle is computed in Double.
-                let angle = Double(query) * exp(Double(d) * -log(10000.0) * 2 / Double(2 * halfDim))
-                c[i * halfDim + d] = Float16(Foundation.cos(angle))
-                s[i * halfDim + d] = Float16(Foundation.sin(angle))
+                let angle = query * ropeInvFreq[d]
+                c[row + d] = Float16(Foundation.cos(angle))
+                s[row + d] = Float16(Foundation.sin(angle))
             }
         }
-        return (mask, cos, sin)
     }
 }

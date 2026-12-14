@@ -4,6 +4,7 @@ import gc
 import queue
 import sys
 import threading
+from collections import deque
 
 import mlx.core as mx
 import numpy as np
@@ -41,18 +42,28 @@ def run_mic(max_steps: int, model: Model, speaking: str | None = None, direction
     stop = threading.Event()
     failed: list[BaseException] = []                  # a worker's error, raised at the end
 
-    playing = [np.zeros(0, np.float32)]               # decoded translation not yet played
+    playing: deque[np.ndarray] = deque()              # decoded translation not yet played
+    playing_offset = 0
 
     def on_audio(indata, outdata, frames, t, status):
-        while playing[0].size < frames:
-            try:
-                playing[0] = np.concatenate([playing[0], out_q.get_nowait()])
-            except queue.Empty:
-                break                                  # not ready yet -> silence
+        nonlocal playing_offset
         played = np.zeros(frames, np.float32)
-        ready = playing[0][:frames]
-        played[: ready.size] = ready
-        playing[0] = playing[0][ready.size :]
+        filled = 0
+        while filled < frames:
+            if not playing:
+                try:
+                    playing.append(out_q.get_nowait())
+                    playing_offset = 0
+                except queue.Empty:
+                    break                              # not ready yet -> silence
+            chunk = playing[0]
+            take = min(frames - filled, chunk.size - playing_offset)
+            played[filled : filled + take] = chunk[playing_offset : playing_offset + take]
+            filled += take
+            playing_offset += take
+            if playing_offset >= chunk.size:
+                playing.popleft()
+                playing_offset = 0
         outdata[:, 0] = played
         in_q.put_nowait((indata[:, 0].copy(), played))  # what the mic heard while it played
 
@@ -121,8 +132,10 @@ def run_mic(max_steps: int, model: Model, speaking: str | None = None, direction
                 except queue.Empty:
                     continue
                 tt = gen.step(mx.array(codes))
+                # Evaluate the text token and the depformer's gen_sequence update in one GPU sync.
+                mx.eval(tt, gen.gen_sequence)
                 live += 1
-                sys.stdout.write(text(tt.item()))                       # sync this frame
+                sys.stdout.write(text(tt.item()))
                 sys.stdout.flush()
                 audio = gen.last_audio_tokens()
                 # Audio lags by max_delay steps: the first ones' is the primer's, if any.
@@ -136,6 +149,7 @@ def run_mic(max_steps: int, model: Model, speaking: str | None = None, direction
         stop.set()
         for worker in workers:
             worker.join()
+        gc.unfreeze()
     print(text.flush() + ended)                         # the text's unfinished tail, then why
     if failed:
         raise failed[0]

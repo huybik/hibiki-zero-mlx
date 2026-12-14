@@ -325,7 +325,7 @@ class Lm(nn.Module):
         an empty cache."""
         text, audio = self.sample(
             mx.array([[self.cfg.text_out_vocab_size]]),
-            [mx.array([[0]])] * self.cfg.other_codebooks,
+            [mx.array([[0]])] * self.cfg.audio_codebooks,
             text_sampler=text_sampler,
             audio_sampler=audio_sampler,
             direction=0 if self.cfg.directions else None,

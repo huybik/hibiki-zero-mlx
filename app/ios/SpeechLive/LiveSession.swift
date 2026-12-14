@@ -158,7 +158,8 @@ final class LiveSession {
             interpreter.load(nil)
             return
         }
-        guard model.name != modelName || phase == .noModel else { return }
+        let isFailed = if case .failed = phase { true } else { false }
+        guard model.name != modelName || phase == .noModel || isFailed else { return }
         modelName = model.name
         directions = []
         phase = .loading
@@ -292,6 +293,8 @@ final class LiveSession {
         } catch {
             audio.stop()
             interpreter.cancel()
+            sessionLog?.discard()
+            sessionLog = nil
             sessionAudio?.discard()
             sessionAudio = nil
             phase = .finishing  // `sessionEnded` returns to ready
@@ -370,7 +373,7 @@ final class LiveSession {
                 return
             }
             phase = .failed(message)
-            load(wanted)
+            if wanted?.name != modelName { load(wanted) }
         case .turnStarted:
             console("turn started")
             turns.append(Turn(id: nextTurn))
