@@ -61,13 +61,29 @@ final class EchoSuppressor {
     private var meanX: [Float], meanXX: [Float], meanXY: [Float], meanY: [Float]
     private var weight: [Float]  // per delay, of its averages, which start at 0
     private var coupling: [Float]  // [delays, bins]
+    private var delayScore: [Float]  // per delay: cached score, recomputed only when `sounded[slot]`
     private var echo = [Float](repeating: 0, count: bins)
+
+    // Reusable per-hop scratch buffers (zero heap allocations per hop).
+    private var micWindow = [Float](repeating: 0, count: size)
+    private var speakerWindow = [Float](repeating: 0, count: size)
+    private var dftEven = [Float](repeating: 0, count: hop)
+    private var dftOdd = [Float](repeating: 0, count: hop)
+    private var yr = [Float](repeating: 0, count: hop)
+    private var yi = [Float](repeating: 0, count: hop)
+    private var xr = [Float](repeating: 0, count: hop)
+    private var xi = [Float](repeating: 0, count: hop)
+    private var yMag = [Float](repeating: 0, count: bins)
+    private var xMag = [Float](repeating: 0, count: bins)
+    private var gains = [Float](repeating: 1, count: bins)
+    private var ifftOut = [Float](repeating: 0, count: size)
 
     init() {
         let zeros = [Float](repeating: 0, count: Self.delays * Self.bins)
         (history, meanX, meanXX, meanXY, meanY, coupling) = (zeros, zeros, zeros, zeros, zeros, zeros)
         sounded = [Bool](repeating: false, count: Self.delays)
         weight = [Float](repeating: 0, count: Self.delays)
+        delayScore = [Float](repeating: 0, count: Self.delays)
     }
 
     deinit {
@@ -89,91 +105,160 @@ final class EchoSuppressor {
     /// the frame a hop late, the echo taken out.
     func callAsFunction(_ pcm: [Float], at position: Int) -> [Float] {
         precondition(pcm.count % Self.hop == 0)
-        let input = microphone + pcm
-        microphone = Array(pcm.suffix(Self.hop))
+        let hops = pcm.count / Self.hop
         var out = [Float](repeating: 0, count: pcm.count)
         var left: Float = 0, predicted: Float = 0, learnt = true
-        for j in 0..<(pcm.count / Self.hop) {
+        for j in 0..<hops {
             let start = j * Self.hop
-            let result = process(
-                Array(input[start..<(start + Self.size)]), speaker: speakerAudio(from: position - Self.hop + start))
-            for i in 0..<Self.hop { out[start + i] = overlap[i] + result.window[i] }
-            overlap = Array(result.window[Self.hop...])
+            if j == 0 {
+                for i in 0..<Self.hop {
+                    micWindow[i] = microphone[i]
+                    micWindow[Self.hop + i] = pcm[i]
+                }
+            } else {
+                let base = start - Self.hop
+                for i in 0..<Self.size { micWindow[i] = pcm[base + i] }
+            }
+            fillSpeakerAudio(from: position - Self.hop + start)
+            let result = process()
+            for i in 0..<Self.hop {
+                out[start + i] = overlap[i] + ifftOut[i]
+                overlap[i] = ifftOut[Self.hop + i]
+            }
             left += result.left
             predicted += result.predicted
             learnt = learnt && result.learnt
         }
-        let meanSquare = predicted / Float(pcm.count / Self.hop * Self.size * Self.size)
+        if hops > 0 {
+            let tailStart = pcm.count - Self.hop
+            for i in 0..<Self.hop { microphone[i] = pcm[tailStart + i] }
+        }
+        let meanSquare = predicted / Float(hops * Self.size * Self.size)
         if learnt && meanSquare >= Self.audible && left < Self.echoOnly * predicted {
-            overlap = [Float](repeating: 0, count: Self.hop)  // the next frame fades in from the silence
+            vDSP_vclr(&overlap, 1, vDSP_Length(Self.hop))  // the next frame fades in from the silence
             return [Float](repeating: 0, count: pcm.count)
         }
         return out
     }
 
-    private func speakerAudio(from position: Int) -> [Float] {
+    private func fillSpeakerAudio(from position: Int) {
         let count = speaker.count
-        return (position..<(position + Self.size)).map { p in
-            guard let end = speakerEnd, p < end, p >= end - count else { return 0 }
-            return speaker[p & (count - 1)]
+        let mask = count - 1
+        guard let end = speakerEnd else {
+            vDSP_vclr(&speakerWindow, 1, vDSP_Length(Self.size))
+            return
+        }
+        let earliest = end - count
+        speaker.withUnsafeBufferPointer { spk in
+            speakerWindow.withUnsafeMutableBufferPointer { dst in
+                for i in 0..<Self.size {
+                    let p = position + i
+                    dst[i] = (p < end && p >= earliest) ? spk[p & mask] : 0
+                }
+            }
         }
     }
 
-    /// One window: the microphone's samples, windowed for overlap-add, with the echo turned down
-    /// once the delay found has learnt; the energy left and the echo's predicted energy, in the
-    /// DFT's units.
-    private func process(_ samples: [Float], speaker: [Float])
-        -> (window: [Float], left: Float, predicted: Float, learnt: Bool)
-    {
+    /// One window (`micWindow`, `speakerWindow`): writes the processed overlap-add window into
+    /// `ifftOut` and returns the energy left and the echo's predicted energy, in the DFT's units.
+    private func process() -> (left: Float, predicted: Float, learnt: Bool) {
         let (bins, delays) = (Self.bins, Self.delays)
-        var (yr, yi) = transform(samples)
-        let (xr, xi) = transform(speaker)
-        let y = magnitudes(yr, yi), x = magnitudes(xr, xi)
+        transform(micWindow, re: &yr, im: &yi)
+        transform(speakerWindow, re: &xr, im: &xi)
+        magnitudes(yr, yi, into: &yMag)
+        magnitudes(xr, xi, into: &xMag)
         // A non-finite sample would stay in the averages for good: the speaker's counts as silence,
         // and the microphone's window passes as it came (`Translator.step` reports it).
-        let played = x.allSatisfy(\.isFinite)
+        let played = xMag.allSatisfy(\.isFinite)
 
         newest = (newest + delays - 1) % delays
-        history.replaceSubrange((newest * bins)..<((newest + 1) * bins), with: played ? x : [Float](repeating: 0, count: bins))
-        sounded[newest] = played && x.reduce(0) { $0 + $1 * $1 } >= Self.sounding * Float(Self.size * Self.size)
-        guard y.allSatisfy(\.isFinite) else { return passed(yr, yi) }
+        let histOffset = newest * bins
+        var xEnergy: Float = 0
+        if played {
+            xMag.withUnsafeBufferPointer { xm in
+                history.withUnsafeMutableBufferPointer { hist in
+                    let dst = hist.baseAddress! + histOffset
+                    dst.update(from: xm.baseAddress!, count: bins)
+                }
+                vDSP_dotpr(xm.baseAddress!, 1, xm.baseAddress!, 1, &xEnergy, vDSP_Length(bins))
+            }
+        } else {
+            history.withUnsafeMutableBufferPointer { hist in
+                vDSP_vclr(hist.baseAddress! + histOffset, 1, vDSP_Length(bins))
+            }
+        }
+        sounded[newest] = played && xEnergy >= Self.sounding * Float(Self.size * Self.size)
+        guard yMag.allSatisfy(\.isFinite) else { return passed() }
         let a = Self.learning
+        let ridge = Self.ridge
+        let strongest = Self.strongest
         var best = 0, bestScore: Float = 0
-        for d in 0..<delays {
-            let slot = (newest + d) % delays
-            let row = d * bins
-            if sounded[slot] {
-                weight[d] += a * (1 - weight[d])
-                for b in 0..<bins {
-                    let i = row + b, h = history[slot * bins + b]
-                    meanX[i] += a * (h - meanX[i])
-                    meanXX[i] += a * (h * h - meanXX[i])
-                    meanXY[i] += a * (h * y[b] - meanXY[i])
-                    meanY[i] += a * (y[b] - meanY[i])
+        history.withUnsafeBufferPointer { histBuf in
+            yMag.withUnsafeBufferPointer { yBuf in
+                meanX.withUnsafeMutableBufferPointer { mxBuf in
+                    meanXX.withUnsafeMutableBufferPointer { mxxBuf in
+                        meanXY.withUnsafeMutableBufferPointer { mxyBuf in
+                            meanY.withUnsafeMutableBufferPointer { myBuf in
+                                coupling.withUnsafeMutableBufferPointer { cBuf in
+                                    let histPtr = histBuf.baseAddress!
+                                    let yPtr = yBuf.baseAddress!
+                                    let mxPtr = mxBuf.baseAddress!
+                                    let mxxPtr = mxxBuf.baseAddress!
+                                    let mxyPtr = mxyBuf.baseAddress!
+                                    let myPtr = myBuf.baseAddress!
+                                    let cPtr = cBuf.baseAddress!
+                                    for d in 0..<delays {
+                                        let slot = (newest + d) % delays
+                                        if sounded[slot] {
+                                            let w = weight[d] + a * (1 - weight[d])
+                                            weight[d] = w
+                                            let invW = 1 / w
+                                            let row = d * bins
+                                            let hRow = slot * bins
+                                            var score: Float = 0
+                                            for b in 0..<bins {
+                                                let i = row + b
+                                                let h = histPtr[hRow + b]
+                                                let yb = yPtr[b]
+                                                let nmx = mxPtr[i] + a * (h - mxPtr[i])
+                                                let nmxx = mxxPtr[i] + a * (h * h - mxxPtr[i])
+                                                let nmxy = mxyPtr[i] + a * (h * yb - mxyPtr[i])
+                                                let nmy = myPtr[i] + a * (yb - myPtr[i])
+                                                mxPtr[i] = nmx
+                                                mxxPtr[i] = nmxx
+                                                mxyPtr[i] = nmxy
+                                                myPtr[i] = nmy
+                                                let mx = nmx * invW, my = nmy * invW, mxx = nmxx * invW
+                                                let covariance = nmxy * invW - mx * my
+                                                let variance = max(mxx - mx * mx, 0) + ridge * mxx + 1e-20
+                                                let posCov = max(covariance, 0)
+                                                let c = min(posCov / variance, strongest)
+                                                cPtr[i] = c
+                                                score += c * posCov
+                                            }
+                                            delayScore[d] = score
+                                        }
+                                        if weight[d] > 0, delayScore[d] > bestScore {
+                                            best = d
+                                            bestScore = delayScore[d]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            guard weight[d] > 0 else { continue }
-            var score: Float = 0
-            for b in 0..<bins {
-                let i = row + b
-                let mx = meanX[i] / weight[d], my = meanY[i] / weight[d], mxx = meanXX[i] / weight[d]
-                let covariance = meanXY[i] / weight[d] - mx * my
-                let variance = max(mxx - mx * mx, 0) + Self.ridge * mxx + 1e-20
-                coupling[i] = min(max(covariance, 0) / variance, Self.strongest)
-                score += coupling[i] * max(covariance, 0)
-            }
-            if score > bestScore { (best, bestScore) = (d, score) }
         }
-        guard weight[best] >= Self.learnt else { return passed(yr, yi) }
+        guard weight[best] >= Self.learnt else { return passed() }
 
         var left: Float = 0, predicted: Float = 0
-        var gains = [Float](repeating: 1, count: bins)
         let near = max(best - Self.spread, 0)...min(best + Self.spread, delays - 1)
         for b in 0..<bins {
             var e: Float = 0
             for d in near { e = max(e, coupling[d * bins + b] * history[(newest + d) % delays * bins + b]) }
             echo[b] = max(e, Self.tail * echo[b])
-            let energy = y[b] * y[b]
+            let energy = yMag[b] * yMag[b]
             let gain = min(max(1 - Self.overestimate * echo[b] * echo[b] / (energy + 1e-20), Self.lowest), 1)
             gains[b] = gain
             left += gain * gain * energy
@@ -185,44 +270,41 @@ final class EchoSuppressor {
             yr[b] *= gains[b]
             yi[b] *= gains[b]
         }
-        return (untransform(yr, yi), left, predicted, true)
+        untransform(yr, yi)
+        return (left, predicted, true)
     }
 
     /// The window unchanged; the echo's tail fades as it would.
-    private func passed(_ re: [Float], _ im: [Float]) -> (window: [Float], left: Float, predicted: Float, learnt: Bool) {
-        for b in 0..<Self.bins { echo[b] *= Self.tail }
-        return (untransform(re, im), 0, 0, false)
+    private func passed() -> (left: Float, predicted: Float, learnt: Bool) {
+        var tail = Self.tail
+        echo.withUnsafeMutableBufferPointer { buf in
+            vDSP_vsmul(buf.baseAddress!, 1, &tail, buf.baseAddress!, 1, vDSP_Length(Self.bins))
+        }
+        untransform(yr, yi)
+        return (0, 0, false)
     }
 
     /// The windowed samples' DFT, packed: bin 0's real part is DC, its imaginary the Nyquist bin.
-    private func transform(_ samples: [Float]) -> ([Float], [Float]) {
-        var even = [Float](repeating: 0, count: Self.hop), odd = even
+    private func transform(_ samples: [Float], re: inout [Float], im: inout [Float]) {
         for k in 0..<Self.hop {
-            even[k] = samples[2 * k] * Self.window[2 * k]
-            odd[k] = samples[2 * k + 1] * Self.window[2 * k + 1]
+            dftEven[k] = samples[2 * k] * Self.window[2 * k]
+            dftOdd[k] = samples[2 * k + 1] * Self.window[2 * k + 1]
         }
-        var re = [Float](repeating: 0, count: Self.hop), im = re
-        vDSP_DFT_Execute(forward, even, odd, &re, &im)
-        return (re, im)
+        vDSP_DFT_Execute(forward, dftEven, dftOdd, &re, &im)
     }
 
-    private func untransform(_ re: [Float], _ im: [Float]) -> [Float] {
-        var even = [Float](repeating: 0, count: Self.hop), odd = even
-        vDSP_DFT_Execute(inverse, re, im, &even, &odd)
+    private func untransform(_ re: [Float], _ im: [Float]) {
+        vDSP_DFT_Execute(inverse, re, im, &dftEven, &dftOdd)
         let scale = 1 / Float(2 * Self.size)  // the forward and inverse DFTs scale by 2 and by the size
-        var out = [Float](repeating: 0, count: Self.size)
         for k in 0..<Self.hop {
-            out[2 * k] = even[k] * scale * Self.window[2 * k]
-            out[2 * k + 1] = odd[k] * scale * Self.window[2 * k + 1]
+            ifftOut[2 * k] = dftEven[k] * scale * Self.window[2 * k]
+            ifftOut[2 * k + 1] = dftOdd[k] * scale * Self.window[2 * k + 1]
         }
-        return out
     }
 
-    private func magnitudes(_ re: [Float], _ im: [Float]) -> [Float] {
-        var m = [Float](repeating: 0, count: Self.bins)
+    private func magnitudes(_ re: [Float], _ im: [Float], into m: inout [Float]) {
         m[0] = abs(re[0])
         m[Self.bins - 1] = abs(im[0])
         for b in 1..<(Self.bins - 1) { m[b] = (re[b] * re[b] + im[b] * im[b]).squareRoot() }
-        return m
     }
 }

@@ -34,6 +34,8 @@ final class InferenceController: ObservableObject {
     private var stopRequested = false
     private var textOutputURL: URL?
     private var pendingOutputAudioURL: URL?
+    private var runGeneration = 0
+    private var pendingUTF8: [UInt8] = []
     private var microphoneHeader = ""
     private var microphoneReady = false
     private var audioPlayer: AVAudioPlayer?
@@ -129,7 +131,7 @@ final class InferenceController: ObservableObject {
     }
 
     func startMicrophone() {
-        guard let repositoryRoot, let modelURL else { return }
+        guard repositoryRoot != nil, let modelURL else { return }
         launch(
             arguments: [
                 "-m", "inference.translate.main",
@@ -180,6 +182,11 @@ final class InferenceController: ObservableObject {
             return
         }
 
+        audioPlayer?.stop()
+        audioPlayer = nil
+        runGeneration += 1
+        let generation = runGeneration
+        pendingUTF8 = []
         transcript = ""
         log = ""
         status = mode == .file ? "Translating…" : "Starting microphone…"
@@ -205,31 +212,40 @@ final class InferenceController: ObservableObject {
 
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
             DispatchQueue.main.async {
-                self?.consume(data)
+                guard let self, self.runGeneration == generation else { return }
+                self.consume(data)
             }
         }
         process.terminationHandler = { [weak self] completed in
             DispatchQueue.main.async {
-                self?.finish(exitCode: completed.terminationStatus)
+                guard let self, self.runGeneration == generation else { return }
+                self.finish(exitCode: completed.terminationStatus)
             }
         }
 
         do {
             try process.run()
+            try? pipe.fileHandleForWriting.close()
             self.pipe = pipe
             self.process = process
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
+            try? pipe.fileHandleForWriting.close()
             fail("Could not start inference: \(error.localizedDescription)")
         }
     }
 
-    private func consume(_ data: Data) {
-        // Python writes each streamed character whole in one small write, which a pipe never
-        // splits, so only a long write (a traceback) can end mid-character, shown as U+FFFD.
-        let text = String(decoding: data, as: UTF8.self)
+    private func consume(_ data: Data, final: Bool = false) {
+        pendingUTF8.append(contentsOf: data)
+        let complete = final ? pendingUTF8.count : Self.completeUTF8Count(pendingUTF8)
+        guard complete > 0 else { return }
+        let text = String(decoding: pendingUTF8[..<complete], as: UTF8.self)
+        pendingUTF8.removeFirst(complete)
         guard !text.isEmpty else { return }
         appendLog(text)
         guard runMode == .microphone else { return }
@@ -250,11 +266,28 @@ final class InferenceController: ObservableObject {
         microphoneHeader = ""
     }
 
+    /// Leading bytes that later pipe reads cannot change (excludes a trailing incomplete UTF-8 sequence).
+    private static func completeUTF8Count(_ bytes: [UInt8]) -> Int {
+        var lead = bytes.count - 1
+        while lead >= 0, bytes.count - lead <= 3, bytes[lead] & 0xC0 == 0x80 { lead -= 1 }
+        guard lead >= 0 else { return bytes.count }
+        let length: Int
+        switch bytes[lead] {
+        case 0xC2...0xDF: length = 2
+        case 0xE0...0xEF: length = 3
+        case 0xF0...0xF4: length = 4
+        default: return bytes.count
+        }
+        return bytes.count - lead < length ? lead : bytes.count
+    }
+
     private func finish(exitCode: Int32) {
         // The process has exited, so the pipe ends: read what the handler had not yet.
         if let handle = pipe?.fileHandleForReading {
             handle.readabilityHandler = nil
-            consume(handle.readDataToEndOfFile())
+            consume(handle.readDataToEndOfFile(), final: true)
+        } else {
+            consume(Data(), final: true)
         }
         let completedMode = runMode
         process = nil

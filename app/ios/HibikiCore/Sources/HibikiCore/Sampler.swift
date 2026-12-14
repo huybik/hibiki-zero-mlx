@@ -34,62 +34,92 @@ extension Sampler {
     /// exactly the `topK` largest at the temperature (of logits tied with the k-th, the first),
     /// the rest dropped.
     func callAsFunction(_ logits: [Float], using rng: inout some RandomNumberGenerator) -> Int {
-        var best = 0
-        for i in logits.indices where logits[i] > logits[best] { best = i }
-        if temp == 0 { return best }
-        var threshold = -Float.infinity
-        // Logits equal to the threshold that may still be kept: ties with the k-th largest.
-        var ties = Int.max
-        if topK < logits.count {
-            var scratch = logits
-            threshold = Self.largest(topK, of: &scratch)
-            ties = topK - logits.lazy.filter { $0 > threshold }.count
+        let n = logits.count
+        if temp == 0 {
+            var best = 0
+            for i in 1..<n where logits[i] > logits[best] { best = i }
+            return best
         }
-        let top = logits[best]
-        var kept: [(index: Int, weight: Float)] = []
-        kept.reserveCapacity(topK)
-        var total: Float = 0
-        for i in logits.indices where logits[i] >= threshold {
-            if logits[i] == threshold {
-                if ties == 0 { continue }
-                ties -= 1
+        if topK >= n {
+            var best = 0
+            for i in 1..<n where logits[i] > logits[best] { best = i }
+            let top = logits[best]
+            var weights = [Float](repeating: 0, count: n)
+            var total: Float = 0
+            for i in 0..<n {
+                let w = Foundation.exp((logits[i] - top) / temp)
+                weights[i] = w
+                total += w
             }
-            let weight = Foundation.exp((logits[i] - top) / temp)
-            kept.append((i, weight))
-            total += weight
+            var u = Float.random(in: 0..<1, using: &rng) * total
+            for i in 0..<n {
+                u -= weights[i]
+                if u < 0 { return i }
+            }
+            return best
         }
-        var u = Float.random(in: 0..<1, using: &rng) * total
-        for (index, weight) in kept {
-            u -= weight
-            if u < 0 { return index }
+        // Single-pass top-k selection with a k-element min-heap: root is the smallest value
+        // (and on ties, the largest index), so ties keep the earliest indices, matching a full
+        // scan without copying all logits.
+        let k = topK
+        var heap = [(value: Float, index: Int)]()
+        heap.reserveCapacity(k)
+        for i in 0..<k { heap.append((logits[i], i)) }
+        @inline(__always)
+        func isWorse(_ a: (value: Float, index: Int), _ b: (value: Float, index: Int)) -> Bool {
+            if a.value != b.value {
+                if a.value.isNaN { return !b.value.isNaN }
+                if b.value.isNaN { return false }
+                return a.value < b.value
+            }
+            return a.index > b.index
         }
-        return best  // rounding left u at or above zero
-    }
-
-    /// The k-th largest of `xs` (k from 1), which it reorders: quickselect.
-    static func largest(_ k: Int, of xs: inout [Float]) -> Float {
-        var (lo, hi, target) = (0, xs.count - 1, k - 1)
-        while lo < hi {
-            let pivot = xs[(lo + hi) / 2]
-            var (i, j) = (lo, hi)
-            while i <= j {
-                while xs[i] > pivot { i += 1 }
-                while xs[j] < pivot { j -= 1 }
-                if i <= j {
-                    xs.swapAt(i, j)
-                    i += 1
-                    j -= 1
+        @inline(__always)
+        func siftDown(_ start: Int) {
+            var idx = start
+            while true {
+                let left = 2 * idx + 1
+                if left >= k { break }
+                var smallest = left
+                let right = left + 1
+                if right < k && isWorse(heap[right], heap[left]) { smallest = right }
+                if !isWorse(heap[smallest], heap[idx]) { break }
+                heap.swapAt(idx, smallest)
+                idx = smallest
+            }
+        }
+        for i in stride(from: k / 2 - 1, through: 0, by: -1) { siftDown(i) }
+        logits.withUnsafeBufferPointer { buf in
+            let ptr = buf.baseAddress!
+            for i in k..<n {
+                let v = ptr[i]
+                if v > heap[0].value || (heap[0].value.isNaN && !v.isNaN) {
+                    heap[0] = (v, i)
+                    siftDown(0)
                 }
             }
-            if target <= j {
-                hi = j
-            } else if target >= i {
-                lo = i
-            } else {
-                break
-            }
         }
-        return xs[target]
+        // Restore ascending index order so weight summation and sampling match an ordered scan.
+        heap.sort { $0.index < $1.index }
+        var best = heap[0].index
+        var top = heap[0].value
+        for item in heap where item.value > top {
+            top = item.value
+            best = item.index
+        }
+        var weights = [Float](repeating: 0, count: k)
+        var total: Float = 0
+        for j in 0..<k {
+            let w = Foundation.exp((heap[j].value - top) / temp)
+            weights[j] = w
+            total += w
+        }
+        var u = Float.random(in: 0..<1, using: &rng) * total
+        for j in 0..<k {
+            u -= weights[j]
+            if u < 0 { return heap[j].index }
+        }
+        return best  // rounding left u at or above zero
     }
 }
 

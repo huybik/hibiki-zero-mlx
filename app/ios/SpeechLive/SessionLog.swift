@@ -78,6 +78,7 @@ final class SessionLog: @unchecked Sendable {
 
     let start = SessionLog.now()
     private let lock = NSLock()
+    private let url: URL
     private let handle: FileHandle
     private let encoder = JSONEncoder()
     private let header: String
@@ -89,6 +90,7 @@ final class SessionLog: @unchecked Sendable {
     init(name: String, model: String, source: String, speaking: Bool) throws {
         try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let jsonl = Self.folder.appending(path: "\(name).jsonl")
+        url = jsonl
         FileManager.default.createFile(atPath: jsonl.path, contents: nil)
         handle = try FileHandle(forWritingTo: jsonl)
         header = "\(name) · \(model) · \(source)\(speaking ? "" : " · muted")"
@@ -133,6 +135,12 @@ final class SessionLog: @unchecked Sendable {
         write(["kind": "summary", "text": summary])
         lock.withLock { try? handle.close() }
         return summary
+    }
+
+    /// Closes and removes the log file, for a session whose audio never started.
+    func discard() {
+        lock.withLock { try? handle.close() }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private func write<T: Encodable>(_ record: T) {
@@ -329,10 +337,10 @@ final class SessionAudio: @unchecked Sendable {
                         .split(separator: "\n").joined(separator: " ")
                 }
                 // 16-bit mono after a 44-byte header (`Audio.Writer`)
-                let bytes = try voice.resourceValues(forKeys: [.fileSizeKey]).fileSize!
+                let bytes = (try voice.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 return Recording(
                     name: name, voice: voice, translation: translation, text: text, started: started,
-                    seconds: Double(bytes - 44) / Double(2 * Audio.sampleRate))
+                    seconds: Double(max(0, bytes - 44)) / Double(2 * Audio.sampleRate))
             }
             .sorted { $0.started > $1.started }
     }
@@ -349,14 +357,24 @@ final class SessionAudio: @unchecked Sendable {
 
     private func sample(_ time: Double) -> Int { Int(((time - start) * Double(Audio.sampleRate)).rounded()) }
 
+    private static let silenceChunk = [Float](repeating: 0, count: Audio.sampleRate)
+
     /// Writes `pcm` from sample `position`, after silence from the end of the track (straight
     /// after it when `position` is behind it). Call with `lock` held.
     private func write(_ pcm: [Float], from position: Int, to track: inout Track) {
         guard let writer = track.writer, failure == nil else { return }
-        let silence = max(0, position - track.samples)
+        var silence = max(0, position - track.samples)
         do {
-            try writer.append([Float](repeating: 0, count: silence) + pcm)
-            track.samples += silence + pcm.count
+            while silence > 0 {
+                let n = min(silence, Self.silenceChunk.count)
+                try writer.append(n == Self.silenceChunk.count ? Self.silenceChunk : Array(Self.silenceChunk.prefix(n)))
+                track.samples += n
+                silence -= n
+            }
+            if !pcm.isEmpty {
+                try writer.append(pcm)
+                track.samples += pcm.count
+            }
         } catch {
             failure = error
             console("the session audio stopped: \(error)")

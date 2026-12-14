@@ -151,7 +151,12 @@ final class Interpreter {
         flags.withLock {
             accepting = false
             cancelled = true
-            inbox.replaceAll(with: [.cancel])
+            inbox.cancelSession(replacingWith: .cancel) { message in
+                switch message {
+                case .begin, .frame, .endSession, .cancel: true
+                case .load, .releaseCache: false
+                }
+            }
         }
     }
 
@@ -332,9 +337,10 @@ final class Inbox<Item> {
         }
     }
 
-    func replaceAll(with new: [Item]) {
+    func cancelSession(replacingWith replacement: Item, dropping shouldDrop: (Item) -> Bool) {
         condition.withLock {
-            items = new
+            items.removeAll(where: shouldDrop)
+            items.insert(replacement, at: 0)
             condition.signal()
         }
     }

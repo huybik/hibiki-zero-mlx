@@ -67,6 +67,10 @@ final class NeuralLM: FrameLM {
     private let sin: MLMultiArray
     private let mask: MLMultiArray
     private let slot: MLMultiArray
+    private let ropeInvFreq: [Double]
+    private var embSum: [Float]
+    private var embRow: [Float]
+    private var embRows: [Int]
     private let text: MLMultiArray
     private var frame = 0
 
@@ -200,6 +204,11 @@ final class NeuralLM: FrameLM {
         sin = try array([1, half], .float16)
         mask = try array([1, cfg.context], .float16)
         slot = try array([1], .int32)
+        ropeInvFreq = (0..<half).map { exp(-log(cfg.maxPeriod) * Double($0) / Double(half)) }
+        embSum = [Float](repeating: 0, count: cfg.dim)
+        embRow = [Float](repeating: 0, count: cfg.dim)
+        embRows = []
+        embRows.reserveCapacity(1 + cfg.nQ)
         text = try array([1, cfg.dim], .float16)
         sliceEmb = try array([1, d], .float16)
         past = try (1..<max(slices.count, 1)).map { k in
@@ -248,7 +257,9 @@ final class NeuralLM: FrameLM {
     var directionIndex: Int? {
         get { queue.sync { direction } }
         set {
-            precondition(newValue.map(cfg.directions.indices.contains) ?? false, "direction \(String(describing: newValue)) of \(cfg.directions)")
+            precondition(
+                newValue.map(cfg.directions.indices.contains) ?? cfg.directions.isEmpty,
+                "direction \(String(describing: newValue)) of \(cfg.directions)")
             queue.sync { direction = newValue }
         }
     }
@@ -367,34 +378,39 @@ final class NeuralLM: FrameLM {
     private func fillTrunkInputs(text textIn: Int, audio: [Int]) {
         let dim = cfg.dim
         precondition(textIn >= 0 && textIn <= cfg.textCard, "text token \(textIn)")
-        var rowsIn = [textIn]
+        embRows.removeAll(keepingCapacity: true)
+        embRows.append(textIn)
         for (q, token) in audio.enumerated() {
             precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
-            rowsIn.append(cfg.textCard + 1 + q * (cfg.card + 1) + token)
+            embRows.append(cfg.textCard + 1 + q * (cfg.card + 1) + token)
         }
         // Summed in fp32 (Accelerate), as fp16 rows from the table.
-        var sum = [Float](repeating: 0, count: dim)
-        var row = [Float](repeating: 0, count: dim)
+        vDSP_vclr(&embSum, 1, vDSP_Length(dim))
         tables.withUnsafeBytes { raw in
-            for index in rowsIn {
-                row.withUnsafeMutableBytes { dst in
-                    var src = vImage_Buffer(
-                        data: UnsafeMutableRawPointer(mutating: raw.baseAddress! + index * dim * 2),
-                        height: 1, width: vImagePixelCount(dim), rowBytes: dim * 2)
-                    var out = vImage_Buffer(
-                        data: dst.baseAddress!, height: 1, width: vImagePixelCount(dim),
-                        rowBytes: dim * 4)
-                    vImageConvert_Planar16FtoPlanarF(&src, &out, 0)
-                }
-                sum.withUnsafeMutableBufferPointer { s in
-                    vDSP_vadd(s.baseAddress!, 1, row, 1, s.baseAddress!, 1, vDSP_Length(dim))
+            let base = raw.baseAddress!
+            embRow.withUnsafeMutableBytes { dst in
+                var out = vImage_Buffer(
+                    data: dst.baseAddress!, height: 1, width: vImagePixelCount(dim),
+                    rowBytes: dim * 4)
+                let rowPtr = dst.baseAddress!.assumingMemoryBound(to: Float.self)
+                embSum.withUnsafeMutableBufferPointer { s in
+                    let sumPtr = s.baseAddress!
+                    for index in embRows {
+                        var src = vImage_Buffer(
+                            data: UnsafeMutableRawPointer(mutating: base + index * dim * 2),
+                            height: 1, width: vImagePixelCount(dim), rowBytes: dim * 2)
+                        vImageConvert_Planar16FtoPlanarF(&src, &out, 0)
+                        vDSP_vadd(sumPtr, 1, rowPtr, 1, sumPtr, 1, vDSP_Length(dim))
+                    }
                 }
             }
         }
         if let direction {
-            vDSP_vadd(sum, 1, directionRows[direction], 1, &sum, 1, vDSP_Length(dim))
+            embSum.withUnsafeMutableBufferPointer { s in
+                vDSP_vadd(s.baseAddress!, 1, directionRows[direction], 1, s.baseAddress!, 1, vDSP_Length(dim))
+            }
         }
-        sum.withUnsafeMutableBytes { src in
+        embSum.withUnsafeMutableBytes { src in
             var input = vImage_Buffer(
                 data: src.baseAddress!, height: 1, width: vImagePixelCount(dim), rowBytes: dim * 4)
             var output = vImage_Buffer(
@@ -405,9 +421,10 @@ final class NeuralLM: FrameLM {
         let half = cos.count
         let c = cos.dataPointer.bindMemory(to: Float16.self, capacity: half)
         let s = sin.dataPointer.bindMemory(to: Float16.self, capacity: half)
+        let t = Double(frame)
         for i in 0..<half {
             // Positions grow without bound; the angle is computed in Double.
-            let angle = Double(frame) * exp(-log(cfg.maxPeriod) * Double(i) / Double(half))
+            let angle = t * ropeInvFreq[i]
             c[i] = Float16(Foundation.cos(angle))
             s[i] = Float16(Foundation.sin(angle))
         }
@@ -465,12 +482,23 @@ final class NeuralLM: FrameLM {
         let shape = array.shape.map(\.intValue)
         let strides = array.strides.map(\.intValue)
         precondition(shape.count == 2 && array.dataType == .float16)
+        let width = shape[1]
         return array.withUnsafeBufferPointer(ofType: Float16.self) { values in
             (0..<shape[0]).map { r in
-                [Float](unsafeUninitializedCapacity: shape[1]) { row, count in
+                [Float](unsafeUninitializedCapacity: width) { row, count in
                     let base = values.baseAddress! + r * strides[0]
-                    for c in 0..<shape[1] { row[c] = Float(base[c * strides[1]]) }
-                    count = shape[1]
+                    if strides[1] == 1 {
+                        var src = vImage_Buffer(
+                            data: UnsafeMutableRawPointer(mutating: base),
+                            height: 1, width: vImagePixelCount(width), rowBytes: width * 2)
+                        var dst = vImage_Buffer(
+                            data: row.baseAddress!,
+                            height: 1, width: vImagePixelCount(width), rowBytes: width * 4)
+                        vImageConvert_Planar16FtoPlanarF(&src, &dst, 0)
+                    } else {
+                        for c in 0..<width { row[c] = Float(base[c * strides[1]]) }
+                    }
+                    count = width
                 }
             }
         }

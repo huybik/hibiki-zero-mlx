@@ -61,6 +61,10 @@ final class NeuralLM {
     let sin: MLMultiArray
     let mask: MLMultiArray
     let slot: MLMultiArray
+    let ropeInvFreq: [Double]
+    var embSum: [Float]
+    var embRow: [Float]
+    var embRows: [Int]
     private let text: MLMultiArray
     private(set) var frame = 0
 
@@ -160,6 +164,11 @@ final class NeuralLM {
         sin = try array([1, half], .float16)
         mask = try array([1, cfg.context], .float16)
         slot = try array([1], .int32)
+        ropeInvFreq = (0..<half).map { exp(-log(cfg.maxPeriod) * Double($0) / Double(half)) }
+        embSum = [Float](repeating: 0, count: cfg.dim)
+        embRow = [Float](repeating: 0, count: cfg.dim)
+        embRows = []
+        embRows.reserveCapacity(1 + cfg.nQ)
         text = try array([1, cfg.dim], .float16)
         depformerEmb = try array([1, d], .float16)
         depformerNoise = try codebooks.map { rows in
@@ -197,7 +206,9 @@ final class NeuralLM {
     var directionIndex: Int? {
         get { queue.sync { direction } }
         set {
-            precondition(newValue.map(cfg.directions.indices.contains) ?? false, "direction \(String(describing: newValue)) of \(cfg.directions)")
+            precondition(
+                newValue.map(cfg.directions.indices.contains) ?? cfg.directions.isEmpty,
+                "direction \(String(describing: newValue)) of \(cfg.directions)")
             queue.sync { direction = newValue }
         }
     }

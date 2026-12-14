@@ -254,6 +254,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
     }
 
     func fetch(_ files: [ModelStore.RemoteFile], total: Int64, progress: @escaping (Int64) -> Void) async throws {
+        defer { session.finishTasksAndInvalidate() }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var backup = URLResourceValues()
         backup.isExcludedFromBackup = true
@@ -272,14 +273,16 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
                 current = file
                 written = done
             }
-            let url = URL(string: "https://huggingface.co/\(ModelStore.repo)/resolve/main/\(file.path)")!
+            let encoded = file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.path
+            guard let url = URL(string: "https://huggingface.co/\(ModelStore.repo)/resolve/main/\(encoded)") else {
+                throw DownloadError.listing
+            }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 lock.withLock { self.continuation = continuation }
                 session.downloadTask(with: url).resume()
             }
             done += file.size
         }
-        session.finishTasksAndInvalidate()
     }
 
     func cancel() {
