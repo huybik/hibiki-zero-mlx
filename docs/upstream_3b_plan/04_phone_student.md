@@ -281,7 +281,7 @@ If Arm 1 (`4b trunk + 6b slices`) or Arm 2 (`4b + 4b`) passes all gates on the 1
 
 ## 5. Android Snapdragon deployment path
 
-- **Port `direction.weight` first** into `onevoice-ai-challenge`'s ONNX export & `apps/android/`
+- **Port `direction.weight` first** into `onevoice-ai-challenge`'s ONNX export & `apps/android/`'s
   C++ `engine.h` (1 host vector addition per frame, identical to Swift `NeuralLM+Host.swift`).
 - **Snapdragon 8 Gen 3 / 8 Elite / 8 Elite Gen 5:** ship the new **3B** directly in `w8`
   ([Part 5](05_3b_on_phone.md); already measured `48.9–91.7 ms/frame` in 1 process).

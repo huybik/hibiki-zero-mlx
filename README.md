@@ -1,12 +1,14 @@
-# Hibiki MLX
+# Live Speech
 
-Hibiki-Zero speech translation with two maintained paths:
+Hibiki-Zero speech translation, Vietnamese ↔ English, from training to the phone apps:
 
 - inference on Apple Silicon: MLX in Python (upstream's 3B for FR/ES/PT/DE → English, or any
   staged checkpoint, quantized or BF16) and a Swift runtime for the phone students, whose LM runs
   as Core ML on the Neural Engine;
 - training in PyTorch on one CUDA GPU: full-model SFT and GRPO of the 3B for Vietnamese ↔
-  English in one two-way model, and the phone students cut from it.
+  English in one two-way model, and the phone students cut from it;
+- Speech Live, the live translation app: for iPhone and Mac ([`apps/ios`](apps/ios/README.md)) and
+  for Android on Snapdragon NPUs ([`apps/android`](apps/android/README.md)).
 
 Upstream: [kyutai-labs/hibiki-zero](https://github.com/kyutai-labs/hibiki-zero) ·
 [paper](https://arxiv.org/abs/2602.11072) · weights license CC BY-NC-SA 4.0.
@@ -23,6 +25,10 @@ inference/            Apple Silicon
   assets/             leon.wav (French gate clip), the direction primers
   macos/              native SwiftUI file and microphone test app
   swift/              Swift runtime for the phone students (Core ML LM): CLI, iOS bench app
+apps/                 Speech Live
+  ios/                the iPhone and Mac app (SwiftUI; the LM in Core ML or MLX)
+  android/            the Android app (Kotlin, a C++ engine on the Snapdragon NPU)
+  export_silero.py    the apps' Silero VAD weights
 training/             CUDA · PyTorch
   h100.sh             pinned GPU setup, preflight, SFT and GRPO runs and resume with HF recovery
   paths.py            repository defaults and file guards

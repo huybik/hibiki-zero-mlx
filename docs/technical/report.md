@@ -780,7 +780,7 @@ The largest uncertainties are dispatch overhead on a phone GPU, sustained clocks
 
 ## 11.3 Resources we release to public
 
-- **Source repository:** [Connect / Hibiki-Zero MLX](https://github.com/huybik/hibiki-zero-mlx)
+- **Source repository:** [Live Speech](https://github.com/huybik/live-speech) (formerly hibiki-zero-mlx)
 - **Documentation:** [`docs/`](https://github.com/huybik/hibiki-zero-mlx/tree/main/docs)
 - **Generated speech dataset:** [PhoMT-en-vi-speech](https://huggingface.co/datasets/anquachdev/PhoMT-en-vi-speech)
 - **Cache repository:** [Vietnamese SFT datasets and caches](https://huggingface.co/datasets/huybik/hibiki-zero-vi-full-sft/tree/main)

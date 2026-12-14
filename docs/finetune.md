@@ -26,7 +26,7 @@ Never commit an HF token, SSH endpoint, or pod-specific path.
 ## Set up a pod
 
 ```bash
-cd /workspace && git clone https://github.com/huybik/hibiki-zero-mlx.git hibiki-zero && cd hibiki-zero
+cd /workspace && git clone https://github.com/huybik/live-speech.git hibiki-zero && cd hibiki-zero
 export HF_HOME=/workspace/.hf_home HIBIKI_HF_REPO=huybik/hibiki-zero-vi-full-sft
 ./training/h100.sh setup   # needs uv, a C compiler and cmake (free-threaded 3.14, source builds)
 ./.venv/bin/hf auth login

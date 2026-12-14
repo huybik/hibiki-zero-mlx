@@ -114,7 +114,7 @@ rm -f "$secrets"
 # The kernel's own Python settings (PYTHONPATH and the like) stay out of the job's .venv; its PATH and
 # LD_LIBRARY_PATH (nvidia-smi, the driver's libcuda) stay in. pipefail: a COMMIT not on GitHub fails the curl.
 command="set -o pipefail; set -a; . /root/hf.env; set +a; apt-get update -qq && apt-get install -y -qq curl > /dev/null \
-&& curl -fsSL https://raw.githubusercontent.com/huybik/hibiki-zero-mlx/$commit/training/cloud/hf_job.sh \
+&& curl -fsSL https://raw.githubusercontent.com/huybik/live-speech/$commit/training/cloud/hf_job.sh \
 | bash -s $commit $(printf '%q ' "$@")"
 SECONDS=0
 colab exec -s "$session" --timeout 0 2>&1 <<PY | tee "$output" &
