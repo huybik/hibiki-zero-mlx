@@ -91,8 +91,9 @@ Back to [CONTEXT.md](../../CONTEXT.md) · [Python](#python) · [Secrets](#secret
 - `origin` is `github.com/huybik/live-speech` (hibiki-zero-mlx until 2026-12-14; GitHub redirects the old name),
   the only remote: the repository no longer tracks Kyutai's `hibiki-zero` (user, 2026-12-14: "it should not be a
   forked from upstream hibiki anymore"); the README still credits it for the model, paper and weights license.
-- The clone lives in `~/MEGA/Projects/sidequest/research/livespeech/code` (the folder was `hibiki-zero` until
-  2026-12-14), onevoice-ai-challenge beside it.
+- The clone is `~/MEGA/Projects/sidequest/research/livespeech` itself, onevoice-ai-challenge beside it in `research/`
+  and the Phase 2 proposal and study pages in `research/docs/`. Older records name the clone `hibiki-zero/code` or
+  `livespeech/code`.
 - Only the `huybik` GitHub account can push to `origin`. Other sessions may leave another
   account active, so push without switching it: `GH_TOKEN=$(gh auth token --user huybik) git -c
   credential.helper= -c credential.helper='!gh auth git-credential' push …`, and run `gh pr` the
