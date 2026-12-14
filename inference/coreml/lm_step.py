@@ -305,16 +305,21 @@ class DepformerStep(nn.Module):
                     continue
                 if k == self.stop:
                     continue  # the next chunk's first slice: its input table only
+                if key == "linear_out.weight":
+                    if t.shape[0] != self.codebooks(k) * cfg.card:
+                        raise ValueError(f"slice {k}'s linear_out has {t.shape[0]} rows "
+                                         f"for {self.codebooks(k)} codebooks of {cfg.card}")
+                    # A buffer a codebook: rows sliced from one buffer fold, when palettized, into
+                    # constants `coreml.palettize` cannot match to a weight.
+                    for j, rows in enumerate(t.split(cfg.card)):
+                        self.buffers_of[k, f"linear_out.weight.{j}"] = f"s{k}_linear_out_weight_{j}"
+                        self.register_buffer(f"s{k}_linear_out_weight_{j}", rows.float().contiguous())
+                    continue
                 if first < k and torch.equal(t, w[f"depformer.slices.{first}.{key}"]):
                     self.buffers_of[k, key] = self.buffers_of[first, key]
                     continue
                 self.buffers_of[k, key] = f"s{k}_{key.replace('.', '_')}"
                 self.register_buffer(self.buffers_of[k, key], t.float())
-            if k == self.stop:
-                continue
-            if self._w(k, "linear_out.weight").shape[0] != self.codebooks(k) * cfg.card:
-                raise ValueError(f"slice {k}'s linear_out has {self._w(k, 'linear_out.weight').shape[0]} rows "
-                                 f"for {self.codebooks(k)} codebooks of {cfg.card}")
 
     def codebooks(self, k: int) -> int:
         """How many codebooks slice k emits."""
@@ -325,7 +330,7 @@ class DepformerStep(nn.Module):
 
     def forward(self, hidden, emb, noise, *past):
         d = self.cfg.depformer
-        h, hd, card = d.heads, d.head_dim, self.cfg.card
+        h, hd = d.heads, d.head_dim
         # Each layer's keys and values of the frame's slices so far, [heads, slices, head_dim].
         past_k: list[torch.Tensor | None] = list(past[0]) if past else [None] * d.layers
         past_v: list[torch.Tensor | None] = list(past[1]) if past else [None] * d.layers
@@ -346,10 +351,9 @@ class DepformerStep(nn.Module):
                 gate, up = (_rms_norm(x, self._w(k, p + "norm2.weight")) @ self._w(k, p + "gating.linear_in.weight").T).chunk(2, -1)
                 x = x + (F.silu(gate) * up) @ self._w(k, p + "gating.linear_out.weight").T
             x = F.layer_norm(x, (d.dim,), self._w(k, "norm.weight"), self._w(k, "norm.bias"), 1e-5)
-            out = self._w(k, "linear_out.weight")
             ncb = self.codebooks(k)
             # One matmul a codebook: the Neural Engine takes none as wide as several together.
-            logits = torch.cat([x @ out[j * card : (j + 1) * card].T for j in range(ncb)], dim=0)
+            logits = torch.cat([x @ self._w(k, f"linear_out.weight.{j}").T for j in range(ncb)], dim=0)
             # Center at max = 0 for peak fp16 precision around the top logits and safe -1e4 masking.
             logits = logits - logits.max(dim=-1, keepdim=True).values
             nk = noise[k - self.start : k - self.start + ncb]

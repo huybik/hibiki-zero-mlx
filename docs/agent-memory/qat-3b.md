@@ -1,8 +1,8 @@
 # The 3B at 4 bits on the Neural Engine
 
 Read when touching `box.py`'s `QAT_3B` or `qat4_3b*` runs, `inference/coreml/coreml.py`'s palettization check, or
-training, snapping or exporting the 3B at 4 bits. Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) ·
-[Method](#method) · [Runs](#runs) · [Export](#export) · [Not yet](#not-yet). The plan:
+training, snapping, exporting or timing the 3B at 4 bits. Back to [CONTEXT.md](../../CONTEXT.md) · [Why](#why) ·
+[Method](#method) · [Runs](#runs) · [Export](#export) · [On the A15](#on-the-a15) · [Not yet](#not-yet). The plan:
 [05_3b_on_phone](../upstream_3b_plan/05_3b_on_phone.md) step 3, by
 [04_phone_student](../upstream_3b_plan/04_phone_student.md#43-core-ml-4-bit-qat-training-recipe)'s recipe; the
 palettizer: [phone-student](phone-student.md#palettization); the 3B's 6-bit Core ML builds: [lm-npu](lm-npu.md#the-3b).
@@ -112,11 +112,46 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   13.1): the gain is the phone's, whose frame time the weights' reads bound. Records in
   `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-export-2026-12-14/`.
 
+## On the A15
+
+- Speech Live on the iPhone 13 Pro Max (2026-12-14), a file session of `ab-vi2en.wav` (147 s, 10 FLEURS dev
+  sentences), speak aloud off. The first three rows ran on the app before #329, the rest on #329's build, which runs
+  alike (88.0 against 89.0 ms on the 750-slot build). Hot rows reached thermal "serious" within ~7 s; rested rows,
+  after hours off, peaked at "fair". chrF is the clip's corpus chrF (sampling moves it ±2):
+
+  | Build | Frame p50 / p90 ms | Trunk / depformer / host | Footprint | chrF |
+  |---|---|---|---|---|
+  | 6-bit `upstream40k_grpo1800_coreml6`, hot | 129.6 / 133.7 | 71.0 / 55.1 / 3.5 | 1.06 GB | 33.9, 37.0 |
+  | 4-bit `ane4` (3,000 slots), hot | 100.4 / 103.4 | 56.4 / 41.0 / 2.9 | 1.06 GB | 37.1, 33.8 |
+  | 4-bit `ane4_ctx750`, hot | 89.0 / 120.2 | 46.9 / 41.2 / 0.8 | 567 MB | 37.6 |
+  | 4-bit `ane4_ctx750`, rested | 87.4–88.0 / 96–114 | 45.5–45.8 / 40.0–40.2 / 1.3–2.3 | 563 MB | 34.7–35.0 |
+  | `ane4_par750` (parallel 8–15, untrained), rested | 88–90 / 90–93 | 47.9 / 38.7 / 3.6 | 562 MB | 33.1–33.7 |
+
+- **750 slots** (`config.json`'s `context`; the export's state, the runtimes' ring): the KV state 688 → 172 MB and
+  the trunk 9.5 ms faster, with output unchanged. Speech Live resets each turn, so a turn under 60 s never slides the
+  window. On the Mac gate's 40 FLEURS rows its texts and voices are byte-identical to 3,000 slots'. Its voice on the
+  phone, speak aloud on, each turn through `voice_scores.score`: speaker_sim 0.446, HNR 8.93 dB over 9 turns.
+  250 slots (`ane4_ctx250`, exported, not timed) would add ~2 ms: 3,000 → 750 gave 9.5 ms of the 16 estimated.
+- **The parallel depformer is not a lever on the A15** (slice 8 emitting codebooks 8–15 at once on the same weights,
+  `audio_heads: depformer_parallel`, `parallel_codebooks: 8`; 05_3b_on_phone.md lever 1). Depformer 38.7 against
+  40.0 ms, so the 6-bit probe's 24.0 ms for slices 8–15 alone never showed in a frame. Untrained it roughens the
+  voice: Mac gate VI→EN chrF / speaker_sim / HNR 51.34 / 0.47 / 6.9 dB against 52.95 / 0.52 / 8.1, EN→VI
+  48.03 / 0.28 / 7.7 against 50.04 / 0.25 / 9.3. On the phone, HNR fell 1.93 dB (SE 0.44) over 9 paired turns. So no
+  refit. Its export needed a fix: `lm_step` holds each codebook's output rows as their own buffer, since rows sliced
+  from one fold into constants `coreml.palettize` cannot match (the check printed 362 of 362 exact once fixed).
+- In a Time Profiler, the Mimi decoder (the 6-bit release's) runs mostly on CPU kernels: 328 of its 439 Core ML
+  samples are BNNS. It runs beside the LM, off the frame's critical path.
+- A phone with little free storage (1.5 GB of 111 GB) cannot compile the 3B for the Neural Engine after an install.
+  Its loads stall or get killed, `ANECompilerService` logging a disk-writes report.
+- Records: `/Volumes/data/hibiki-zero-evals/iphone/qat4-3b-2026-12-14/` (consoles, session logs, recordings and
+  voice scores in `audio/`, the run scripts in `scripts/`, a run overlapped by the user's own use of the phone in
+  `invalid/`); the Mac gates and exports in `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ctx-2026-12-14/`.
+
 ## Not yet
 
-- `ptq4/ane4`'s frame time on the A15 and an A17+ (05_3b_on_phone.md step 1), and the untrained 4-bit model's
-  scores (its fp32 snap through `box.py score`, once on the recovery repo).
-- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), a release on the Hub for
-  Speech Live, and its frame time on the user's iPhone 18 Pro and the A15 against the 6-bit build's 123 ms.
-- The fused 9-step depformer (step 2), 3-bit FFN for the A15, the vocabulary cut (step 4), and Neural Engine
-  agreement (`npu_agree.py`, not in the repo).
+- The A15 at 88 ms a frame, still past the 80 ms frame. Next: time each depformer chunk on the phone (Speech Live
+  logs only their sum) to see where its 40 ms goes; then 3-bit FFN QAT for the trunk's 45 ms; then the vocabulary
+  cut (step 4).
+- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), `ane4_ctx750` as a release
+  on the Hub for Speech Live, its frame time on the user's iPhone 18 Pro, and Neural Engine agreement
+  (`npu_agree.py`, not in the repo).
