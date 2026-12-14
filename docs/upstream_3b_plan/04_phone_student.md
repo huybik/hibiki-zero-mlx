@@ -183,7 +183,7 @@ voice clarity without touching the trunk's text, timing, or direction toggle:
 
 | Target runtime | Quantizer format | Current repo support | What QAT must match |
 |---|---|---|---|
-| **Apple Core ML ANE (iOS / macOS)** | **Non-uniform k-means LUT palettization:** `2^4 = 16` fp16 entries per **16 output channels** (`GROUP_ROWS = 16`, `weight_threshold = 65,536`) | **Already implemented** in `training/core/model/palettize.py`, `train.py --palettize-bits 4`, and `export_lm_coreml.py --bits 4` | STE on Panter-Dite cube-root + 10-iter Lloyd tables, then deterministic `palettize.py --bits 4` snap → **bit-for-bit lossless** Core ML export |
+| **Apple Core ML ANE (iOS / macOS)** | **Non-uniform k-means LUT palettization:** `2^4 = 16` fp16 entries per **16 output channels** (`GROUP_ROWS = 16`, `weight_threshold = 65,536`) | **Already implemented** in `training/core/model/palettize.py`, `train.py --palettize-bits 4`, and `export_lm_coreml.py --bits 4` | STE on Panter-Dite cube-root + 10-iter Lloyd tables, then deterministic `snap.py --bits 4` snap → **bit-for-bit lossless** Core ML export |
 | **Android Snapdragon NPU (QNN `w4a16`)** | **Per-output-channel symmetric uniform INT4** (`[-8, 7]`, fp16 scale per channel) | PTQ only (`w4_ranges.py` activation-weighted scale search in `onevoice-ai-challenge`) | Needs a separate uniform per-channel INT4 STE mode (e.g. clipped LSQ / activation-weighted init); k-means palettization does **not** match QNN's uniform grid |
 
 Execute **Core ML 4-bit palettization QAT first** (already wired end to end), then add uniform INT4
