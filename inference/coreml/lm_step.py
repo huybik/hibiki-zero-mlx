@@ -170,20 +170,23 @@ def _rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor
     return torch.cat([x1 * cos - x2 * sin, x1 * sin + x2 * cos], dim=-1)
 
 
-def _topk_threshold(logits: torch.Tensor, k: int, bins: int = 64, passes: int = 3, snaps: int = 2) -> torch.Tensor:
-    """Each row's k-th largest value [rows, 1], for rows with max 0, by counting: of `bins` even steps over the
-    row's range (clipped at -64), the highest that k values reach, refined `passes` times, then raised through
-    the next distinct values while k still reach them (fp16 steps no finer than its own spacing). It compares,
-    sums and selects, as the Neural Engine does, where `topk` runs on the A15's CPU. Each count is compared as
-    count - k >= 0: the Neural Engine compares a tensor with a constant near k coarsely (249 >= 250 holds)."""
-    grid = torch.arange(bins, dtype=logits.dtype) / bins
-    base = logits.min(dim=-1, keepdim=True).values.clamp(min=-64.0)
-    width = -base
+def _topk_threshold(
+    logits: torch.Tensor, k: int, lo: float = -64.0, bins: int = 64, passes: int = 3, snaps: int = 2
+) -> torch.Tensor:
+    """Each row's k-th largest value [rows, 1], for rows with max 0, by counting: of `bins` even steps from `lo`
+    to 0, the highest that k values reach, refined `passes` times within its step, then raised through the next
+    distinct values while k still reach them. The steps (1, 1/64, 1/4096) are powers of two, so each threshold is
+    exact or fp16's own rounding, which is no finer than the last step from -0.25 down; above it the snaps cover
+    two distinct values. A row with fewer than k values over `lo` keeps more. It compares, sums and selects, as
+    the Neural Engine does, where `topk` runs on the A15's CPU. Each count is compared as count - k >= 0: the
+    Neural Engine compares a tensor with a constant near k coarsely (249 >= 250 holds)."""
+    step = -lo / bins
+    base = torch.full_like(logits[:, :1], lo)
     for _ in range(passes):
-        t = base + width * grid
+        t = base + step * torch.arange(bins, dtype=logits.dtype)
         counts = (logits[:, None, :] >= t[:, :, None]).to(logits.dtype).sum(-1)
         base = torch.where(counts - k >= 0, t, torch.full_like(t, -6e4)).max(dim=-1, keepdim=True).values
-        width = width / bins
+        step /= bins
     for _ in range(snaps):
         up = torch.where(logits > base, logits, torch.full_like(logits, 6e4)).min(dim=-1, keepdim=True).values
         base = torch.where((logits >= up).to(logits.dtype).sum(-1, keepdim=True) - k >= 0, up, base)

@@ -119,8 +119,8 @@ Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
 ### Lever 4 — EN+VI vocabulary pruning (`48k → ~12k`) & host int8 embeddings
 - Cuts `text_linear` from `98.3M → 24.6M` (`49 → 12 MB` at 4-bit, `−37 MB/frame`) and host mmap
   embeddings from `626 → ~405 MB` fp16 (`~200 MB` with per-row int8 dequantized on CPU).
-- **Measured, not done (2026-12-15):** the training texts use 40,075 of the 48,000 tokens, so a cut that keeps them
-  saves ~0.4 ms a frame on the A15, and ~12k drops 6.3% of the test references' tokens
+- **Counted, not done (2026-12-15):** the training texts use 40,075 of the 48,000 tokens, so a cut that keeps them
+  saves an estimated ~0.4 ms a frame on the A15, and ~12k drops 6.3% of the test references' tokens
   ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)).
 
 ### Lever 5 — Shorten KV ring (`context: 3,000 → 1,500`)
