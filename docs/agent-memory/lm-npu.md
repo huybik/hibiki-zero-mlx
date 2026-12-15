@@ -69,9 +69,9 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
   65,536 elements by k-means (every heads-student weight is over 1M; a 512-wide slice's are not, so
   the threshold was 1M until 2026-11-27), one table of 2^N entries per 16 output channels: trunk
   1,958 → 738 MB (491 MB at 4 bits), heads 134 → 51 MB. It takes ~15 min on one core. Compute plan
-  of the 6-bit models: all trunk ops (2,754 with chunked attention), all 18 head ops, and all
-  fused depformer ops (757 for 9 slices of 512 × 2; 952 for 8 slices of 1024 × 3) run on the Neural
-  Engine with 0 CPU ops. A model trained against these tables is snapped onto them first
+  of the 6-bit models: all trunk ops (2,754 with chunked attention), all 18 head ops, and all depformer ops
+  (the 4-bit 3B's chunks with the counting top-k: 1,055, 1,081 and 2,133) run on the M4 Pro's Neural Engine with 0
+  CPU ops (the A15 ran `topk` on its CPU). A model trained against these tables is snapped onto them first
   ([phone-student](phone-student.md#palettization)); each model's palettization prints how many weights its tables
   give back exactly, `palettized N weights to B bits: K exact` (all N for a snapped model: [qat-3b](qat-3b.md#export)).
 
@@ -210,13 +210,13 @@ LM's own time per frame (trunk / heads / host) and the whole frame, medians:
   moshi's step schedule, codebook j → slice min(j, 8)), so the delays go back to the teacher's
   (max 2). Trained as the slices student ([student-slices](student-slices.md)), released as
   `archive/student_slices_coreml6` ([slices-runs](slices-runs.md#release)).
-- **One Core ML model holds every slice** (`DepformerStep`, `lm-depformer.mlmodelc`): top-k
-  Gumbel-max sampling and the embedding of each sampled token for the next slice run inside the
-  graph. `ios18.topk`, `greater_equal`, `select` and `reduce_max` stay on the Neural Engine,
-  where `reduce_argmax` and `gather` split the graph onto the CPU; exact fp16 integers `1..card`
-  (exact for `card <= 2048`) break ties into a one-hot vector, `oh @ emb.T` embeds it, and the
-  tokens come out as exact integers in fp16. All ops run on the Neural Engine: 757 for 9 slices of
-  512 × 2 (80 MB at 6 bits, slice 0's host table 47 MB), 952 for 8 slices of 1024 × 3 (325 MB).
+- **One Core ML model holds every slice** (`DepformerStep`, `lm-depformer.mlmodelc`): top-k Gumbel-max sampling
+  and the embedding of each sampled token for the next slice run inside the graph, all on the Neural Engine.
+  `reduce_argmax`, `gather` and, on the A15 though not the M4 Pro, `ios18.topk` split it onto the CPU (~0.85 ms a
+  switch: [qat-3b](qat-3b.md#on-the-a15)), so `_topk_threshold` finds the k-th largest logit by counting, compared as
+  `count - k >= 0`: the Neural Engine compares a tensor with a constant near 250 coarsely (`249 >= 250` held, M4 Pro).
+  Exact fp16 integers `1..card` (exact for `card <= 2048`) break ties into a one-hot vector, `oh @ emb.T` embeds it,
+  and the tokens come out as exact integers in fp16.
 - **The math is moshi's:** `lm_step`'s slices, one at a time, against `inference.core.lm`'s
   `DepFormerSlice._step` on the depformer student (update 2,000 bf16, 8 slices, read as
   `parallel_codebooks: 1`), fp32, the same hidden states and tokens: logits within 5.4e-7 of the

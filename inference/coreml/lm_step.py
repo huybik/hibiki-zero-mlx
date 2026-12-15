@@ -170,6 +170,29 @@ def _rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor
     return torch.cat([x1 * cos - x2 * sin, x1 * sin + x2 * cos], dim=-1)
 
 
+def _topk_threshold(
+    logits: torch.Tensor, k: int, lo: float = -64.0, bins: int = 64, passes: int = 3, snaps: int = 2
+) -> torch.Tensor:
+    """Each row's k-th largest value [rows, 1], for rows with max 0, by counting: of `bins` even steps from `lo`
+    to 0, the highest that k values reach, refined `passes` times within its step, then raised through the next
+    distinct values while k still reach them. The steps (1, 1/64, 1/4096) are powers of two, so each threshold is
+    exact or fp16's own rounding, which is no finer than the last step from -0.25 down; above it the snaps cover
+    two distinct values. A row with fewer than k values over `lo` keeps more. It compares, sums and selects, as
+    the Neural Engine does, where `topk` runs on the A15's CPU. Each count is compared as count - k >= 0: the
+    Neural Engine compares a tensor with a constant near k coarsely (249 >= 250 holds)."""
+    step = -lo / bins
+    base = torch.full_like(logits[:, :1], lo)
+    for _ in range(passes):
+        t = base + step * torch.arange(bins, dtype=logits.dtype)
+        counts = (logits[:, None, :] >= t[:, :, None]).to(logits.dtype).sum(-1)
+        base = torch.where(counts - k >= 0, t, torch.full_like(t, -6e4)).max(dim=-1, keepdim=True).values
+        step /= bins
+    for _ in range(snaps):
+        up = torch.where(logits > base, logits, torch.full_like(logits, 6e4)).min(dim=-1, keepdim=True).values
+        base = torch.where((logits >= up).to(logits.dtype).sum(-1, keepdim=True) - k >= 0, up, base)
+    return base
+
+
 # KV-cache chunk size for online-softmax attention in `Trunk`: summing 3,000 fp16 values in one
 # accumulator drifts past ~1,500 frames on the Neural Engine; splitting into chunks of 250 keeps
 # fp16 headroom per partial sum with zero 6-bit latency cost (`lm-npu.md#precision`).
@@ -259,8 +282,8 @@ class Heads(nn.Module):
 class DepformerStep(nn.Module):
     """Slices `start` .. `stop` - 1 of a depformer (all of them by default) in one Core ML call,
     with top-k Gumbel-max sampling and inter-slice embedding lookups inside the graph using
-    Neural-Engine-native ops only (no `reduce_argmax` or `gather`, which would split the graph onto
-    the CPU). A weight a slice shares with the chunk's first slice of its weight set (the staging
+    Neural-Engine-native ops only (no `reduce_argmax`, `gather` or `topk`, which would split the graph
+    onto the CPU). A weight a slice shares with the chunk's first slice of its weight set (the staging
     copies it to each) is held once.
 
     hidden [1, dim]; emb [1, d] (slice `start`'s embedding of the token before it: slice 0's of the
@@ -358,8 +381,7 @@ class DepformerStep(nn.Module):
             logits = logits - logits.max(dim=-1, keepdim=True).values
             nk = noise[k - self.start : k - self.start + ncb]
             if self.top_k is not None:
-                vals, _ = torch.topk(logits, self.top_k, dim=-1)
-                thresh = vals[:, -1:]
+                thresh = _topk_threshold(logits, self.top_k)
                 pert = torch.where(logits >= thresh, logits + nk, torch.full_like(logits, -1e4))
             else:
                 pert = logits + nk

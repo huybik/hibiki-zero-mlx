@@ -119,6 +119,9 @@ Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
 ### Lever 4 — EN+VI vocabulary pruning (`48k → ~12k`) & host int8 embeddings
 - Cuts `text_linear` from `98.3M → 24.6M` (`49 → 12 MB` at 4-bit, `−37 MB/frame`) and host mmap
   embeddings from `626 → ~405 MB` fp16 (`~200 MB` with per-row int8 dequantized on CPU).
+- **Counted, not done (2026-12-15):** the training texts use 40,075 of the 48,000 tokens, so a cut that keeps them
+  saves an estimated ~0.4 ms a frame on the A15, and ~12k drops 6.3% of the test references' tokens
+  ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)).
 
 ### Lever 5 — Shorten KV ring (`context: 3,000 → 1,500`)
 - **Measured 2026-12-14 at 750 slots:** the 4-bit QAT 3B's trunk 9.5 ms faster on the A15 (frame 100 → 89 ms hot,
@@ -174,11 +177,13 @@ your target phones:
    - **Done for 4 bits throughout (2026-12-14):** 1e-6 chosen, then 7,000 more updates frozen from 5,000; its
      best is a FLEURS dev pair of 46.06 against bf16's 47.09, its Core ML build all 369 weights exact (1.33 GiB of
      models) and level with the 6-bit build on the Mac gate ([qat-3b](../agent-memory/qat-3b.md#runs)). On the A15
-     it takes 100 ms a frame, 88 with 750 KV slots, against the 6-bit build's 130
-     ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)); the test-set gates are open.
+     it takes 100 ms a frame, 88 with 750 KV slots and 85 with the depformer's top-k counted on the Neural Engine,
+     against the 6-bit build's 130 ([qat-3b](../agent-memory/qat-3b.md#on-the-a15)); the test-set gates are open.
 4. **Step 4 — Optional vocab prune (`48k → ~12k`) + `ctx=1500`:**
    - Apply once 4-bit QAT proves clean to shave another ~37 MB/frame and ~390 MB RAM (KV + host
      embeddings) across both 3B and phone students.
+   - Measured on the 3B (2026-12-15): `ctx=750` gave 9.5 ms, the vocabulary cut under 1 ms for the tokens the data
+     uses (lever 4), so it is not done.
 5. **Step 5 — Head-to-head gate against the clean-start phone student ([Part 4](04_phone_student.md)):**
    - Compare on-phone 3B vs. `14L–18L + 9 × 1024 × 3` student across:
      - 13 test sets + `giga-heldout/short` + `yodas-en/short` + `onevoice-en` + `user5/` + repeats

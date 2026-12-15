@@ -111,6 +111,17 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   same within 20 rows. The M4 Pro runs both alike (trunk 23.1 against 23.2 ms a frame, depformer 13.0 against
   13.1): the gain is the phone's, whose frame time the weights' reads bound. Records in
   `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-export-2026-12-14/`.
+- **The release candidate is `ane4_ctx750_cnt`** (2026-12-15): `ane4_ctx750` with its depformer chunks exported again
+  with the counting top-k ([lm-npu](lm-npu.md#depformer-slices)), 108 / 108 / 40 weights exact. On the Mac gate's 40
+  rows its texts and voices are byte-identical to `ane4_ctx750`'s, `lm-depformer-0` sampled 6,000 of 6,000 tokens
+  alike on shared inputs, and slice 0's threshold on the Neural Engine equalled the exact 250th logit in 2,000 of
+  2,000 probes. The phone timed its first version (`ane4_ctx750_cnt_v1`), whose range started at each row's minimum:
+  its steps then rounded in fp16 and kept a few extra tokens in ~0.1% of random rows (none of the real ones checked);
+  it had 24–48 more ops a chunk. Dropping top-k instead (`ane4_ctx750_nok`, `depformer_top_k: null`, which Swift
+  runs) cost voice: HNR −0.19 (SE 0.19) and −0.37 (SE 0.18) dB, VI→EN speaker_sim −0.021 (SE 0.010) and chrF 49.82
+  against 52.95. Records: `export_cnt2.log`, `cnt750v2_swift_fleurs20/` (the first version's without the 2),
+  `nok750_swift_fleurs20/` in
+  `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ctx-2026-12-14/`.
 
 ## On the A15
 
@@ -126,6 +137,8 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   | 4-bit `ane4_ctx750`, hot | 89.0 / 120.2 | 46.9 / 41.2 / 0.8 | 567 MB | 37.6 |
   | 4-bit `ane4_ctx750`, rested | 87.4–88.0 / 96–114 | 45.5–45.8 / 40.0–40.2 / 1.3–2.3 | 563 MB | 34.7–35.0 |
   | `ane4_par750` (parallel 8–15, untrained), rested | 88–90 / 90–93 | 47.9 / 38.7 / 3.6 | 562 MB | 33.1–33.7 |
+  | 4-bit `ane4_ctx750`, hot (2026-12-15) | 88.7–88.9 / 99.5–106.1 | 45.6–45.8 / 40.5–40.7 / 2.4–2.6 | 561–568 MB | 37.9, 35.4 |
+  | 4-bit `ane4_ctx750_cnt` (counting top-k), hot | **84.9 / 88.0** | 47.6 / 32.9 / 3.8 | 558 MB | 37.3 |
 
 - **750 slots** (`config.json`'s `context`; the export's state, the runtimes' ring): the KV state 688 → 172 MB and
   the trunk 9.5 ms faster, with output unchanged. Speech Live resets each turn, so a turn under 60 s never slides the
@@ -139,19 +152,38 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   48.03 / 0.28 / 7.7 against 50.04 / 0.25 / 9.3. On the phone, HNR fell 1.93 dB (SE 0.44) over 9 paired turns. So no
   refit. Its export needed a fix: `lm_step` holds each codebook's output rows as their own buffer, since rows sliced
   from one fold into constants `coreml.palettize` cannot match (the check printed 362 of 362 exact once fixed).
-- In a Time Profiler, the Mimi decoder (the 6-bit release's) runs mostly on CPU kernels: 328 of its 439 Core ML
-  samples are BNNS. It runs beside the LM, off the frame's critical path.
+- **The depformer's `topk` ran on the A15's CPU** (2026-12-15), where the M4 Pro's compute plan puts it on the Neural
+  Engine. A trace (`xctrace record --instrument "Core ML" --instrument "Neural Engine"`, tables `coreml-os-signpost`
+  and `ane-hw-intervals`) showed one CPU call a slice, 16 a frame, each splitting its chunk's Neural Engine work at a
+  ~0.85 ms switch: the depformer's calls took 40.9 ms a frame for 28.8 ms on the Neural Engine. The counting top-k
+  gives one interval a chunk and no CPU call: 29.1 ms a frame (chunks 10.2 / 10.8 / 19.9 → 7.7 / 7.6 / 14.2 ms p50).
+  In the app's log its first 30 s ran at 76.8 / 84.7 ms a frame (p50 / p90; depformer 28.2, trunk 45.2) against the
+  `topk` build's 89.7 / 100.2 (41.0, 45.3). From ~30 s on it ran at 85.0 / 87.9 (depformer 33.0, trunk 47.8), as the
+  GPU's Mimi encode went 1.2 → 9.6 ms at the same moment: a state of the whole chip, not heat (the phone turned
+  "fair" only at 62 s), which the `topk` build's runs showed for 10 s at most. Whether the counting build brings it
+  on needs an ABBA pass. Over the whole session: p90 106 → 88 ms, and 0.4 s behind the input (p90 0.7) against 1.0
+  (2.5). The Neural Engine is busy ~73 ms a frame (trunk 40, depformer 27, decoder 5).
+- The Mimi decoder (the 6-bit release's) takes ~2.4 ms of CPU and two Neural Engine intervals (~5 ms) a frame; the
+  rest of its 31–42 ms call waits for the Neural Engine (a Time Profiler's 328 BNNS samples of its 439 were most of
+  its CPU, not of its time). It runs beside the LM, off the frame's critical path.
+- **The vocabulary cut is not a lever** (05_3b_on_phone.md lever 4, 2026-12-15): the training texts use 40,075 of the
+  48,000 tokens (English only 10,452, Vietnamese only 4,303, both 25,320). Kept to those and the control and byte
+  pieces (40,291) it saves an estimated ~0.4 ms a frame (by the rows' share of `text_linear`'s reads); at 24,341 ~1.1
+  ms, losing 1.7% of the test references' tokens; at the plan's ~12k (12,445) ~1.7 ms, losing 1.9% of the model's own
+  output tokens and 6.3% of the references'. `text_linear` is palettized in groups of 16 rows, so a cut also needs
+  per-row tables. Records: `/Volumes/data/hibiki-zero-evals/mac/vocab-cut-2026-12-15/`.
 - A phone with little free storage (1.5 GB of 111 GB) cannot compile the 3B for the Neural Engine after an install.
   Its loads stall or get killed, `ANECompilerService` logging a disk-writes report.
 - Records: `/Volumes/data/hibiki-zero-evals/iphone/qat4-3b-2026-12-14/` (consoles, session logs, recordings and
   voice scores in `audio/`, the run scripts in `scripts/`, a run overlapped by the user's own use of the phone in
-  `invalid/`); the Mac gates and exports in `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ctx-2026-12-14/`.
+  `invalid/`); the Mac gates and exports in `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ctx-2026-12-14/`; the
+  depformer's traces, session logs and recordings in `/Volumes/data/hibiki-zero-evals/iphone/depformer-chunks-2026-12-15/`.
 
 ## Not yet
 
-- The A15 at 88 ms a frame, still past the 80 ms frame. Next: time each depformer chunk on the phone (Speech Live
-  logs only their sum) to see where its 40 ms goes; then 3-bit FFN QAT for the trunk's 45 ms; then the vocabulary
-  cut (step 4).
-- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), `ane4_ctx750` as a release
+- The A15 at 85 ms a frame over a session (77 for the first 30 s, before the chip-wide slowdown above: an ABBA
+  pass would tell), still past the 80 ms frame. Next: 3-bit FFN QAT for the trunk's 40 ms of Neural Engine
+  time (a billed run: ask first).
+- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), `ane4_ctx750_cnt` as a release
   on the Hub for Speech Live, its frame time on the user's iPhone 18 Pro, and Neural Engine agreement
   (`npu_agree.py`, not in the repo).
