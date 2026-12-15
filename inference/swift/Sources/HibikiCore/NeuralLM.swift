@@ -51,20 +51,52 @@ final class NeuralLM {
     /// every frame adds: none for a model without the table.
     let directionRows: [[Float]]
     var direction: Int?
+    private var cachedDirection: Int?
     private let textSampler: Sampler
     private let audioSampler: Sampler
     var rng = SplitMix64(seed: UInt64.random(in: 0...UInt64.max))
+    var noiseRng: SplitMix64
     private let queue = DispatchQueue(label: "hibiki.neural-lm", qos: .userInteractive)
+    private let prepQueue = DispatchQueue(label: "hibiki.neural-lm.prep", qos: .userInteractive)
+    private let prepGroup = DispatchGroup()
     /// The trunk's inputs, rewritten each frame; `mask` changes only while the ring fills.
     let x: MLMultiArray
     let cos: MLMultiArray
     let sin: MLMultiArray
     let mask: MLMultiArray
     let slot: MLMultiArray
+    private let trunk0Provider: MLDictionaryFeatureProvider
     let ropeInvFreq: [Double]
     var embSum: [Float]
     var embRow: [Float]
     var embRows: [Int]
+    final class PreparedSource {
+        var frame = -1
+        var direction: Int?
+        var tokens: [Int] = []
+        var sum: [Float]
+        var cos: [Float16]
+        var sin: [Float16]
+
+        init(dim: Int, half: Int) {
+            sum = [Float](repeating: 0, count: dim)
+            cos = [Float16](repeating: 0, count: half)
+            sin = [Float16](repeating: 0, count: half)
+        }
+    }
+
+    var textLogits: [Float]
+    /// Next frame's source embedding sum + direction + RoPE, double-buffered by `frame & 1` so the
+    /// driving thread can write frame `t + 1` while `queue` reads frame `t` without synchronization.
+    let preparedSources: (PreparedSource, PreparedSource)
+    var nextSourceRow: [Float]
+    /// Next frame's text + early target codebook embedding sum, prepared on `prepQueue` while the
+    /// later depformer chunks run on the Neural Engine.
+    var nextTargetSum: [Float]
+    var nextTargetRow: [Float]
+    var preparedTargetFrame = -1
+    var preparedTargetText = -1
+    var preparedTargetTokens: [Int] = []
     private let text: MLMultiArray
     private(set) var frame = 0
 
@@ -100,12 +132,22 @@ final class NeuralLM {
             let values = table.withUnsafeBytes { $0.bindMemory(to: Float16.self).map(Float.init) }
             directionRows = cfg.directions.indices.map { Array(values[($0 * cfg.dim)..<(($0 + 1) * cfg.dim)]) }
             direction = 0
+            cachedDirection = 0
         }
         let d = cfg.depformerDim
         if let depformerTable {
             guard depformerTable.count == (cfg.textCard + 1) * d * MemoryLayout<Float16>.size else {
                 throw HibikiError.unsupported("lm-depformer-embeddings.bin of \(depformerTable.count) bytes")
             }
+        }
+        // A frame reads 33 rows of the mapped tables, and a row's first read waits on flash: read
+        // each file through once while the model loads to warm the OS page cache.
+        var buffer = [UInt8](repeating: 0, count: 8 << 20)
+        for name in ["lm-embeddings.bin"] + (isDepformer ? ["lm-depformer-embeddings.bin"] : []) {
+            let fd = open(try file(name).path, O_RDONLY)
+            guard fd >= 0 else { throw HibikiError.unsupported("reading \(name): errno \(errno)") }
+            defer { close(fd) }
+            while buffer.withUnsafeMutableBytes({ read(fd, $0.baseAddress, $0.count) }) > 0 {}
         }
         let sampling = cfg.lmGenConfig
         if isDepformer, sampling.temp > 0, let baked = cfg.lmCoreMLDepformerTopK, baked != sampling.topK {
@@ -164,11 +206,20 @@ final class NeuralLM {
         sin = try array([1, half], .float16)
         mask = try array([1, cfg.context], .float16)
         slot = try array([1], .int32)
+        trunk0Provider = try MLDictionaryFeatureProvider(dictionary: [
+            "x": x, "cos": cos, "sin": sin, "mask": mask, "slot": slot,
+        ])
         ropeInvFreq = (0..<half).map { exp(-log(cfg.maxPeriod) * Double($0) / Double(half)) }
         embSum = [Float](repeating: 0, count: cfg.dim)
         embRow = [Float](repeating: 0, count: cfg.dim)
         embRows = []
         embRows.reserveCapacity(1 + cfg.nQ)
+        textLogits = [Float](repeating: 0, count: cfg.textCard)
+        preparedSources = (PreparedSource(dim: cfg.dim, half: half), PreparedSource(dim: cfg.dim, half: half))
+        nextSourceRow = [Float](repeating: 0, count: cfg.dim)
+        nextTargetSum = [Float](repeating: 0, count: cfg.dim)
+        nextTargetRow = [Float](repeating: 0, count: cfg.dim)
+        noiseRng = SplitMix64(seed: rng.next())
         text = try array([1, cfg.dim], .float16)
         depformerEmb = try array([1, d], .float16)
         depformerNoise = try codebooks.map { rows in
@@ -185,7 +236,11 @@ final class NeuralLM {
     /// Empties the KV cache for a new session.
     func reset() {
         queue.sync {
+            prepGroup.wait()
             frame = 0
+            preparedSources.0.frame = -1
+            preparedSources.1.frame = -1
+            preparedTargetFrame = -1
             states = []
             states = trunks.map { $0.makeState() }
             closeMask()
@@ -199,7 +254,11 @@ final class NeuralLM {
     }
 
     func seed(_ value: UInt64) {
-        queue.sync { rng = SplitMix64(seed: value) }
+        queue.sync {
+            prepGroup.wait()
+            rng = SplitMix64(seed: value)
+            noiseRng = SplitMix64(seed: value ^ 0x9E37_79B9_7F4A_7C15)
+        }
     }
 
     /// The entry of the direction table every frame adds, by index into `cfg.directions`.
@@ -209,8 +268,19 @@ final class NeuralLM {
             precondition(
                 newValue.map(cfg.directions.indices.contains) ?? cfg.directions.isEmpty,
                 "direction \(String(describing: newValue)) of \(cfg.directions)")
-            queue.sync { direction = newValue }
+            cachedDirection = newValue
+            queue.sync {
+                direction = newValue
+                preparedSources.0.frame = -1
+                preparedSources.1.frame = -1
+            }
         }
+    }
+
+    /// Pre-sums the source audio embeddings, direction entry and RoPE tables for `nextFrame` on
+    /// the driving thread while the current frame's depformer runs on the Neural Engine.
+    func prepareNextSource(frame nextFrame: Int, source: [Int]) {
+        prepareSourceInputs(frame: nextFrame, source: source, direction: cachedDirection)
     }
 
     /// Starts the step of a frame from the previous text token and the 32 delayed audio tokens;
@@ -240,18 +310,31 @@ final class NeuralLM {
         }
         fillTrunkInputs(text: textIn, audio: audioIn)
         busy.host += lap()
+        // Overlap depformer Gumbel noise generation with the trunk's Neural Engine work (~40 ms).
+        let overlapNoise = !depformers.isEmpty && !gumbelLUT.isEmpty
+        if overlapNoise {
+            prepQueue.async(group: prepGroup) {
+                for noise in self.depformerNoise {
+                    self.fillGumbelNoise(into: noise, using: &self.noiseRng)
+                }
+            }
+        }
+        defer { prepGroup.wait() }
         var input = x
         var out: MLFeatureProvider!
-        for (trunk, state) in zip(trunks, states) {
-            out = try trunk.prediction(
-                from: MLDictionaryFeatureProvider(dictionary: [
+        for (i, (trunk, state)) in zip(trunks, states).enumerated() {
+            let provider = i == 0
+                ? trunk0Provider
+                : try MLDictionaryFeatureProvider(dictionary: [
                     "x": input, "cos": cos, "sin": sin, "mask": mask, "slot": slot,
-                ]), using: state)
+                ])
+            out = try trunk.prediction(from: provider, using: state)
             if trunk !== trunks.last { input = out.featureValue(for: "residual")!.multiArrayValue! }
         }
         busy.trunk += lap()
         let hidden = out.featureValue(for: "hidden")!.multiArrayValue!
-        let textToken = textSampler(rows(out.featureValue(for: "text_logits")!.multiArrayValue!)[0], using: &rng)
+        readRow(0, of: out.featureValue(for: "text_logits")!.multiArrayValue!, into: &textLogits)
+        let textToken = textSampler(textLogits, using: &rng)
         var audioTokens: [Int] = []
         if let heads {
             copyRow(textToken, of: tables, width: cfg.dim, into: text)
@@ -265,20 +348,49 @@ final class NeuralLM {
         }
         if !depformers.isEmpty {
             copyRow(textToken, of: depformerTable!, width: cfg.depformerDim, into: depformerEmb)
-            if !gumbelLUT.isEmpty { depformerNoise.forEach(fillGumbelNoise) }
+            if overlapNoise { prepGroup.wait() }
             busy.host += lap()
+            // While the depformer chunks run on the Neural Engine, pre-sum the next frame's text
+            // and early target codebook rows into `nextTargetSum` on `prepQueue`.
+            let nextFrame = frame + 1
+            let delays = cfg.audioDelays
+            let padToken = cfg.audioPaddingToken
+            let curFrame = frame
+            preparedTargetFrame = -1
+            if depformers.count > 1 {
+                prepQueue.async(group: prepGroup) {
+                    self.startTargetPrefetch(text: textToken)
+                }
+            }
+            var prefetched: [Int] = []
             var features: [String: Any] = ["hidden": hidden, "emb": depformerEmb]
-            for (depformer, noise) in zip(depformers, depformerNoise) {
+            for (chunkIdx, (depformer, noise)) in zip(depformers, depformerNoise).enumerated() {
                 features["noise"] = noise
                 let out = try depformer.prediction(from: MLDictionaryFeatureProvider(dictionary: features))
-                audioTokens += readTokens(out.featureValue(for: "tokens")!.multiArrayValue!, count: noise.shape[0].intValue)
-                if depformer !== depformers.last {
+                let cbStart = audioTokens.count
+                let chunkTokens = readTokens(
+                    out.featureValue(for: "tokens")!.multiArrayValue!, count: noise.shape[0].intValue)
+                audioTokens += chunkTokens
+                if chunkIdx < depformers.count - 1 {
+                    let nextTokens = chunkTokens.enumerated().map { offset, tok in
+                        curFrame >= delays[cbStart + offset] ? tok : padToken
+                    }
+                    prefetched += nextTokens
+                    prepQueue.async(group: prepGroup) {
+                        self.addTargetPrefetch(codebookStart: cbStart, tokens: nextTokens)
+                    }
                     features = [
                         "hidden": hidden, "emb": out.featureValue(for: "next_emb")!.multiArrayValue!,
                         "keys": out.featureValue(for: "new_keys")!.multiArrayValue!,
                         "values": out.featureValue(for: "new_values")!.multiArrayValue!,
                     ]
                 }
+            }
+            if depformers.count > 1 {
+                prepGroup.wait()
+                preparedTargetFrame = nextFrame
+                preparedTargetText = textToken
+                preparedTargetTokens = prefetched
             }
             busy.heads += lap()
         }

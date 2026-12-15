@@ -57,20 +57,52 @@ final class NeuralLM: FrameLM {
     /// every frame adds: none for a model without the table.
     private let directionRows: [[Float]]
     private var direction: Int?
+    private var cachedDirection: Int?
     private let textSampler: Sampler
     private let audioSampler: Sampler
     private var rng = SplitMix64(seed: UInt64.random(in: 0...UInt64.max))
+    private var noiseRng: SplitMix64
     private let queue = DispatchQueue(label: "hibiki.neural-lm", qos: .userInteractive)
+    private let prepQueue = DispatchQueue(label: "hibiki.neural-lm.prep", qos: .userInteractive)
+    private let prepGroup = DispatchGroup()
     /// The trunk's inputs, rewritten each frame; `mask` changes only while the ring fills.
     private let x: MLMultiArray
     private let cos: MLMultiArray
     private let sin: MLMultiArray
     private let mask: MLMultiArray
     private let slot: MLMultiArray
+    private let trunk0Provider: MLDictionaryFeatureProvider
     private let ropeInvFreq: [Double]
     private var embSum: [Float]
     private var embRow: [Float]
     private var embRows: [Int]
+    private final class PreparedSource {
+        var frame = -1
+        var direction: Int?
+        var tokens: [Int] = []
+        var sum: [Float]
+        var cos: [Float16]
+        var sin: [Float16]
+
+        init(dim: Int, half: Int) {
+            sum = [Float](repeating: 0, count: dim)
+            cos = [Float16](repeating: 0, count: half)
+            sin = [Float16](repeating: 0, count: half)
+        }
+    }
+
+    private var textLogits: [Float]
+    /// Next frame's source embedding sum + direction + RoPE, double-buffered by `frame & 1` so the
+    /// driving thread can write frame `t + 1` while `queue` reads frame `t` without synchronization.
+    private let preparedSources: (PreparedSource, PreparedSource)
+    private var nextSourceRow: [Float]
+    /// Next frame's text + early target codebook embedding sum, prepared on `prepQueue` while the
+    /// later depformer chunks run on the Neural Engine.
+    private var nextTargetSum: [Float]
+    private var nextTargetRow: [Float]
+    private var preparedTargetFrame = -1
+    private var preparedTargetText = -1
+    private var preparedTargetTokens: [Int] = []
     private let text: MLMultiArray
     private var frame = 0
 
@@ -119,6 +151,7 @@ final class NeuralLM: FrameLM {
             let values = table.withUnsafeBytes { $0.bindMemory(to: Float16.self).map(Float.init) }
             directionRows = cfg.directions.indices.map { Array(values[($0 * cfg.dim)..<(($0 + 1) * cfg.dim)]) }
             direction = 0
+            cachedDirection = 0
         }
         let d = cfg.depformerDim, headDim = cfg.depformerDim / cfg.depformerNumHeads
         if let sliceTables {
@@ -204,11 +237,20 @@ final class NeuralLM: FrameLM {
         sin = try array([1, half], .float16)
         mask = try array([1, cfg.context], .float16)
         slot = try array([1], .int32)
+        trunk0Provider = try MLDictionaryFeatureProvider(dictionary: [
+            "x": x, "cos": cos, "sin": sin, "mask": mask, "slot": slot,
+        ])
         ropeInvFreq = (0..<half).map { exp(-log(cfg.maxPeriod) * Double($0) / Double(half)) }
         embSum = [Float](repeating: 0, count: cfg.dim)
         embRow = [Float](repeating: 0, count: cfg.dim)
         embRows = []
         embRows.reserveCapacity(1 + cfg.nQ)
+        textLogits = [Float](repeating: 0, count: cfg.textCard)
+        preparedSources = (PreparedSource(dim: cfg.dim, half: half), PreparedSource(dim: cfg.dim, half: half))
+        nextSourceRow = [Float](repeating: 0, count: cfg.dim)
+        nextTargetSum = [Float](repeating: 0, count: cfg.dim)
+        nextTargetRow = [Float](repeating: 0, count: cfg.dim)
+        noiseRng = SplitMix64(seed: rng.next())
         text = try array([1, cfg.dim], .float16)
         sliceEmb = try array([1, d], .float16)
         past = try (1..<max(slices.count, 1)).map { k in
@@ -236,7 +278,11 @@ final class NeuralLM: FrameLM {
 
     func reset() {
         queue.sync {
+            prepGroup.wait()
             frame = 0
+            preparedSources.0.frame = -1
+            preparedSources.1.frame = -1
+            preparedTargetFrame = -1
             states = []
             states = trunks.map { $0.makeState() }
             closeMask()
@@ -250,7 +296,11 @@ final class NeuralLM: FrameLM {
     }
 
     func seed(_ value: UInt64) {
-        queue.sync { rng = SplitMix64(seed: value) }
+        queue.sync {
+            prepGroup.wait()
+            rng = SplitMix64(seed: value)
+            noiseRng = SplitMix64(seed: value ^ 0x9E37_79B9_7F4A_7C15)
+        }
     }
 
     /// The entry of the direction table every frame adds, by index into `cfg.directions`.
@@ -260,8 +310,50 @@ final class NeuralLM: FrameLM {
             precondition(
                 newValue.map(cfg.directions.indices.contains) ?? cfg.directions.isEmpty,
                 "direction \(String(describing: newValue)) of \(cfg.directions)")
-            queue.sync { direction = newValue }
+            cachedDirection = newValue
+            queue.sync {
+                direction = newValue
+                preparedSources.0.frame = -1
+                preparedSources.1.frame = -1
+            }
         }
+    }
+
+    private func preparedSourceSlot(for frame: Int) -> PreparedSource {
+        (frame & 1) == 0 ? preparedSources.0 : preparedSources.1
+    }
+
+    /// Pre-sums the source audio embeddings, direction entry and RoPE tables for `nextFrame` on
+    /// the driving thread while the current frame's step runs on the Neural Engine.
+    func prepareNextSource(frame nextFrame: Int, source: [Int]) {
+        let dim = cfg.dim
+        let sourceQ = cfg.nQ - cfg.depQ
+        precondition(source.count == sourceQ)
+        let slot = preparedSourceSlot(for: nextFrame)
+        vDSP_vclr(&slot.sum, 1, vDSP_Length(dim))
+        var rows: [Int] = []
+        rows.reserveCapacity(sourceQ)
+        for (j, token) in source.enumerated() {
+            precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
+            rows.append(cfg.textCard + 1 + (cfg.depQ + j) * (cfg.card + 1) + token)
+        }
+        addTableRows(rows, into: &slot.sum, scratch: &nextSourceRow)
+        let dir = cachedDirection
+        if let dir {
+            slot.sum.withUnsafeMutableBufferPointer { s in
+                vDSP_vadd(s.baseAddress!, 1, directionRows[dir], 1, s.baseAddress!, 1, vDSP_Length(dim))
+            }
+        }
+        let half = ropeInvFreq.count
+        let t = Double(nextFrame)
+        for i in 0..<half {
+            let angle = t * ropeInvFreq[i]
+            slot.cos[i] = Float16(Foundation.cos(angle))
+            slot.sin[i] = Float16(Foundation.sin(angle))
+        }
+        slot.direction = dir
+        slot.tokens = source
+        slot.frame = nextFrame
     }
 
     func start(text: Int, audio: [Int]) -> () throws -> LMStep {
@@ -289,18 +381,30 @@ final class NeuralLM: FrameLM {
         }
         fillTrunkInputs(text: textIn, audio: audioIn)
         busy.host += lap()
+        let overlapNoise = !depformers.isEmpty && !gumbelLUT.isEmpty
+        if overlapNoise {
+            prepQueue.async(group: prepGroup) {
+                for noise in self.depformerNoise {
+                    self.fillGumbelNoise(into: noise, using: &self.noiseRng)
+                }
+            }
+        }
+        defer { prepGroup.wait() }
         var input = x
         var out: MLFeatureProvider!
-        for (trunk, state) in zip(trunks, states) {
-            out = try trunk.prediction(
-                from: MLDictionaryFeatureProvider(dictionary: [
+        for (i, (trunk, state)) in zip(trunks, states).enumerated() {
+            let provider = i == 0
+                ? trunk0Provider
+                : try MLDictionaryFeatureProvider(dictionary: [
                     "x": input, "cos": cos, "sin": sin, "mask": mask, "slot": slot,
-                ]), using: state)
+                ])
+            out = try trunk.prediction(from: provider, using: state)
             if trunk !== trunks.last { input = out.featureValue(for: "residual")!.multiArrayValue! }
         }
         busy.trunk += lap()
         let hidden = out.featureValue(for: "hidden")!.multiArrayValue!
-        let textToken = textSampler(rows(out.featureValue(for: "text_logits")!.multiArrayValue!)[0], using: &rng)
+        readRow(0, of: out.featureValue(for: "text_logits")!.multiArrayValue!, into: &textLogits)
+        let textToken = textSampler(textLogits, using: &rng)
         var audioTokens: [Int] = []
         if let heads {
             copyRow(textToken, of: tables, width: cfg.dim, into: text)
@@ -314,20 +418,47 @@ final class NeuralLM: FrameLM {
         }
         if !depformers.isEmpty {
             copyRow(textToken, of: sliceTables!, width: cfg.depformerDim, into: sliceEmb)
-            if !gumbelLUT.isEmpty { depformerNoise.forEach(fillGumbelNoise) }
+            if overlapNoise { prepGroup.wait() }
             busy.host += lap()
+            let nextFrame = frame + 1
+            let delays = cfg.audioDelays
+            let padToken = cfg.audioPaddingToken
+            let curFrame = frame
+            preparedTargetFrame = -1
+            if depformers.count > 1 {
+                prepQueue.async(group: prepGroup) {
+                    self.startTargetPrefetch(text: textToken)
+                }
+            }
+            var prefetched: [Int] = []
             var features: [String: Any] = ["hidden": hidden, "emb": sliceEmb]
-            for (depformer, noise) in zip(depformers, depformerNoise) {
+            for (chunkIdx, (depformer, noise)) in zip(depformers, depformerNoise).enumerated() {
                 features["noise"] = noise
                 let out = try depformer.prediction(from: MLDictionaryFeatureProvider(dictionary: features))
-                audioTokens += readTokens(out.featureValue(for: "tokens")!.multiArrayValue!, count: noise.shape[0].intValue)
-                if depformer !== depformers.last {
+                let cbStart = audioTokens.count
+                let chunkTokens = readTokens(
+                    out.featureValue(for: "tokens")!.multiArrayValue!, count: noise.shape[0].intValue)
+                audioTokens += chunkTokens
+                if chunkIdx < depformers.count - 1 {
+                    let nextTokens = chunkTokens.enumerated().map { offset, tok in
+                        curFrame >= delays[cbStart + offset] ? tok : padToken
+                    }
+                    prefetched += nextTokens
+                    prepQueue.async(group: prepGroup) {
+                        self.addTargetPrefetch(codebookStart: cbStart, tokens: nextTokens)
+                    }
                     features = [
                         "hidden": hidden, "emb": out.featureValue(for: "next_emb")!.multiArrayValue!,
                         "keys": out.featureValue(for: "new_keys")!.multiArrayValue!,
                         "values": out.featureValue(for: "new_values")!.multiArrayValue!,
                     ]
                 }
+            }
+            if depformers.count > 1 {
+                prepGroup.wait()
+                preparedTargetFrame = nextFrame
+                preparedTargetText = textToken
+                preparedTargetTokens = prefetched
             }
             busy.heads += lap()
         }
@@ -373,29 +504,20 @@ final class NeuralLM: FrameLM {
         }
     }
 
-    /// The summed input embeddings (and the direction's entry), the RoPE tables of this frame's position, its cache slot,
-    /// and the slot it writes unmasked while the ring fills.
-    private func fillTrunkInputs(text textIn: Int, audio: [Int]) {
+    /// Adds the fp16 table rows at `rowIndices` into `sum` (fp32), using `scratch` (fp32).
+    private func addTableRows(_ rowIndices: [Int], into sum: inout [Float], scratch: inout [Float]) {
+        guard !rowIndices.isEmpty else { return }
         let dim = cfg.dim
-        precondition(textIn >= 0 && textIn <= cfg.textCard, "text token \(textIn)")
-        embRows.removeAll(keepingCapacity: true)
-        embRows.append(textIn)
-        for (q, token) in audio.enumerated() {
-            precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
-            embRows.append(cfg.textCard + 1 + q * (cfg.card + 1) + token)
-        }
-        // Summed in fp32 (Accelerate), as fp16 rows from the table.
-        vDSP_vclr(&embSum, 1, vDSP_Length(dim))
         tables.withUnsafeBytes { raw in
             let base = raw.baseAddress!
-            embRow.withUnsafeMutableBytes { dst in
+            scratch.withUnsafeMutableBytes { dst in
                 var out = vImage_Buffer(
                     data: dst.baseAddress!, height: 1, width: vImagePixelCount(dim),
                     rowBytes: dim * 4)
                 let rowPtr = dst.baseAddress!.assumingMemoryBound(to: Float.self)
-                embSum.withUnsafeMutableBufferPointer { s in
+                sum.withUnsafeMutableBufferPointer { s in
                     let sumPtr = s.baseAddress!
-                    for index in embRows {
+                    for index in rowIndices {
                         var src = vImage_Buffer(
                             data: UnsafeMutableRawPointer(mutating: base + index * dim * 2),
                             height: 1, width: vImagePixelCount(dim), rowBytes: dim * 2)
@@ -405,9 +527,80 @@ final class NeuralLM: FrameLM {
                 }
             }
         }
-        if let direction {
-            embSum.withUnsafeMutableBufferPointer { s in
-                vDSP_vadd(s.baseAddress!, 1, directionRows[direction], 1, s.baseAddress!, 1, vDSP_Length(dim))
+    }
+
+    private func startTargetPrefetch(text textToken: Int) {
+        let dim = cfg.dim
+        precondition(textToken >= 0 && textToken <= cfg.textCard, "text token \(textToken)")
+        vDSP_vclr(&nextTargetSum, 1, vDSP_Length(dim))
+        addTableRows([textToken], into: &nextTargetSum, scratch: &nextTargetRow)
+    }
+
+    private func addTargetPrefetch(codebookStart: Int, tokens: [Int]) {
+        var rows: [Int] = []
+        rows.reserveCapacity(tokens.count)
+        for (offset, token) in tokens.enumerated() {
+            precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
+            rows.append(cfg.textCard + 1 + (codebookStart + offset) * (cfg.card + 1) + token)
+        }
+        addTableRows(rows, into: &nextTargetSum, scratch: &nextTargetRow)
+    }
+
+    /// The summed input embeddings (and the direction's entry), the RoPE tables of this frame's position, its cache slot,
+    /// and the slot it writes unmasked while the ring fills.
+    private func fillTrunkInputs(text textIn: Int, audio: [Int]) {
+        let dim = cfg.dim
+        precondition(textIn >= 0 && textIn <= cfg.textCard, "text token \(textIn)")
+        let prepared = preparedSourceSlot(for: frame)
+        let sourceMatched =
+            prepared.frame == frame
+            && prepared.direction == direction
+            && prepared.tokens.count == cfg.nQ - cfg.depQ
+            && (0..<prepared.tokens.count).allSatisfy { prepared.tokens[$0] == audio[cfg.depQ + $0] }
+        let targetMatched =
+            sourceMatched
+            && preparedTargetFrame == frame
+            && preparedTargetText == textIn
+            && preparedTargetTokens.count <= cfg.depQ
+            && (0..<preparedTargetTokens.count).allSatisfy { preparedTargetTokens[$0] == audio[$0] }
+
+        embRows.removeAll(keepingCapacity: true)
+        if sourceMatched {
+            embSum.withUnsafeMutableBufferPointer { dst in
+                prepared.sum.withUnsafeBufferPointer { src in
+                    dst.baseAddress!.update(from: src.baseAddress!, count: dim)
+                }
+            }
+            if targetMatched {
+                embSum.withUnsafeMutableBufferPointer { s in
+                    vDSP_vadd(s.baseAddress!, 1, nextTargetSum, 1, s.baseAddress!, 1, vDSP_Length(dim))
+                }
+                for q in preparedTargetTokens.count..<cfg.depQ {
+                    let token = audio[q]
+                    precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
+                    embRows.append(cfg.textCard + 1 + q * (cfg.card + 1) + token)
+                }
+            } else {
+                embRows.append(textIn)
+                for q in 0..<cfg.depQ {
+                    let token = audio[q]
+                    precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
+                    embRows.append(cfg.textCard + 1 + q * (cfg.card + 1) + token)
+                }
+            }
+            addTableRows(embRows, into: &embSum, scratch: &embRow)
+        } else {
+            embRows.append(textIn)
+            for (q, token) in audio.enumerated() {
+                precondition(token >= 0 && token <= cfg.card, "audio token \(token)")
+                embRows.append(cfg.textCard + 1 + q * (cfg.card + 1) + token)
+            }
+            vDSP_vclr(&embSum, 1, vDSP_Length(dim))
+            addTableRows(embRows, into: &embSum, scratch: &embRow)
+            if let direction {
+                embSum.withUnsafeMutableBufferPointer { s in
+                    vDSP_vadd(s.baseAddress!, 1, directionRows[direction], 1, s.baseAddress!, 1, vDSP_Length(dim))
+                }
             }
         }
         embSum.withUnsafeMutableBytes { src in
@@ -421,12 +614,17 @@ final class NeuralLM: FrameLM {
         let half = cos.count
         let c = cos.dataPointer.bindMemory(to: Float16.self, capacity: half)
         let s = sin.dataPointer.bindMemory(to: Float16.self, capacity: half)
-        let t = Double(frame)
-        for i in 0..<half {
-            // Positions grow without bound; the angle is computed in Double.
-            let angle = t * ropeInvFreq[i]
-            c[i] = Float16(Foundation.cos(angle))
-            s[i] = Float16(Foundation.sin(angle))
+        if sourceMatched {
+            prepared.cos.withUnsafeBufferPointer { c.update(from: $0.baseAddress!, count: half) }
+            prepared.sin.withUnsafeBufferPointer { s.update(from: $0.baseAddress!, count: half) }
+        } else {
+            let t = Double(frame)
+            for i in 0..<half {
+                // Positions grow without bound; the angle is computed in Double.
+                let angle = t * ropeInvFreq[i]
+                c[i] = Float16(Foundation.cos(angle))
+                s[i] = Float16(Foundation.sin(angle))
+            }
         }
         slot.dataPointer.bindMemory(to: Int32.self, capacity: 1)[0] = Int32(frame % cfg.context)
         if frame < cfg.context {
@@ -444,7 +642,7 @@ final class NeuralLM: FrameLM {
     }
 
     /// Fills `noise` [dep_q, card] fp16 with i.i.d. `temp * Gumbel(0, 1)` from `gumbelLUT`.
-    private func fillGumbelNoise(into noise: MLMultiArray) {
+    private func fillGumbelNoise(into noise: MLMultiArray, using rng: inout SplitMix64) {
         let n = noise.count
         let dst = noise.dataPointer.bindMemory(to: Float16.self, capacity: n)
         gumbelLUT.withUnsafeBufferPointer { lut in
@@ -461,6 +659,30 @@ final class NeuralLM: FrameLM {
             while i < n {
                 dst[i] = table[Int(rng.next() & 0xFFFF)]
                 i += 1
+            }
+        }
+    }
+
+    /// Reads row `row` of a 2-D fp16 Core ML output into a preallocated `dst` buffer.
+    private func readRow(_ row: Int, of array: MLMultiArray, into dst: inout [Float]) {
+        let shape = array.shape.map(\.intValue)
+        let strides = array.strides.map(\.intValue)
+        precondition(shape.count == 2 && array.dataType == .float16 && row < shape[0] && dst.count == shape[1])
+        let width = shape[1]
+        array.withUnsafeBufferPointer(ofType: Float16.self) { values in
+            dst.withUnsafeMutableBufferPointer { out in
+                let base = values.baseAddress! + row * strides[0]
+                if strides[1] == 1 {
+                    var src = vImage_Buffer(
+                        data: UnsafeMutableRawPointer(mutating: base),
+                        height: 1, width: vImagePixelCount(width), rowBytes: width * 2)
+                    var dest = vImage_Buffer(
+                        data: out.baseAddress!,
+                        height: 1, width: vImagePixelCount(width), rowBytes: width * 4)
+                    vImageConvert_Planar16FtoPlanarF(&src, &dest, 0)
+                } else {
+                    for c in 0..<width { out[c] = Float(base[c * strides[1]]) }
+                }
             }
         }
     }

@@ -16,14 +16,15 @@
 // --direction vi-en|en-vi: the way to translate, required by a model with the direction table
 // (`lm_coreml.direction`) and refused by one that takes it from the speech.
 
+import CoreML
 import Foundation
 import HibikiCore
 
 let usage = """
     usage: hibiki translate INPUT [--model DIR] [--out OUT.wav] [--seed N]
-                            [--lm-units ane|gpu|cpu|all] [--direction vi-en|en-vi]
+                            [--lm-units ane|gpu|cpu|all] [--decoder-units ane|gpu|cpu|all] [--direction vi-en|en-vi]
            hibiki bench INPUT [--model DIR] [--minutes M] [--unpaced] [--out BASE]
-                        [--lm-units ane|gpu|cpu|all] [--direction vi-en|en-vi]
+                        [--lm-units ane|gpu|cpu|all] [--decoder-units ane|gpu|cpu|all] [--direction vi-en|en-vi]
 
     """
 // Frames after the input, the source EOS frame included: training's evaluation generates its
@@ -50,6 +51,10 @@ let stem = input.deletingPathExtension().lastPathComponent
 let seed = number("--seed", default: UInt64(299_792_458))
 let minutes = number("--minutes", default: 10.0)
 guard let lmUnits = Translator.lmComputeUnitNames[option("--lm-units") ?? "ane"] else { fail() }
+let decoderUnits = option("--decoder-units").map { name -> MLComputeUnits in
+    guard let u = Translator.lmComputeUnitNames[name] else { fail() }
+    return u
+}
 
 func translate(_ translator: Translator, _ pcm: [Float]) throws {
     let output = URL(fileURLWithPath: option("--out") ?? "translations/\(stem)_swift.wav")
@@ -131,7 +136,7 @@ do {
     let translator = try Translator(
         directory: URL(
             fileURLWithPath: option("--model") ?? "weights/student_slices14/pal6_snap6_ane6f"),
-        lmComputeUnits: lmUnits)
+        lmComputeUnits: lmUnits, decoderComputeUnits: decoderUnits)
     let direction = option("--direction")
     guard (direction == nil) == translator.config.directions.isEmpty,
         direction.map(translator.config.directions.contains) ?? true

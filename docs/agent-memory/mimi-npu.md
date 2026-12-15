@@ -56,8 +56,11 @@ mimi_step.py (PyTorch, fp32 exact) ─► export_mimi_coreml.py ─► mimi-deco
   unchanged (the LM never sees decoded audio).
 - A15 (iPhone 13 Pro Max), 10 paced minutes beside an MLX LM on the GPU: the decoder costs 6.9
   ms a frame (4.2 in 2-frame calls), the same hot as cold, against 15–17 ms for the MLX decoder
-  on the CPU ([swift-runtime](swift-runtime.md#device-test)). Beside the Core ML LM it shares the
-  Neural Engine, so it waits behind the LM's frame ([lm-npu](lm-npu.md#speed)).
+  on the CPU ([swift-runtime](swift-runtime.md#device-test)). Beside the Core ML LM on the Neural
+  Engine it serialized on the Neural Engine (~5 ms/frame of ANE time directly in front of the
+  trunk), so `Translator` now defaults `NeuralDecoder` to `.cpuAndGPU` when the LM runs on
+  `.cpuAndNeuralEngine` (M4 Pro: 6.1 ms, 56.9 dB SNR vs fp32 against 42.8 dB on the ANE, zero ANE
+  blocking; `--decoder-units` overrides).
 - Core ML returns autoreleased objects; on the bench's thread, which has no run loop, they piled
   up until it ended (1.6 MB a minute on the phone). `NeuralDecoder.decode` runs each call in an
   `autoreleasepool`.

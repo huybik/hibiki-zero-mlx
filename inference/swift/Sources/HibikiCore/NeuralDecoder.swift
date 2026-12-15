@@ -28,9 +28,9 @@ final class NeuralDecoder {
     /// Transformer steps run this session, two per frame.
     private var offset = 0
 
-    init(url: URL) throws {
+    init(url: URL, computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws {
         let config = MLModelConfiguration()
-        config.computeUnits = .cpuAndNeuralEngine
+        config.computeUnits = computeUnits
         model = try MLModel(contentsOf: url, configuration: config)
         let shapes = model.modelDescription.inputDescriptionsByName.compactMapValues {
             $0.multiArrayConstraint?.shape.map(\.intValue)

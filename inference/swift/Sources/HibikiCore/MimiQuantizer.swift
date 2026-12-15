@@ -35,7 +35,11 @@ class EuclideanCodebook: Module {
         let clusterUsage = maximum(self._clusterUsage.wrappedValue, self.epsilon)[0..., .newAxis]
         self._embedding = self._embeddingSum.wrappedValue / clusterUsage
         self._c2 = self._embedding.square().sum(axis: -1) / 2
-        return self
+        // Coding reads only these two: drop the sums they come from (2 MB a codebook).
+        eval(self._embedding, self._c2)
+        return try super.update(
+            parameters: .unflattened(["embedding_sum": MLXArray.zeros([0, dim], dtype: .float32)]),
+            verify: .none)
     }
 
     func encode(_ x: MLXArray) -> MLXArray {
