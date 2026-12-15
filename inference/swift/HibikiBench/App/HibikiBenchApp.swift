@@ -60,9 +60,22 @@ final class BenchRun: ObservableObject {
             fail("error: --lm-units \(unitsName): one of ane, gpu, cpu, all")
             return
         }
+        let decoderUnitsName = args.firstIndex(of: "--decoder-units")
+            .flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        let decoderUnits: MLComputeUnits?
+        if let decoderUnitsName {
+            guard let u = Translator.lmComputeUnitNames[decoderUnitsName] else {
+                fail("error: --decoder-units \(decoderUnitsName): one of ane, gpu, cpu, all")
+                return
+            }
+            decoderUnits = u
+        } else {
+            decoderUnits = nil
+        }
         let thread = Thread { [weak self] in
             Self.bench(
-                model: model, clip: clip, minutes: minutes, paced: paced, units: units
+                model: model, clip: clip, minutes: minutes, paced: paced, units: units,
+                decoderUnits: decoderUnits
             ) { line in
                 print(line)
                 fflush(stdout)
@@ -81,6 +94,7 @@ final class BenchRun: ObservableObject {
 
     nonisolated private static func bench(
         model: String, clip: String, minutes: Double, paced: Bool, units: MLComputeUnits,
+        decoderUnits: MLComputeUnits?,
         say: @escaping (String) -> Void
     ) {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -89,7 +103,7 @@ final class BenchRun: ObservableObject {
             // Freed MLX buffers count toward the app's memory limit; keep few of them.
             let translator = try Translator(
                 directory: docs.appending(path: model), cacheLimit: 256 << 20,
-                lmComputeUnits: units)
+                lmComputeUnits: units, decoderComputeUnits: decoderUnits)
             let clip = try Audio.read(docs.appending(path: clip))
             say(String(format: "loaded; footprint %.0f MB", Bench.footprintMB()))
             say("running \(minutes) min, " + (paced ? "paced at 12.5 frames/s" : "unpaced"))

@@ -203,6 +203,14 @@ extension Mimi {
             weights[key] = weight
         }
         try model.update(parameters: ModuleParameters.unflattened(weights), verify: [.all])
+        if !cpu {
+            // Quantize the 8-layer encoder transformer's linears to 8-bit affine (101 -> ~28 MB)
+            // via fused `QuantizedLinear` while keeping activations in fp32, cutting GPU DRAM
+            // contention with the Neural Engine's trunk on phones.
+            quantize(model: model.encoderTransformer) { _, module in
+                module is Quantizable ? (64, 8, .affine) : nil
+            }
+        }
         eval(model)
         return model
     }

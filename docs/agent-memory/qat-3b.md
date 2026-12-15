@@ -179,6 +179,18 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   `invalid/`); the Mac gates and exports in `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ctx-2026-12-14/`; the
   depformer's traces, session logs and recordings in `/Volumes/data/hibiki-zero-evals/iphone/depformer-chunks-2026-12-15/`.
 
+- **Runtime bottlenecks isolated from the `vi_cnt` trace and fixed in Swift** (2026-12-15):
+  `vi_cnt.ane-hw-intervals.xml` showed all five LM chunks are LPDDR4X-bound at 31–34 GB/s (1,965
+  MB total ≈ 59.2 ms ANE). `lm-trunk-0` took 22.6 ms against `lm-trunk-1`'s 17.4 ms despite being
+  smaller because Mimi's GPU encoder read 190 MB of fp32 weights concurrently (at warmup step 0,
+  when shader compile delayed the GPU encode into `lm-trunk-1`, `trunk-0` dropped to 18.1 ms /
+  15.7 ms min while `trunk-1` jumped to 24.8 ms); `mimi-decoder` stole another 4.9–5.6 ms of
+  serialized ANE time right ahead of the trunk; and `lmHost` added 3.8 ms. Moving `NeuralDecoder`
+  to `.cpuAndGPU` beside an ANE LM, quantizing Mimi's GPU `encoderTransformer` to 8-bit affine
+  (−72.5 MB/frame GPU DRAM), and overlapping `NeuralLM`'s host prep cut M4 Pro `lmHost` 5.4 → 0.1
+  ms and unpaced frame p50 to 28.6 ms ([swift-runtime](swift-runtime.md#mimis-encoder)).
+  On-device A15 timing pending reconnect / phone lock release.
+
 ## Not yet
 
 - The A15 at 85 ms a frame over a session (77 for the first 30 s, before the chip-wide slowdown above: an ABBA

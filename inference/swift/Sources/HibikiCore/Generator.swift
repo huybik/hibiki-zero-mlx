@@ -83,6 +83,14 @@ final class Generator {
         precondition(pending.frame == t, "finishing step \(pending.frame) at frame \(t)")
         precondition(source.count == cfg.nQ - cfg.depQ)
         for (j, code) in source.enumerated() { ring[slot(t)][1 + cfg.depQ + j] = code }
+        // While step `t` is still running on the Neural Engine, pre-sum step `t + 1`'s source
+        // embeddings, direction entry and RoPE tables on this driving thread.
+        let nextT = t + 1
+        let nextSource = (cfg.depQ..<cfg.nQ).map { cb in
+            let srcFrame = nextT - 1 - delays[cb]
+            return srcFrame >= 0 ? read(srcFrame, 1 + cb) : cfg.audioPaddingToken
+        }
+        lm.prepareNextSource(frame: nextT, source: nextSource)
 
         let step = try pending.wait()
         let (text, audio) = (step.text, step.audio)

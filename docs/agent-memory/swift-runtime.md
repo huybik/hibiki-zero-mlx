@@ -131,7 +131,27 @@ comes out after its text; `flush` returns the audio and text left when the input
   `/Volumes/data/hibiki-zero-evals/mac/mimi-fp16/`): full fp16 (653 vs 797 MB, frame p50 14.0 vs
   16.7 ms) and mixed (`encoder_transformer` + `downsample` fp16: 737 MB, 14.4 ms) both dropped
   20×2 FLEURS dev chrF and EN→VI EOS (fp32 **43.51**, EOS 7/6 vs mixed 41.67, EOS 7/2 and fp16
-  41.81, EOS 5/**0**); kept fp32.
+  41.81, EOS 5/**0**); kept fp32 activations.
+- **8-bit GPU `encoder_transformer` weights with fp32 activations** (2026-12-15): `Mimi.load`
+  quantizes `encoderTransformer` linears to 8-bit affine (`groupSize: 64`) via MLX's fused
+  `QuantizedLinear` (`100.8 → 28.3 MB`, cutting GPU DRAM reads by 72.5 MB/frame without temporary
+  dequant buffers; `MimiQuantizer` also drops `embedding_sum` after computing codebooks).
+  SEANet convs and codebooks stay fp32 (storing them in fp16 and casting per frame doubled GPU
+  DRAM traffic and grew `mlxCacheMB` to 152 MB, while 8-bit SEANet convs dropped cb8–15 code
+  match to 73.8%). On 400 frames of `leon.wav`, codes match fp32 on 99.75% (cb0) and 99.16%
+  (all 16); on the 20×2 FLEURS dev Mac gate (`ane4_ctx750_cnt`, `--direction`), VI→EN 50.43 chrF
+  (paired vs fp32 under the same RNG: −1.77, SE 1.72), EN→VI 50.28, EOS 20/20 both ways,
+  `health=pass`; `MLX active` drops 223 → 154 MB.
+- **Decoder off the Neural Engine beside an ANE LM, and overlapped LM host prep** (2026-12-15):
+  `Translator` defaults `NeuralDecoder` to `.cpuAndGPU` when the Core ML LM runs on
+  `.cpuAndNeuralEngine` (overridable via `decoderComputeUnits` / `--decoder-units`), eliminating
+  ANE serialization behind the LM while raising decoder SNR from 42.8 → 56.9 dB vs fp32.
+  `NeuralLM` overlaps Gumbel noise generation on `prepQueue` with the trunk, double-buffers
+  next-frame source embedding + direction + RoPE preparation on the driving thread (`frame & 1`)
+  and target embedding prefetch on `prepQueue` across depformer chunks, reuses `trunk0Provider`
+  and `textLogits` (`vImageConvert_Planar16FtoPlanarF`), and warms the page cache for the mapped
+  `.bin` tables at load. On M4 Pro (`ane4_ctx750_cnt`, unpaced): `lmHost` 5.4 → 0.1 ms, frame
+  p50 / p90 / p99 28.6 / 29.0 / 29.4 ms (trunk 15.2, depformer 13.2).
 - Tried and dropped: rustymimi is no faster (59 / 53 ms per frame on the same busy Mac); Mimi's
   decoder in MLX, on the GPU or the CPU, is replaced by the Neural Engine
   ([mimi-npu](mimi-npu.md#core-ml)).
