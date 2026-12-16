@@ -23,6 +23,10 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   and the depformer's 256 (its 6 layers x 9 weight sets x 4, the 9 `depformer_in`, the 16 `linears`, the 15
   `depformer_emb` as the export holds them in the graph, [dim, card]; 0.990B, the export's unique 990M). The input
   tables (summed on the host), the norms and the direction table stay as they are.
+- **3-bit feed-forward** (`--palettize-ffn-bits 3`; the snap's and the export's `--ffn-bits 3`): `palettize.FFN`'s
+  164 weights, the trunk's 56 SwiGLU linears (1,409M) and the depformer's 108 (6 layers x 9 weight sets x 2; 679M),
+  take 8-entry tables, the other 205 stay at 4 bits. The export gives the matching Core ML weights (`coreml.FFN_WEIGHT`,
+  lm_step's buffer names) 3-bit tables: on a probe, snapped weights came back exact at both bits.
 - A 4-bit fit of the whole 3B on the M4 Pro's CPU: 91 s, 9.9 GB peak (`snap.py --device cpu`). A snap's error,
   RMS against the weight's RMS: 0.12 on a layer's `gating.linear_in`, 0.15 on `text_linear`, 0.12 on a depformer
   `in_projs`.
@@ -138,7 +142,9 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   | 4-bit `ane4_ctx750`, rested | 87.4–88.0 / 96–114 | 45.5–45.8 / 40.0–40.2 / 1.3–2.3 | 563 MB | 34.7–35.0 |
   | `ane4_par750` (parallel 8–15, untrained), rested | 88–90 / 90–93 | 47.9 / 38.7 / 3.6 | 562 MB | 33.1–33.7 |
   | 4-bit `ane4_ctx750`, hot (2026-12-15) | 88.7–88.9 / 99.5–106.1 | 45.6–45.8 / 40.5–40.7 / 2.4–2.6 | 561–568 MB | 37.9, 35.4 |
-  | 4-bit `ane4_ctx750_cnt` (counting top-k), hot | **84.9 / 88.0** | 47.6 / 32.9 / 3.8 | 558 MB | 37.3 |
+  | 4-bit `ane4_ctx750_cnt` (counting top-k), hot | 84.9 / 88.0 | 47.6 / 32.9 / 3.8 | 558 MB | 37.3 |
+  | the same, its two runs around B's (2026-12-16) | 84.8–85.1 / 86.8–87.4 | 47.7–47.8 / 33.0 / 3.7–4.1 | 558–561 MB | 36.9, 36.1 |
+  | B: the same on #332's runtime, decoder on the GPU | **77.3–77.7 / 79.4–80.7** | 45.9–46.2 / 30.3–30.5 / 0.8–0.9 | 501–504 MB | 37.5, 36.8 |
 
 - **750 slots** (`config.json`'s `context`; the export's state, the runtimes' ring): the KV state 688 → 172 MB and
   the trunk 9.5 ms faster, with output unchanged. Speech Live resets each turn, so a turn under 60 s never slides the
@@ -188,14 +194,25 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   serialized ANE time right ahead of the trunk; and `lmHost` added 3.8 ms. Moving `NeuralDecoder`
   to `.cpuAndGPU` beside an ANE LM, quantizing Mimi's GPU `encoderTransformer` to 8-bit affine
   (−72.5 MB/frame GPU DRAM), and overlapping `NeuralLM`'s host prep cut M4 Pro `lmHost` 5.4 → 0.1
-  ms and unpaced frame p50 to 28.6 ms ([swift-runtime](swift-runtime.md#mimis-encoder)).
-  On-device A15 timing pending reconnect / phone lock release.
+  ms and unpaced frame p50 to 28.6 ms ([swift-runtime](swift-runtime.md#mimis-encoder)). On the A15
+  (2026-12-16, the table's last rows: the app before #332, #332's, #332's, before, 4 min apart from rested): 85 →
+  77.5 ms a frame, 0.1 s behind the input, chrF alike; host 4 → 0.8 ms, depformer 33 → 30.4, trunk 47.8 → 46, and
+  no step at ~30 s (the old build's encode 1.2 → 9.6 ms there; #332's holds ~5.8). The thermal state followed the
+  runs' order, not the build. Mimi's decoder then went back to the Neural Engine (user's call: heat), ~1 ms
+  slower ([mimi-npu](mimi-npu.md#core-ml)).
+- **A hot phone throttles the Neural Engine** (2026-12-16, HibikiBench, 3 paced minutes a run from a warm phone at
+  midday, six runs 4 min apart): every run held 75–78 ms a frame until the phone had stayed "serious" a minute or
+  two, then the trunk took 6–8 ms more and the depformer 10–12 (~20%) and the frame 88–99 ms, lag growing 8–24 s.
+  When depends on the heat already in the phone (35 s into a run that started "fair", ~100 s from "nominal"), not
+  on where Mimi's decoder runs. So sustained real time needs ~65 ms a frame rested. The 150 s Speech Live sessions
+  above, from rested, ended before it.
 
 ## Not yet
 
-- The A15 at 85 ms a frame over a session (77 for the first 30 s, before the chip-wide slowdown above: an ABBA
-  pass would tell), still past the 80 ms frame. Next: 3-bit FFN QAT for the trunk's 40 ms of Neural Engine
-  time (a billed run: ask first).
+- The A15 at ~78 ms a frame rested but 88–99 once throttled (above): sustained real time needs ~65. Next: 3-bit
+  feed-forward QAT, the trunk's and the depformer's (`qat3ffn_3b`, [Runs](#runs)), an estimated −10 ms a frame by the
+  bytes it stops reading (2,088M parameters a bit lighter: ~176 MB a frame in the trunk, ~151 in the depformer,
+  whose shared slice weights are read again each slice, at ~33 MB a ms).
 - The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), `ane4_ctx750_cnt` as a release
   on the Hub for Speech Live, its frame time on the user's iPhone 18 Pro, and Neural Engine agreement
   (`npu_agree.py`, not in the repo).

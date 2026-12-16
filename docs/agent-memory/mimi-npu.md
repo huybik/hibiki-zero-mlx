@@ -56,11 +56,17 @@ mimi_step.py (PyTorch, fp32 exact) ─► export_mimi_coreml.py ─► mimi-deco
   unchanged (the LM never sees decoded audio).
 - A15 (iPhone 13 Pro Max), 10 paced minutes beside an MLX LM on the GPU: the decoder costs 6.9
   ms a frame (4.2 in 2-frame calls), the same hot as cold, against 15–17 ms for the MLX decoder
-  on the CPU ([swift-runtime](swift-runtime.md#device-test)). Beside the Core ML LM on the Neural
-  Engine it serialized on the Neural Engine (~5 ms/frame of ANE time directly in front of the
-  trunk), so `Translator` now defaults `NeuralDecoder` to `.cpuAndGPU` when the LM runs on
-  `.cpuAndNeuralEngine` (M4 Pro: 6.1 ms, 56.9 dB SNR vs fp32 against 42.8 dB on the ANE, zero ANE
-  blocking; `--decoder-units` overrides).
+  on the CPU ([swift-runtime](swift-runtime.md#device-test)). Beside the Core ML LM it shares the
+  Neural Engine (~5 ms a frame there, ahead of the trunk). **It stays on the Neural Engine**
+  (`Translator`'s default, `--decoder-units ane|gpu|cpu|all` to move it; user, 2026-12-16: "use
+  neural engine since the phone will heat up on gpu and cpu later"). A15, the 4-bit 3B
+  (`ane4_ctx750_cnt`), HibikiBench 3 paced minutes a run, GPU / ANE / CPU / CPU / ANE / GPU 4 min
+  apart: before the phone throttles, a frame takes 75–76 ms with the decoder on the CPU (18.6 ms a
+  call), 76–77 on the GPU (33.6) and 78 on the Neural Engine (37–38, waiting behind the LM). Every
+  placement then slowed alike to 88–99 ms once the phone had held "serious" a minute or two
+  ([qat-3b](qat-3b.md#on-the-a15)), so none buys a hot phone its frame. On the GPU it matches
+  fp32 better (M4 Pro: 56.9 dB SNR against 42.8 on the Neural Engine), with no measurable change
+  on the Mac gate's voice scores. Records: `/Volumes/data/hibiki-zero-evals/iphone/runtime-332-2026-12-16/`.
 - Core ML returns autoreleased objects; on the bench's thread, which has no run loop, they piled
   up until it ended (1.6 MB a minute on the phone). `NeuralDecoder.decode` runs each call in an
   `autoreleasepool`.

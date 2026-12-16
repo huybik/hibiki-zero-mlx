@@ -3,7 +3,8 @@
 // Reads Documents/model/ (Documents/NAME/ with `--model NAME`: config.json, the Core ML LM,
 // Mimi, tokenizer) and Documents/clip.wav (Documents/NAME with `--clip NAME`), runs `Bench` for
 // `--minutes M` (default 10), paced like a live microphone unless `--unpaced`, the LM on
-// `--lm-units ane|gpu|cpu|all` (default ane, the Neural Engine), and writes
+// `--lm-units ane|gpu|cpu|all` (default ane, the Neural Engine), Mimi's decoder on `--decoder-units`
+// (the same names, default ane), and writes
 // Documents/bench-<time>.{jsonl,wav,txt} as it goes. Progress and the summary also go to stdout, which `xcrun devicectl device process launch
 // --console` shows. Keep the app in the foreground: iOS refuses GPU work from the background, so
 // locking the phone ends the run.
@@ -61,16 +62,10 @@ final class BenchRun: ObservableObject {
             return
         }
         let decoderUnitsName = args.firstIndex(of: "--decoder-units")
-            .flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-        let decoderUnits: MLComputeUnits?
-        if let decoderUnitsName {
-            guard let u = Translator.lmComputeUnitNames[decoderUnitsName] else {
-                fail("error: --decoder-units \(decoderUnitsName): one of ane, gpu, cpu, all")
-                return
-            }
-            decoderUnits = u
-        } else {
-            decoderUnits = nil
+            .flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "ane"
+        guard let decoderUnits = Translator.lmComputeUnitNames[decoderUnitsName] else {
+            fail("error: --decoder-units \(decoderUnitsName): one of ane, gpu, cpu, all")
+            return
         }
         let thread = Thread { [weak self] in
             Self.bench(
@@ -94,7 +89,7 @@ final class BenchRun: ObservableObject {
 
     nonisolated private static func bench(
         model: String, clip: String, minutes: Double, paced: Bool, units: MLComputeUnits,
-        decoderUnits: MLComputeUnits?,
+        decoderUnits: MLComputeUnits,
         say: @escaping (String) -> Void
     ) {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

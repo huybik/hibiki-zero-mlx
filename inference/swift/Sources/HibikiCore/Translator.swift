@@ -86,12 +86,12 @@ public final class Translator {
 
     /// `cacheLimit` caps MLX's process-wide cache of freed buffers, which counts toward an iOS
     /// app's memory limit; `lmComputeUnits` is where the LM runs, `decoderComputeUnits` where Mimi
-    /// decodes (default: `.cpuAndGPU` beside a Neural Engine LM so it does not serialize behind
-    /// the LM on the Neural Engine, else `.cpuAndNeuralEngine`).
+    /// decodes: the Neural Engine by default, even beside a Neural Engine LM, since on a phone the
+    /// GPU or CPU heats it more over a session (mimi-npu.md#core-ml).
     public init(
         directory: URL, cacheLimit: Int? = nil,
         lmComputeUnits: MLComputeUnits = .cpuAndNeuralEngine,
-        decoderComputeUnits: MLComputeUnits? = nil
+        decoderComputeUnits: MLComputeUnits = .cpuAndNeuralEngine
     ) throws {
         // MLX closes a Metal command buffer every 20 ops or 40 MB on phones (40–50 on Macs)
         // and blocks `asyncEval` while more than 10 are in flight, so GPU work of hundreds of
@@ -116,9 +116,7 @@ public final class Translator {
             numCodebooks: config.nQ - config.depQ)
         // The decoder may read only the first of the LM's codebooks: the slices student's 8–15,
         // emitted together by its last slice, add noise to its voice (slices-runs.md#voice).
-        let decoderUnits = decoderComputeUnits
-            ?? (lmComputeUnits == .cpuAndNeuralEngine ? .cpuAndGPU : .cpuAndNeuralEngine)
-        decoder = try NeuralDecoder(url: file("mimi-decoder.mlmodelc"), computeUnits: decoderUnits)
+        decoder = try NeuralDecoder(url: file("mimi-decoder.mlmodelc"), computeUnits: decoderComputeUnits)
         if decoder.codebooks > config.depQ {
             throw HibikiError.unsupported(
                 "a \(decoder.codebooks)-codebook Mimi decoder for dep_q \(config.depQ)")

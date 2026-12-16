@@ -17,7 +17,8 @@ update the full-precision ones (the straight-through estimator), which come back
 optimizer steps. The trunk (`TRUNK`: the main transformer and the text head, the export's
 `lm-trunk` models) and the audio part (the depformer, its slices or heads and their inputs, the
 export's `lm-depformer` or `lm-heads`) can take different bits (`--palettize-audio-bits`,
-`export_lm_coreml.py --audio-bits`). The tables are refit (`fit`: entries spread as the density's
+`export_lm_coreml.py --audio-bits`), and the SwiGLU feed-forward weights of both (`FFN`) bits of their own
+(`--palettize-ffn-bits`, `export_lm_coreml.py --ffn-bits`: a 3-bit FFN under 4-bit attention). The tables are refit (`fit`: entries spread as the density's
 cube root, the optimal spacing of a fine scalar quantizer, then Lloyd iterations) on the
 full-precision weights at the start, after every `refit` steps and after the last, so a resumed
 pair, saved on a refit step, gets the tables its run had, and `python -m training.student.snap`
@@ -49,6 +50,9 @@ PALETTIZED = re.compile(
 SLICE_INPUTS = re.compile(r"depformer_emb\.\d+\.weight")
 # The weights the export's trunk models hold; every other palettized weight is the audio part's.
 TRUNK = ("transformer.", "text_linear.")
+# The SwiGLU feed-forward weights, the main transformer's and the depformer's (one set a slice with weights per step):
+# 80% of the trunk's parameters and 69% of the depformer's.
+FFN = re.compile(r"(transformer|depformer)\.layers\.\d+\.gating\.(\d+\.)?linear_(in|out)\.weight")
 LLOYD_ITERATIONS = 10
 BINS = 1024  # the equal-count bins `fit` places its first entries by
 
@@ -73,8 +77,11 @@ def palettized(named: Iterator[tuple[str, torch.Tensor]]) -> list[tuple[str, tor
     return chosen
 
 
-def part_bits(name: str, bits: int, audio_bits: int | None) -> int:
-    """The bits of weight `name`: `audio_bits` for the audio part's when given, else `bits`."""
+def part_bits(name: str, bits: int, audio_bits: int | None, ffn_bits: int | None = None) -> int:
+    """The bits of weight `name`: `ffn_bits` for a feed-forward weight when given, else `audio_bits` for the audio
+    part's when given, else `bits`."""
+    if ffn_bits is not None and FFN.fullmatch(name):
+        return ffn_bits
     return bits if audio_bits is None or name.startswith(TRUNK) else audio_bits
 
 
@@ -152,11 +159,11 @@ class Palettizer:
     restores them after; `refit()` fits the tables to the full-precision weights; `state()` and
     `load()` keep a frozen run's tables in its trainer pairs, by weight name."""
 
-    def __init__(self, lm: Any, bits: int, audio_bits: int | None = None):
+    def __init__(self, lm: Any, bits: int, audio_bits: int | None = None, ffn_bits: int | None = None):
         chosen = palettized(lm.named_parameters())
         self.names = [name for name, _ in chosen]
         self.params = [param for _, param in chosen]
-        self.bits = [part_bits(name, bits, audio_bits) for name in self.names]
+        self.bits = [part_bits(name, bits, audio_bits, ffn_bits) for name in self.names]
         self.full = [torch.empty_like(param) for param in self.params]
         self.tables: list[torch.Tensor] = []
         self.bounds: list[torch.Tensor] = []

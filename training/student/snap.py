@@ -4,7 +4,8 @@ frozen tables (`--tables`), so it exports to Core ML without loss
 training/core/model/palettize.py).
 
     python -m training.student.snap --weight runs/RUN/best_stepNNNNNN.safetensors \\
-        --bits 4 [--audio-bits 6] [--tables runs/RUN/trainer_stepNNNNNN.pt] --out weights/NAME_pal4_6.safetensors
+        --bits 4 [--audio-bits 6] [--ffn-bits 3] [--tables runs/RUN/trainer_stepNNNNNN.pt] \\
+        --out weights/NAME_pal4_6.safetensors
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ def main() -> None:
     parser.add_argument("--weight", type=Path, required=True)
     parser.add_argument("--bits", type=int, choices=(4, 6, 8), required=True)
     parser.add_argument("--audio-bits", type=int, choices=(4, 6, 8), help="the audio part's, if not --bits")
+    parser.add_argument("--ffn-bits", type=int, choices=(3, 4, 6, 8),
+                        help="the feed-forward weights' (palettize.FFN), if not their part's")
     parser.add_argument("--tables", type=Path, help="a trainer pair of a run that froze its tables: snap onto those")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -54,13 +57,15 @@ def main() -> None:
     for name, tensor in chosen:
         on = tensor.to(args.device, copy=True)
         view = exported(name, on)
-        bits = part_bits(name, args.bits, args.audio_bits)
+        bits = part_bits(name, args.bits, args.audio_bits, args.ffn_bits)
         tables = frozen[name].to(args.device) if frozen is not None else fit(view, bits)
         if tables.shape[1] != 1 << bits:
             raise ValueError(f"{name}'s frozen tables have {tables.shape[1]} entries, not {1 << bits}")
         view.copy_(snap(view, tables))
         state[name] = on.cpu()
     parts = f"{args.bits} bits" if args.audio_bits is None else f"{args.bits} bits trunk, {args.audio_bits} audio"
+    if args.ffn_bits is not None:
+        parts += f", {args.ffn_bits} feed-forward"
     metadata["palettized"] = f"{parts}, {GROUP_ROWS} rows a table" + (", frozen tables" if frozen is not None else "")
     out = resolve_repo_path(args.out)
     save_state(state, out, metadata)
