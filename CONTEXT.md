@@ -63,8 +63,8 @@ app/ (Speech Live) ─► ios/ (iPhone and Mac), android/, vad/ (the Silero weig
   ([phone-student](docs/agent-memory/phone-student.md#which-student-ships)). The whole 3B runs
   on the Neural Engine too, for the user's coming iPhone 18 Pro (`release/twoway_grpo1400_coreml6/`;
   on the A15 it loads but takes ~123 ms a frame: [lm-npu](docs/agent-memory/lm-npu.md#the-3b)). The 40k at 4 bits
-  after QAT (`weights/qat4_3b/qat4_step006000/ane4_ctx750`, not on the Hub) takes 88 ms there with 750 KV slots,
-  still past the 80 ms frame ([qat-3b](docs/agent-memory/qat-3b.md#on-the-a15)).
+  after QAT (`release/upstream40k_qat6000_coreml4/`, 750 KV slots, the counting top-k) takes ~78 ms there rested,
+  88–99 once the phone throttles ([qat-3b](docs/agent-memory/qat-3b.md#on-the-a15)).
 - The next teacher trains from upstream's 3B on the curated data, by `docs/upstream_3b_plan/` (refreshed 2026-12-11
   with the clean-start phone student and 4-bit QAT plans), real speech in both ways, its direction a toggle the user
   sets ([upstream-sft](docs/agent-memory/upstream-sft.md)); the round planned from `twoway_final`
@@ -198,8 +198,9 @@ app/ (Speech Live) ─► ios/ (iPhone and Mac), android/, vad/ (the Silero weig
 - Upstream model: https://huggingface.co/kyutai/hibiki-zero-3b-pytorch-bf16
 - Run recovery repo (`HIBIKI_HF_REPO`): https://huggingface.co/huybik/hibiki-zero-vi-full-sft;
   its `release/40k/` is the teacher (the direction toggle), `release/twoway_grpo1400/` the two-way model the apps
-  run, `release/student_grpo2000_coreml6/` the phone student in Core ML and `release/twoway_grpo1400_coreml6/` the 3B
-  in Core ML, each with a card; `archive/` holds releases taken out of Speech Live's list.
+  run, `release/student_grpo2000_coreml6/` the phone student in Core ML, `release/twoway_grpo1400_coreml6/` the 3B
+  in Core ML and `release/upstream40k_qat6000_coreml4/` the 40k after 4-bit QAT in Core ML, each with a card;
+  `archive/` holds releases taken out of Speech Live's list.
 - Training caches: https://huggingface.co/datasets/huybik/hibiki-zero-vi-full-sft
 - EN-VI speech and text pairs: https://huggingface.co/datasets/anquachdev/common-vi-en
 - Real-Vietnamese tranche: https://huggingface.co/datasets/anquachdev/en-vi-speech-20k (gated,

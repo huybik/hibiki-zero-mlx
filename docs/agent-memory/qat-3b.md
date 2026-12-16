@@ -122,6 +122,9 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   against 52.95. Records: `export_cnt2.log`, `cnt750v2_swift_fleurs20/` (the first version's without the 2),
   `nok750_swift_fleurs20/` in
   `/Volumes/data/hibiki-zero-evals/mac/qat4-3b-ctx-2026-12-14/`.
+- **Released** (user, 2026-12-16: "push the 4-bit 40k qat to the hub too"): `ane4_ctx750_cnt` is the recovery repo's
+  `release/upstream40k_qat6000_coreml4/` (2.48 GB, 31 files, each checked by hash against the Mac's), with a card
+  (the training, the validation and gate tables, the A15's timing and its throttling). Speech Live lists it.
 
 ## On the A15
 
@@ -215,6 +218,5 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   The run (`qat3ffn_3b` at 1e-6 from `qat4_3b`'s 6,000 pair, PR #333's code) was cancelled in its setup (~$1) and
   the code removed. Records: `/Volumes/data/hibiki-zero-evals/mac/qat3ffn-2026-12-16/`,
   `/Volumes/data/hibiki-zero-evals/hf-qat3ffn_3b-2026-12-16/`.
-- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), `ane4_ctx750_cnt` as a release
-  on the Hub for Speech Live, its frame time on the user's iPhone 18 Pro, and Neural Engine agreement
-  (`npu_agree.py`, not in the repo).
+- The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), its frame time on the user's
+  iPhone 18 Pro, and Neural Engine agreement (`npu_agree.py`, not in the repo).
