@@ -224,15 +224,6 @@ RUNS.update({
 RUNS["qat4_3b"] = QAT_3B + from_pair("qat4_3b_lr1e-6", 1000) + [
     "--lr", "1e-6", "--schedule", "cosine", "--warmup-fraction", "0", "--max-steps", "7000",
     "--palettize-freeze-after", "5000", "--val-every", "1000", "--save-every", "1000", "--seed", "71"]
-# Its feed-forward weights at 3 bits (05_3b_on_phone.md lever 3; qat-3b.md#not-yet): the trunk's and the depformer's
-# SwiGLU linears (palettize.FFN, 2,088M of the 2,850M palettized parameters) against 3-bit tables, the rest at 4, for
-# the A15's frame once it throttles. From qat4_3b's best pair (6,000), its moments, at its rate (user, 2026-12-16: "Run
-# only at 1e-6"): cosine over 6,000 updates, a 5% warmup as the new tables first move the weights, new streams; the
-# tables frozen for the last 1,500.
-RUNS["qat3ffn_3b"] = QAT_3B + from_pair("qat4_3b", 6000) + [
-    "--palettize-ffn-bits", "3", "--lr", "1e-6", "--schedule", "cosine", "--warmup-fraction", "0.05",
-    "--max-steps", "6000", "--palettize-freeze-after", "4500", "--val-every", "1000", "--save-every", "1000",
-    "--seed", "72"]
 # GRPO's rollouts (03_grpo_and_eval.md section 1): the SFT's real speech both ways under Tier 1 and its repeat rows,
 # a third of the streams one sentence, scored as the SFT validates.
 GRPO_DATA = DATA_40K + REPEAT_40K + SHARED + EVALS + SHORT_TURNS

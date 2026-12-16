@@ -1,7 +1,7 @@
 """Export a Hibiki-Zero LM step (`lm_step.py`), a phone student's or the 3B's, as compiled Core ML
 models for the Apple Neural Engine: fp16, one frame per call, the KV cache as state (iOS 18).
 
-    python -m inference.coreml.export_lm_coreml MODEL_DIR OUT_DIR [--bits 6] [--audio-bits 6] [--ffn-bits 3]
+    python -m inference.coreml.export_lm_coreml MODEL_DIR OUT_DIR [--bits 6] [--audio-bits 6]
 
 MODEL_DIR is the model staged by `convert_mlx.py` in bf16. OUT_DIR becomes a model directory for
 the Swift runtime (`NeuralLM`): the main transformer and the text head (`lm-trunk.mlmodelc`, or
@@ -18,8 +18,7 @@ passing the next its keys, values and input embedding) and slice 0's table in
 `lm-depformer-embeddings.bin`. Mimi's decoder comes from `export_mimi_coreml.py`, as for any model
 directory. `--bits N` palettizes every model's weights to N bits (k-means, one table per 16 output
 channels), `--audio-bits M` the audio head's to M instead (a 4-bit trunk under 6-bit slices,
-`training.core.model.palettize`'s parts), `--ffn-bits F` the SwiGLU feed-forward weights of both to F (a 3-bit
-FFN under 4-bit attention, `palettize.FFN`); without them weights stay fp16.
+`training.core.model.palettize`'s parts); without them weights stay fp16.
 """
 
 from __future__ import annotations
@@ -75,17 +74,16 @@ def export_audio_head(
     bits: int | None,
     *,
     top_k: int | None = None,
-    ffn_bits: int | None = None,
 ) -> dict:
-    """The heads, or the depformer and its host input table, into `out_dir`, its feed-forward weights at `ffn_bits`
-    if given. Returns extra fields for `config["lm_coreml"]`."""
+    """The heads, or the depformer and its host input table, into `out_dir`. Returns extra
+    fields for `config["lm_coreml"]`."""
     if cfg.depformer is None:
         heads = convert(
             ls.Heads(cfg, w),
             {"hidden": ((1, cfg.dim), np.float16), "text": ((1, cfg.dim), np.float16)},
             ["audio_logits"],
         )
-        save_compiled(palettize(heads, bits, ffn_bits) if bits else heads, out_dir / "lm-heads.mlmodelc")
+        save_compiled(palettize(heads, bits) if bits else heads, out_dir / "lm-heads.mlmodelc")
         return {}
     d = cfg.depformer
     ls.depformer_text_embeddings(w).tofile(out_dir / "lm-depformer-embeddings.bin")
@@ -101,7 +99,7 @@ def export_audio_head(
         if start:
             inputs |= {n: ((d.layers, d.heads, start, d.head_dim), np.float16) for n in ("keys", "values")}
         model = convert(dep, inputs, ["tokens"] if dep.last else ["tokens", "new_keys", "new_values", "next_emb"])
-        save_compiled(palettize(model, bits, ffn_bits) if bits else model, out_dir / f"{name}.mlmodelc")
+        save_compiled(palettize(model, bits) if bits else model, out_dir / f"{name}.mlmodelc")
         del model
     return {"depformer_top_k": dep.top_k, "depformer": names}
 
@@ -112,10 +110,9 @@ def main() -> None:
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--bits", type=int, choices=(4, 6), help="palettize to this many bits")
     parser.add_argument("--audio-bits", type=int, choices=(4, 6), help="the audio head's bits, if not --bits")
-    parser.add_argument("--ffn-bits", type=int, choices=(3, 4, 6), help="the feed-forward weights' bits, if not their part's")
     args = parser.parse_args()
-    if (args.audio_bits or args.ffn_bits) and not args.bits:
-        parser.error("--audio-bits and --ffn-bits need --bits")
+    if args.audio_bits and not args.bits:
+        parser.error("--audio-bits needs --bits")
     audio_bits = args.audio_bits or args.bits
     args.out_dir.mkdir(parents=True, exist_ok=True)
     torch.set_grad_enabled(False)
@@ -126,7 +123,7 @@ def main() -> None:
     for name in (config["tokenizer_name"], config["mimi_name"]):
         shutil.copy(args.model_dir / name, args.out_dir / name)
     del config["moshi_name"]
-    lm_coreml: dict = {"bits": args.bits, "audio_bits": audio_bits} | ({"ffn_bits": args.ffn_bits} if args.ffn_bits else {})
+    lm_coreml: dict = {"bits": args.bits, "audio_bits": audio_bits}
     if cfg.directions:
         ls.direction_rows(cfg, w).tofile(args.out_dir / "lm-direction.bin")
         lm_coreml["direction"] = list(cfg.directions)
@@ -148,10 +145,10 @@ def main() -> None:
             ["hidden", "text_logits"] if stop == cfg.layers else ["residual"],
             {"keys": cache, "values": cache},
         )
-        save_compiled(palettize(trunk, args.bits, args.ffn_bits) if args.bits else trunk, args.out_dir / f"{name}.mlmodelc")
+        save_compiled(palettize(trunk, args.bits) if args.bits else trunk, args.out_dir / f"{name}.mlmodelc")
         del trunk
     top_k = config.get("lm_gen_config", {}).get("top_k")
-    lm_coreml |= export_audio_head(cfg, w, args.out_dir, audio_bits, top_k=top_k, ffn_bits=args.ffn_bits)
+    lm_coreml |= export_audio_head(cfg, w, args.out_dir, audio_bits, top_k=top_k)
     config["lm_coreml"] = lm_coreml
     # Last: a directory whose config names a Core ML LM holds one.
     (args.out_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n")

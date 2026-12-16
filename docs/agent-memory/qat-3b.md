@@ -23,10 +23,6 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
   and the depformer's 256 (its 6 layers x 9 weight sets x 4, the 9 `depformer_in`, the 16 `linears`, the 15
   `depformer_emb` as the export holds them in the graph, [dim, card]; 0.990B, the export's unique 990M). The input
   tables (summed on the host), the norms and the direction table stay as they are.
-- **3-bit feed-forward** (`--palettize-ffn-bits 3`; the snap's and the export's `--ffn-bits 3`): `palettize.FFN`'s
-  164 weights, the trunk's 56 SwiGLU linears (1,409M) and the depformer's 108 (6 layers x 9 weight sets x 2; 679M),
-  take 8-entry tables, the other 205 stay at 4 bits. The export gives the matching Core ML weights (`coreml.FFN_WEIGHT`,
-  lm_step's buffer names) 3-bit tables: on a probe, snapped weights came back exact at both bits.
 - A 4-bit fit of the whole 3B on the M4 Pro's CPU: 91 s, 9.9 GB peak (`snap.py --device cpu`). A snap's error,
   RMS against the weight's RMS: 0.12 on a layer's `gating.linear_in`, 0.15 on `text_linear`, 0.12 on a depformer
   `in_projs`.
@@ -209,10 +205,16 @@ all 4 bits to 77.9% ([student-heads](student-heads.md#neural-engine-agreement));
 
 ## Not yet
 
-- The A15 at ~78 ms a frame rested but 88–99 once throttled (above): sustained real time needs ~65. Next: 3-bit
-  feed-forward QAT, the trunk's and the depformer's (`qat3ffn_3b`, [Runs](#runs)), an estimated −10 ms a frame by the
-  bytes it stops reading (2,088M parameters a bit lighter: ~176 MB a frame in the trunk, ~151 in the depformer,
-  whose shared slice weights are read again each slice, at ~33 MB a ms).
+- The A15 at ~78 ms a frame rested but 88–99 once throttled (above): sustained real time needs ~65.
+- **3-bit feed-forward QAT is dropped** (user, 2026-12-16: "dont need to do 3 bit can stop here"). Planned as the
+  trunk's and the depformer's SwiGLU weights (2,088M of the 2,850M palettized) at 3 bits, the rest at 4: an
+  estimated −10 ms a frame (~176 MB fewer a frame in the trunk, ~151 in the depformer, whose shared slice weights are
+  read again each slice, at ~33 MB a ms; the LM's models 1,365 → 1,115 MiB). Untrained (`ane4_ctx750_cnt`'s staging
+  exported with 3-bit k-means on those weights) it broke: Mac gate VI→EN / EN→VI chrF 16.59 / 6.41, speaker_sim
+  0.00 / 0.07, EOS 17 / 15 of 20, against ~52 / ~50, so QAT would have had far more to win back than at 4 bits.
+  The run (`qat3ffn_3b` at 1e-6 from `qat4_3b`'s 6,000 pair, PR #333's code) was cancelled in its setup (~$1) and
+  the code removed. Records: `/Volumes/data/hibiki-zero-evals/mac/qat3ffn-2026-12-16/`,
+  `/Volumes/data/hibiki-zero-evals/hf-qat3ffn_3b-2026-12-16/`.
 - The run's ship gates on the test sets (`box.py score` on its 6,000 against the 40k), `ane4_ctx750_cnt` as a release
   on the Hub for Speech Live, its frame time on the user's iPhone 18 Pro, and Neural Engine agreement
   (`npu_agree.py`, not in the repo).
