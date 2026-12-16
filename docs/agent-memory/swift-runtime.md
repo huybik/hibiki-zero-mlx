@@ -139,19 +139,21 @@ comes out after its text; `flush` returns the audio and text left when the input
   SEANet convs and codebooks stay fp32 (storing them in fp16 and casting per frame doubled GPU
   DRAM traffic and grew `mlxCacheMB` to 152 MB, while 8-bit SEANet convs dropped cb8–15 code
   match to 73.8%). On 400 frames of `leon.wav`, codes match fp32 on 99.75% (cb0) and 99.16%
-  (all 16); on the 20×2 FLEURS dev Mac gate (`ane4_ctx750_cnt`, `--direction`), VI→EN 50.43 chrF
-  (paired vs fp32 under the same RNG: −1.77, SE 1.72), EN→VI 50.28, EOS 20/20 both ways,
-  `health=pass`; `MLX active` drops 223 → 154 MB.
-- **Decoder off the Neural Engine beside an ANE LM, and overlapped LM host prep** (2026-12-15):
-  `Translator` defaults `NeuralDecoder` to `.cpuAndGPU` when the Core ML LM runs on
-  `.cpuAndNeuralEngine` (overridable via `decoderComputeUnits` / `--decoder-units`), eliminating
-  ANE serialization behind the LM while raising decoder SNR from 42.8 → 56.9 dB vs fp32.
-  `NeuralLM` overlaps Gumbel noise generation on `prepQueue` with the trunk, double-buffers
+  (all 16); on the 20×2 FLEURS dev Mac gate (`ane4_ctx750_cnt`, `--direction`), VI→EN 50.43 chrF,
+  EN→VI 50.28, EOS 20/20 both ways, `health=pass`. Against the same build with fp32 weights, the
+  random streams alike (2026-12-16): sentence chrF VI→EN −1.77 (SE 1.72), EN→VI +1.95 (SE 1.30),
+  speaker_sim +0.010 / +0.042 (SE 0.017 / 0.015), HNR +0.23 / −0.11 dB: no loss. `MLX active`
+  drops 223 → 154 MB. Records: `/Volumes/data/hibiki-zero-evals/mac/runtime-332-2026-12-16/`.
+- **Overlapped LM host prep** (2026-12-15; Mimi's decoder stays on the Neural Engine:
+  [mimi-npu](mimi-npu.md#core-ml)). `NeuralLM` overlaps Gumbel noise generation on `prepQueue` with
+  the trunk, from its own random stream (`noiseRng`, from the session's seed), so a seed samples
+  other tokens than before this change: compare builds across it by scores, not texts. It double-buffers
   next-frame source embedding + direction + RoPE preparation on the driving thread (`frame & 1`)
   and target embedding prefetch on `prepQueue` across depformer chunks, reuses `trunk0Provider`
   and `textLogits` (`vImageConvert_Planar16FtoPlanarF`), and warms the page cache for the mapped
   `.bin` tables at load. On M4 Pro (`ane4_ctx750_cnt`, unpaced): `lmHost` 5.4 → 0.1 ms, frame
-  p50 / p90 / p99 28.6 / 29.0 / 29.4 ms (trunk 15.2, depformer 13.2).
+  p50 / p90 / p99 28.6 / 29.0 / 29.4 ms (trunk 15.2, depformer 13.2). On the A15 with the 8-bit
+  encoder and the decoder on the GPU: 85 → 77.5 ms a frame ([qat-3b](qat-3b.md#on-the-a15)).
 - Tried and dropped: rustymimi is no faster (59 / 53 ms per frame on the same busy Mac); Mimi's
   decoder in MLX, on the GPU or the CPU, is replaced by the Neural Engine
   ([mimi-npu](mimi-npu.md#core-ml)).
@@ -185,6 +187,10 @@ on its thread. Encode wait near 0 means the GPU's encode fits beside the decode.
   the phone once (Settings > General > VPN & Device Management) before `devicectl` can launch it.
 - `devicectl device copy to` puts the model into the app's `Documents/model/` (2.6 GB in about a
   minute over USB). Results are `Documents/bench-<time>.{jsonl,wav,txt}`.
+- Xcode here has no account, so only Speech Live's profile (`com.huybik.speechlive`) signs: HibikiBench builds with
+  `PRODUCT_BUNDLE_IDENTIFIER=com.huybik.speechlive`, installs over Speech Live and reads its `Documents` (its
+  models, its clips). Every install, even of the same build, has the next load compile the Core ML LM again (~55 s
+  for the 3B). An install also ends the app keeping the screen on: launch one at once, or the phone locks.
 - The phone students' results are in [lm-npu](lm-npu.md#speed).
 - **An MLX LM on the A15's GPU is too slow** (2026-11-01 and 02, `leon.wav` looped, wired): upstream's
   3B q4 ran 0.43x real time (frame p50 135 ms, 193–203 hot; Mimi encode / main / depformer /

@@ -108,13 +108,13 @@ public final class Translator {
 
     /// `cacheLimit` caps MLX's process-wide cache of freed buffers, which counts toward an iOS
     /// app's memory limit; `lmComputeUnits` is where a Core ML LM runs, `decoderComputeUnits`
-    /// where Mimi decodes (default `.cpuAndGPU` beside a Neural Engine LM, else
-    /// `.cpuAndNeuralEngine`), `encoderDevice` where Mimi encodes (default the GPU beside a Core
-    /// ML LM on the Neural Engine, the CPU beside any other LM).
+    /// where Mimi decodes (the Neural Engine by default, even beside a Neural Engine LM, since on a
+    /// phone the GPU or CPU heats it more over a session), `encoderDevice` where Mimi encodes
+    /// (default the GPU beside a Core ML LM on the Neural Engine, the CPU beside any other LM).
     public init(
         directory: URL, cacheLimit: Int? = nil,
         lmComputeUnits: MLComputeUnits = .cpuAndNeuralEngine,
-        decoderComputeUnits: MLComputeUnits? = nil,
+        decoderComputeUnits: MLComputeUnits = .cpuAndNeuralEngine,
         encoderDevice: DeviceType? = nil
     ) throws {
         // MLX closes a Metal command buffer every 20 ops or 40 MB on phones (40–50 on Macs)
@@ -152,9 +152,7 @@ public final class Translator {
             numCodebooks: config.nQ - config.depQ, device: Device(self.encoderDevice))
         // The decoder may read only the first of the LM's codebooks: the slices student's 8–15,
         // emitted together by its last slice, add noise to its voice.
-        let decoderUnits = decoderComputeUnits
-            ?? (config.lmCoreML && lmComputeUnits == .cpuAndNeuralEngine ? .cpuAndGPU : .cpuAndNeuralEngine)
-        decoder = try NeuralDecoder(url: file("mimi-decoder.mlmodelc"), computeUnits: decoderUnits)
+        decoder = try NeuralDecoder(url: file("mimi-decoder.mlmodelc"), computeUnits: decoderComputeUnits)
         if decoder.codebooks > config.depQ {
             throw HibikiError.unsupported(
                 "a \(decoder.codebooks)-codebook Mimi decoder for dep_q \(config.depQ)")
