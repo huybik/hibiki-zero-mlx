@@ -31,8 +31,7 @@ against the Core ML export's palettization (`training.core.model.palettize`): th
 run on the weights snapped to their k-means tables, the optimizer updates the full-precision ones,
 and validation scores the palettized model; saved checkpoints hold the full-precision weights, which
 `palettize` snaps for the export. --palettize-audio-bits gives the audio part other bits than the
-trunk's (4-bit trunk, 6-bit slices), --palettize-ffn-bits the feed-forward weights of both (3-bit FFN under 4-bit
-attention); --palettize-freeze-after N refits the tables no more after step
+trunk's (4-bit trunk, 6-bit slices); --palettize-freeze-after N refits the tables no more after step
 N, and every pair from N on holds them, which a resume and the snap read.
 
 With --freeze-trunk only the audio part trains (the depformer, its slices or heads, their inputs
@@ -148,7 +147,6 @@ RESUME_KEYS = (
     "optimizer_state",
     "palettize_bits",
     "palettize_audio_bits",
-    "palettize_ffn_bits",
     "freeze_trunk",
     "palettize_refit",
     "palettize_freeze_after",
@@ -232,11 +230,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--palettize-audio-bits", type=int, choices=(4, 6, 8),
         help="The audio part's palettization bits (the depformer, its slices or heads), if not --palettize-bits.",
-    )
-    parser.add_argument(
-        "--palettize-ffn-bits", type=int, choices=(3, 4, 6, 8),
-        help="The SwiGLU feed-forward weights' palettization bits, the trunk's and the depformer's "
-        "(palettize.FFN), if not their part's.",
     )
     parser.add_argument(
         "--palettize-refit", type=int, default=100,
@@ -428,10 +421,8 @@ def validate_args(args: argparse.Namespace) -> None:
     if args.palettize_bits and (args.palettize_refit <= 0 or not args.save_every
                                 or args.save_every % args.palettize_refit):
         raise ValueError("--palettize-refit must be positive and divide a positive --save-every")
-    if (args.palettize_audio_bits or args.palettize_ffn_bits
-            or args.palettize_freeze_after is not None) and not args.palettize_bits:
-        raise ValueError("--palettize-audio-bits, --palettize-ffn-bits and --palettize-freeze-after need "
-                         "--palettize-bits")
+    if (args.palettize_audio_bits or args.palettize_freeze_after is not None) and not args.palettize_bits:
+        raise ValueError("--palettize-audio-bits and --palettize-freeze-after need --palettize-bits")
     # The freeze lands on a refit step, so every pair from it on holds the tables it fit.
     if args.palettize_freeze_after is not None and (
             args.palettize_freeze_after <= 0 or args.palettize_freeze_after % args.palettize_refit):
@@ -733,19 +724,15 @@ def main() -> None:
         print(f"AdamW continues from step {branched} of {repo_display_path(args.optimizer_state)}")
     palettizer = None
     if args.palettize_bits:
-        palettizer = palettize.Palettizer(lm, args.palettize_bits, args.palettize_audio_bits, args.palettize_ffn_bits)
+        palettizer = palettize.Palettizer(lm, args.palettize_bits, args.palettize_audio_bits)
         frozen = pair_entry(out_dir, global_step, "palettize_tables") if global_step else None
         if frozen is None:
             palettizer.refit()
         else:
             palettizer.load(frozen)
-        in_ffn = [args.palettize_ffn_bits is not None and palettize.FFN.fullmatch(name) is not None
-                  for name in palettizer.names]
-        audio = sum(bits != args.palettize_bits and not f for bits, f in zip(palettizer.bits, in_ffn, strict=True))
-        ffn = sum(in_ffn)
+        audio = sum(bits != args.palettize_bits for bits in palettizer.bits)
         print(f"Palettizing {len(palettizer.params)} weights at {args.palettize_bits} bits"
               + (f", the audio part's {audio} at {args.palettize_audio_bits}" if audio else "")
-              + (f", the {ffn} feed-forward ones at {args.palettize_ffn_bits}" if ffn else "")
               + (f", the tables frozen since step {args.palettize_freeze_after}" if frozen is not None else ""))
         del frozen  # its tensors map the whole trainer file, which the run's pruning deletes
 

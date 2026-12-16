@@ -105,6 +105,8 @@ Plain 4-bit PTQ fails (`−4.1 chrF` on the student), so 4-bit **must** use QAT
   - Snap with `training/student/snap.py`, verify bit-for-bit Core ML export + `lm-direction.bin` + `swift_gate.py`.
 
 ### Lever 3 — Mixed 3-bit FFN / 4-bit Attention QAT (A15 sustained thermal margin)
+- **Dropped (2026-12-16, the user's call):** untrained, 3-bit FFN tables broke the 4-bit QAT build (Mac gate chrF
+  16.6 / 6.4); the run was cancelled before training ([qat-3b](../agent-memory/qat-3b.md#not-yet)).
 - Inside the 28-layer trunk, SwiGLU FFN (`gating.linear_in` + `linear_out`) is **80.0% of the
   parameters** (`1,409M` FFN vs `352M` attention). Plain 3-bit PTQ broke attention/embeddings.
 - Per-op Core ML palettization (`cto.OptimizationConfig(module_name_configs=...)`) + matching

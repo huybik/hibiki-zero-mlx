@@ -65,7 +65,7 @@ convert_mlx.py (bf16) ─► lm_step.py (PyTorch, fp32) ─► export_lm_coreml.
   `lm-depformer.mlmodelc` (`DepformerStep`, `depformer_top_k` recorded in `lm_coreml`) and slice
   0's table in `lm-depformer-embeddings.bin`; past 24 layers of distinct weight sets, chunks of
   slices named in `lm_coreml.depformer`, each passing the next its keys, values and input
-  embedding ([The 3B](#the-3b)). `--bits` (4 or 6; `--audio-bits` the audio head's, `--ffn-bits` the SwiGLU ones', 3 too: [qat-3b](qat-3b.md#method)) palettizes weights over
+  embedding ([The 3B](#the-3b)). `--bits` (4 or 6; `--audio-bits` the audio head's apart) palettizes weights over
   65,536 elements by k-means (every heads-student weight is over 1M; a 512-wide slice's are not, so
   the threshold was 1M until 2026-11-27), one table of 2^N entries per 16 output channels: trunk
   1,958 → 738 MB (491 MB at 4 bits), heads 134 → 51 MB. It takes ~15 min on one core. Compute plan
